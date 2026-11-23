@@ -1,0 +1,103 @@
+// Prisma schema for laundry-api — multi-branch laundry POS.
+// Reference: implementation plan section 4.
+//
+// The database is UNMANAGED: DDL is hand-written SQL under
+// prisma/migrations/<timestamp>_<name>/migration.sql and applied by a guarded
+// script. `prisma migrate dev` / `db push` / `migrate reset` are FORBIDDEN.
+// `npx prisma generate` is always allowed.
+//
+// Phase 0 intentionally ships ONLY the tenancy + identity models. Every other
+// model (shifts, orders, payments, stock, services, ...) arrives in later phases.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+enum Status {
+  ACTIVE
+  INACTIVE
+  PENDING
+}
+
+enum ScopeType {
+  ALL
+  BRANCH
+}
+
+model Branch {
+  id        Int      @id @default(autoincrement())
+  code      String   @unique // BR-CENTRAL, BR-BRANCH01
+  name      String
+  address   String?
+  phone     String?
+  isCentral Boolean  @default(false) // exactly one row = the central office
+  status    Status   @default(ACTIVE)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users User[]
+}
+
+model Role {
+  id        Int       @id @default(autoincrement())
+  name      String    @unique
+  isSuper   Boolean   @default(false)
+  scopeType ScopeType @default(BRANCH) // ALL | BRANCH
+  isSystem  Boolean   @default(false)
+
+  groupGrants RoleGroupGrant[]
+  menuGrants  RoleMenuGrant[]
+  users       User[]
+}
+
+/// LEVEL 1 — sidebar group visibility. Purely presentational: an un-granted
+/// group has no RoleMenuGrant rows for its items, so the BE guard already 403s.
+model RoleGroupGrant {
+  id        Int      @id @default(autoincrement())
+  roleId    Int
+  groupKey  String
+  createdAt DateTime @default(now())
+
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, groupKey])
+}
+
+/// LEVEL 2 + 3 — the actual enforcement. `menu` must match a MENU_KEYS entry
+/// from src/domain/permissions/menus.ts; the BE guard looks this row up.
+model RoleMenuGrant {
+  id        Int      @id @default(autoincrement())
+  roleId    Int
+  menu      String
+  canCreate Boolean  @default(false)
+  canRead   Boolean  @default(false)
+  canUpdate Boolean  @default(false)
+  canDelete Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, menu])
+}
+
+model User {
+  id           Int      @id @default(autoincrement())
+  branchId     Int? // NULL = central office (no branch)
+  employeeId   Int?     @unique
+  name         String
+  email        String   @unique
+  phone        String?  @unique
+  password     String
+  status       Status   @default(ACTIVE)
+  roleId       Int?
+  refreshToken String?
+  tokenVersion Int      @default(0) // bump to invalidate all tokens
+
+  branch  Branch? @relation(fields: [branchId], references: [id])
+  roleRef Role?   @relation(fields: [roleId], references: [id])
+}

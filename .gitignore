@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.env
+# DB backups — never commit
+backups/
+uploads/
+*.log
+logs/
