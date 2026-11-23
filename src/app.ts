@@ -8,6 +8,7 @@ import { successResponse } from './utils/response';
 import authRouter from './presentasion/routers/auth/authRouter';
 import branchRouter from './presentasion/routers/branches/branchRouter';
 import userRouter from './presentasion/routers/users/userRouter';
+import roleRouter from './presentasion/routers/roles/roleRouter';
 
 const app = express();
 
@@ -40,10 +41,12 @@ app.get('/api/health', (_req, res) => {
 
 // ── Phase 1 — tenancy + auth ────────────────────────────────────────────────
 app.use('/api/auth', authRouter);
-// Read-only tenancy canaries. The write side (branch provisioning, user
-// management) is a later phase and is deliberately absent.
+// Tenancy. Reads are branch-scoped; writes are central-office only
+// (`superAdminOnly`) — provisioning a branch also creates its ADMIN_CABANG.
 app.use('/api/branches', branchRouter);
 app.use('/api/users', userRouter);
+// Read-only role picker for the user form.
+app.use('/api/roles', roleRouter);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

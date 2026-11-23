@@ -56,3 +56,39 @@ export interface UserListResult {
   items: UserRecord[];
   total: number;
 }
+
+/**
+ * The caller's resolved data scope, handed to the write usecases by the handler.
+ *
+ * It is derived from the SESSION (`req.user`), never from the request body, so a
+ * client cannot widen its own reach by sending a different `branchId`.
+ */
+export interface CallerScope {
+  userId: number;
+  scopeType: 'ALL' | 'BRANCH';
+  branchId: number | null;
+}
+
+/** Row written by the repository. `password` is ALREADY a bcrypt hash here. */
+export interface CreateUserInput {
+  name: string;
+  email: string;
+  password: string;
+  phone?: string | null;
+  roleId: number;
+  branchId: number | null;
+}
+
+/** Role shape needed to decide scope and to refuse super-role escalation. */
+export interface RoleSummary {
+  id: number;
+  name: string;
+  isSuper: boolean;
+  scopeType: string;
+}
+
+export interface CreateUserResult {
+  user: UserRecord;
+  /** Present ONLY when the server generated the password for this response. */
+  temporaryPassword?: string;
+}

@@ -198,28 +198,58 @@ async function main(): Promise<void> {
   }
 
   console.log('\n-- role_menu_grants --');
-  // The full role -> menu grant matrix is a later phase. Only the two READ-ONLY
-  // canaries are granted here, because without them a branch user could not
-  // exercise any route at all and the tenant-isolation behaviour would be
-  // impossible to demonstrate (or to operate). Both grants are read-only:
-  // nothing in this phase may write, so no canCreate/canUpdate/canDelete is set.
-  const CANARY_GRANTS: Array<{ role: string; menu: string }> = [
-    { role: 'ADMIN_CABANG', menu: 'users' },
-    { role: 'ADMIN_CABANG', menu: 'branches' },
-    { role: 'PUSAT_AUDITOR', menu: 'users' },
-    { role: 'PUSAT_AUDITOR', menu: 'branches' },
+  // Phase 2A grants. Deliberately narrow — the full matrix is Phase 2B.
+  //
+  //   ADMIN_CABANG : users  -> read + create + update   (it provisions its own
+  //                           staff; DELETE stays off, deactivation is a status
+  //                           flip so the audit trail survives)
+  //                  roles  -> read only                (it must populate the
+  //                           role picker, and it can NEVER grant a super role
+  //                           — the usecase refuses that regardless of grants)
+  //                  branches -> read only              (it may see its own
+  //                           branch and NOTHING else; provisioning a branch
+  //                           is superadmin-only)
+  //
+  //   PUSAT_AUDITOR: read only on every menu. "The central office only
+  //                  monitors" is expressed here as an ABSENCE of write flags,
+  //                  and the routers that move central counters additionally
+  //                  carry superAdminOnly, so this grant table can never widen it.
+  //
+  //   KASIR / GUDANG: no grants yet — their menus arrive with their modules.
+  const GRANTS: Array<{
+    role: string;
+    menu: string;
+    canRead?: boolean;
+    canCreate?: boolean;
+    canUpdate?: boolean;
+    canDelete?: boolean;
+  }> = [
+    { role: 'ADMIN_CABANG', menu: 'users', canRead: true, canCreate: true, canUpdate: true },
+    { role: 'ADMIN_CABANG', menu: 'branches', canRead: true },
+    { role: 'ADMIN_CABANG', menu: 'roles', canRead: true },
+    { role: 'PUSAT_AUDITOR', menu: 'users', canRead: true },
+    { role: 'PUSAT_AUDITOR', menu: 'branches', canRead: true },
+    { role: 'PUSAT_AUDITOR', menu: 'roles', canRead: true },
   ];
-  for (const grant of CANARY_GRANTS) {
+  for (const grant of GRANTS) {
     const role = await prisma.role.findUnique({ where: { name: grant.role } });
     if (!role) continue;
+    const flags = {
+      canRead: grant.canRead ?? false,
+      canCreate: grant.canCreate ?? false,
+      canUpdate: grant.canUpdate ?? false,
+      canDelete: grant.canDelete ?? false,
+    };
     await prisma.roleMenuGrant.upsert({
       where: { roleId_menu: { roleId: role.id, menu: grant.menu } },
-      create: { roleId: role.id, menu: grant.menu, canRead: true },
-      update: { canRead: true },
+      create: { roleId: role.id, menu: grant.menu, ...flags },
+      update: flags,
     });
-    console.log(`  ${grant.role.padEnd(14)} ${grant.menu.padEnd(10)} canRead`);
+    const on = (['canRead', 'canCreate', 'canUpdate', 'canDelete'] as const)
+      .filter((k) => flags[k])
+      .join(',');
+    console.log(`  ${grant.role.padEnd(14)} ${grant.menu.padEnd(10)} ${on}`);
   }
-  console.log('  (write flags stay 0 — no write route exists in this phase)');
 
   console.log('\nSeed complete. Account emails:');
   for (const account of accounts) console.log(`  - ${account.email}`);

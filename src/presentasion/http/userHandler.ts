@@ -1,21 +1,56 @@
 /**
- * HTTP layer for GET /api/users — the tenant-isolation canary.
+ * HTTP layer for /api/users.
  *
- * The projection carries no `password` and no `refresh_token` (see
- * USER_LIST_SELECT), and the rows are scoped at the repository base layer.
+ * The list projection carries no `password` and no `refresh_token` (see
+ * USER_LIST_SELECT) and is scoped at the repository base layer. The write
+ * handlers derive the caller's scope from `req.user` — never from the body — and
+ * hand it to the usecase, which is where the cross-tenant and escalation rules
+ * are enforced.
  */
 import { Request, Response, NextFunction } from 'express';
-import { ListUsersUsecase } from '../../domain/users/usecase';
+import {
+  CreateUserUsecase,
+  GetUserUsecase,
+  ListUsersUsecase,
+  ResetPasswordUsecase,
+  SetUserStatusUsecase,
+} from '../../domain/users/usecase';
 import { userRepository } from '../../data/db/userRepository';
-import { USER_FILTER_FIELDS } from '../../domain/users/entity';
+import { USER_FILTER_FIELDS, CallerScope } from '../../domain/users/entity';
+import type {
+  CreateUserPayload,
+  ResetPasswordPayload,
+  UserStatusPayload,
+} from '../../domain/users/validation';
+import { UnauthorizedError } from '../../config/errors';
 import {
   getPaginationMeta,
   parsePagination,
   PaginationQuery,
 } from '../../utils/pagination';
-import { paginatedResponse } from '../../utils/response';
+import { parseIdParam } from '../../utils/params';
+import { createdResponse, paginatedResponse, successResponse } from '../../utils/response';
 
 const listUsersUsecase = new ListUsersUsecase(userRepository);
+const getUserUsecase = new GetUserUsecase(userRepository);
+const createUserUsecase = new CreateUserUsecase(userRepository);
+const resetPasswordUsecase = new ResetPasswordUsecase(userRepository);
+const setUserStatusUsecase = new SetUserStatusUsecase(userRepository);
+
+/**
+ * The caller's scope, taken from the SESSION.
+ *
+ * Every write usecase receives this instead of reading `branchId` from the
+ * payload, so a branch administrator cannot widen its reach by editing a request.
+ */
+function callerScope(req: Request): CallerScope {
+  if (!req.user) throw new UnauthorizedError();
+  return {
+    userId: req.user.id,
+    scopeType: req.user.scopeType,
+    branchId: req.user.branchId,
+  };
+}
 
 export const listUsers = async (
   req: Request,
@@ -37,6 +72,103 @@ export const listUsers = async (
     const { items, total } = await listUsersUsecase.execute(params, req.baseWhere ?? {});
 
     return void paginatedResponse(res, items, getPaginationMeta(params, total));
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * GET /api/users/:id — a row outside the caller's branch is a 404, not a 403:
+ * a 403 would confirm that the id exists in another tenant.
+ */
+export const getUser = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const id = parseIdParam(req.params.id, 'user id');
+    const user = await getUserUsecase.execute(id, callerScope(req));
+
+    return void successResponse(res, user);
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * POST /api/users — provision a staff account.
+ *
+ * `data.temporaryPassword` is present ONLY when the server generated it, and is
+ * never returned by any other endpoint.
+ */
+export const createUser = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const payload = req.body as CreateUserPayload;
+
+    const result = await createUserUsecase.execute(
+      {
+        name: payload.name,
+        email: payload.email,
+        password: payload.password,
+        phone: payload.phone,
+        roleId: payload.roleId,
+        branchId: payload.branchId ?? null,
+      },
+      callerScope(req)
+    );
+
+    return void createdResponse(
+      res,
+      result,
+      'User created. Deliver the temporary password now if one was generated — it is shown only once.'
+    );
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const resetUserPassword = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const id = parseIdParam(req.params.id, 'user id');
+    const payload = req.body as ResetPasswordPayload;
+
+    const result = await resetPasswordUsecase.execute(
+      id,
+      { password: payload.password },
+      callerScope(req)
+    );
+
+    return void successResponse(
+      res,
+      result,
+      'Password reset. Every existing session for this user has been invalidated.'
+    );
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const setUserStatus = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const id = parseIdParam(req.params.id, 'user id');
+    const { status } = req.body as UserStatusPayload;
+
+    const user = await setUserStatusUsecase.execute(id, status, callerScope(req));
+
+    return void successResponse(res, user, `User is now ${status}`);
   } catch (err) {
     next(err);
   }

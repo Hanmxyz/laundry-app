@@ -32,10 +32,24 @@ Multi-branch laundry POS backend API — Express 5 + TypeScript 5 + Prisma 7 (`@
 - `PUSAT_AUDITOR` is `scope_type = ALL` + read-only (no create/update/delete grants anywhere). Routes that move central counters must ALSO carry `superAdminOnly`, so a grant handed out through the RBAC screen cannot reopen a closed hole.
 - `tokenVersion` is checked on every request: `logout` increments it, which invalidates every previously issued access token.
 
-## Routes (Phase 1)
+## Routes
 - `POST /api/auth/login` → token in the JSON BODY (Android cannot read an httpOnly cookie) + cookie fallback; `data.branches` is the switcher list for ALL-scoped users.
 - `POST /api/auth/refresh`, `POST /api/auth/logout`, `GET /api/auth/me`.
-- `GET /api/branches`, `GET /api/users` — read-only tenancy canaries, branch-scoped.
+- `GET /api/branches`, `GET /api/users` — branch-scoped reads (`resolveScope`).
+- `GET /api/users/:id` — branch-scoped; a row OUTSIDE the caller's scope is **404, not 403** (a 403 would confirm it exists elsewhere).
+- `POST /api/branches` (superadmin) — provisions a branch AND its `ADMIN_CABANG` admin in ONE transaction.
+- `PUT /api/branches/:id`, `PATCH /api/branches/:id/status` (superadmin).
+- `POST /api/users`, `PUT /api/users/:id/password`, `PATCH /api/users/:id/status` — `resolveScope` + own-branch rule.
+- `GET /api/roles` — read-only `[{ id, name, isSuper, scopeType }]` for the role picker. No role write side in this phase.
+- `:id` params are validated as positive integers → 400, never a Prisma crash.
+
+## Provisioning + user management (Phase 2A)
+- **Provisioning is central-office only.** Every branch write carries `superAdminOnly` ON TOP of `checkPermission('branches', …)`, so a `canCreate` grant handed out through the RBAC screen still cannot mint tenants. Same rule for branch status changes.
+- **A branch admin can never grant a super role.** `CreateUserUsecase` refuses (403) any role whose `is_super` is true for a BRANCH-scoped caller — otherwise the user form becomes a one-click escalation to the central office. A BRANCH-scoped caller also cannot create a `branchId: null` (central-office) account, nor touch a user in another branch.
+- **Transaction/rollback contract.** `POST /api/branches` inserts the branch, hashes the admin password and inserts the admin in a single `prisma.$transaction` owned by `branchRepository.createWithAdmin` (a usecase never imports PrismaClient). A duplicate branch code, a duplicate admin email or a missing `ADMIN_CABANG` role aborts it, so there is never a half-created branch. The missing role is a 500 that tells the operator to run `npm run db:seed`.
+- **Temporary passwords.** If the client omits `password`, the server generates one (crypto, base64url, ≥12 chars) and returns it ONCE as `data.temporaryPassword`. It is never logged, never stored in plaintext, and no other endpoint returns it.
+- **Password reset / deactivation** bump `users.token_version` in the same operation, so every existing session of that user dies immediately. Self-deactivation is a 400.
+- `isCentral` is not settable through the API: the central-office row is a seeded singleton.
 
 ## Boundaries
 - NEVER commit `.env` or `backups/` (both gitignored).
@@ -58,7 +72,8 @@ Multi-branch laundry POS backend API — Express 5 + TypeScript 5 + Prisma 7 (`@
 - `TS2339 Property X does not exist on PrismaClient` after a schema change → run `npx prisma generate`.
 - `Do not know how to serialize a BigInt` → the `BigInt.prototype.toJSON` patch in `src/server.ts`.
 - Prisma pool timeout / RSA public key error → `allowPublicKeyRetrieval: true` in `src/config/database.ts`.
-- `403 You do not have canRead access on menu "x"` for a user that should have it → the grant lives in `role_menu_grants` on the ROLE, not the user; only the two read-only canaries are seeded so far.
+- `403 You do not have canRead access on menu "x"` for a user that should have it → the grant lives in `role_menu_grants` on the ROLE, not the user; only the two read-only canaries are seeded so far, so the Phase 2A write routes need `canCreate`/`canUpdate` grants (the full matrix seeder is a later phase).
+- `403 This action is restricted to central administrators` → the route carries `superAdminOnly`: branch provisioning and branch updates are central-office only, no matter which grants the role holds.
 - `403 Permission key is unknown: x` → add the key to `MENU_KEYS` in `src/domain/permissions/menus.ts`; the guard refuses an unregistered key on purpose.
 - A branch user sees another branch's rows → that is a BUG, never a config: run `npm test` (the scoping cases are in `src/__tests__/phase1.test.ts`).
 - `Invalid branchId ... must be a positive integer` / `Unknown branchId ...` → `X-Branch-Id` is only honoured for a `scope_type = ALL` user, and it must name a real branch.
