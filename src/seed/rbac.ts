@@ -100,7 +100,10 @@ export const RBAC_MATRIX: readonly RoleGrantMatrix[] = [
     role: 'ADMIN_CABANG',
     grants: readAllWithWrites({
       users: { canCreate: true, canUpdate: true },
-      customers: { canCreate: true, canUpdate: true, canDelete: true },
+      // No canDelete anywhere in this matrix. Removing a master row that a
+      // transaction already points at destroys the audit trail, so the write
+      // side always deactivates (status -> INACTIVE) instead of deleting.
+      customers: { canCreate: true, canUpdate: true },
       orders: { canCreate: true, canUpdate: true },
       payments: { canCreate: true },
       receivables: { canCreate: true, canUpdate: true },
