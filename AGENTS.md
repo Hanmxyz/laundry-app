@@ -12,6 +12,8 @@ Multi-branch laundry POS backend API — Express 5 + TypeScript 5 + Prisma 7 (`@
 - Type check: `npx tsc --noEmit`
 - Tests: `npm test` (vitest run)
 - Seed: `npm run db:seed` (idempotent; needs `SEED_SUPERADMIN_EMAIL`, `SEED_SUPERADMIN_PASSWORD`, `SEED_ADMIN_PASSWORD`)
+- RBAC grants: `npm run rbac:seed` (`npx tsx scripts/rbac/seed-rbac.ts`) — apply the grant matrix, reconciling removals; add `--dry-run` to preview. `npm run rbac:verify` asserts the DB equals the matrix exactly.
+- Tenant-scope audit: `npm run audit:scope` (`node scripts/audit/audit-tenant-scope.js`) — exits 1 if a non-global table lacks an indexed, non-nullable `branch_id`. Add `--json` for machine output.
 - Apply a migration: `bash scripts/migrations/apply-<name>.sh` — the script's pre-flight REFUSES to re-apply
 - **FORBIDDEN:** `prisma migrate dev`, `prisma db push`, `prisma migrate reset`. The `laundry_db` database is UNMANAGED — DDL is hand-written SQL in `prisma/migrations/<timestamp>_<name>/migration.sql`, applied by a guarded script and recorded with `npx prisma migrate resolve --applied <name>`.
 
@@ -31,6 +33,13 @@ Multi-branch laundry POS backend API — Express 5 + TypeScript 5 + Prisma 7 (`@
 - Central-office profile switching = one login, then `X-Branch-Id` per request. No token swapping, no impersonation.
 - `PUSAT_AUDITOR` is `scope_type = ALL` + read-only (no create/update/delete grants anywhere). Routes that move central counters must ALSO carry `superAdminOnly`, so a grant handed out through the RBAC screen cannot reopen a closed hole.
 - `tokenVersion` is checked on every request: `logout` increments it, which invalidates every previously issued access token.
+
+## RBAC seeding + tenant scope
+- The grant matrix is ONE exported const (`RBAC_MATRIX` in `src/seed/rbac.ts`), built from `MENU_KEYS`. NEVER hardcode a menu key name anywhere — import the registry (`src/domain/permissions/menus.ts`); a key that is not in it can never match a guard, so the seeder refuses to write it and the audit reports it.
+- The RBAC seeder RECONCILES, it does not just upsert: rows the matrix no longer grants for a role, and rows whose `menu` is not in `MENU_KEYS`, are DELETED and printed. A re-run is a no-op. Never seed grants with a bare upsert loop — a revoked grant would survive forever.
+- `SUPER_ADMIN` holds NO grant rows (`is_super` bypasses `checkPermission`, so a row would mislead an RBAC screen); `PUSAT_AUDITOR` holds read on every key and zero write flags.
+- **A new transactional table MUST carry `branch_id` NOT NULL, indexed (own index or the LEADING column of a composite), with an FK to `branches.id`.** `npm run audit:scope` fails otherwise. A nullable `branch_id` on transactional data is a WARN because such a row is invisible to every scoped query.
+- A deliberately global table must be added to the audit's allow-list WITH a one-line reason — that is a design statement, not a convenience.
 
 ## Routes
 - `POST /api/auth/login` → token in the JSON BODY (Android cannot read an httpOnly cookie) + cookie fallback; `data.branches` is the switcher list for ALL-scoped users.
@@ -72,7 +81,7 @@ Multi-branch laundry POS backend API — Express 5 + TypeScript 5 + Prisma 7 (`@
 - `TS2339 Property X does not exist on PrismaClient` after a schema change → run `npx prisma generate`.
 - `Do not know how to serialize a BigInt` → the `BigInt.prototype.toJSON` patch in `src/server.ts`.
 - Prisma pool timeout / RSA public key error → `allowPublicKeyRetrieval: true` in `src/config/database.ts`.
-- `403 You do not have canRead access on menu "x"` for a user that should have it → the grant lives in `role_menu_grants` on the ROLE, not the user; only the two read-only canaries are seeded so far, so the Phase 2A write routes need `canCreate`/`canUpdate` grants (the full matrix seeder is a later phase).
+- `403 You do not have canRead access on menu "x"` for a user that should have it → the grant lives in `role_menu_grants` on the ROLE, not the user; run `npm run rbac:seed`, then `npm run rbac:verify`.
 - `403 This action is restricted to central administrators` → the route carries `superAdminOnly`: branch provisioning and branch updates are central-office only, no matter which grants the role holds.
 - `403 Permission key is unknown: x` → add the key to `MENU_KEYS` in `src/domain/permissions/menus.ts`; the guard refuses an unregistered key on purpose.
 - A branch user sees another branch's rows → that is a BUG, never a config: run `npm test` (the scoping cases are in `src/__tests__/phase1.test.ts`).
