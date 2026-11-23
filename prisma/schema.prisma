@@ -6,6 +6,10 @@
 // script. `prisma migrate dev` / `db push` / `migrate reset` are FORBIDDEN.
 // `npx prisma generate` is always allowed.
 //
+// Table and column names are snake_case in the database (`@@map` / `@map`),
+// matching the sibling travel-api project. The Prisma models stay PascalCase
+// and the client API stays camelCase.
+//
 // Phase 0 intentionally ships ONLY the tenancy + identity models. Every other
 // model (shifts, orders, payments, stock, services, ...) arrives in later phases.
 
@@ -17,87 +21,104 @@ datasource db {
   provider = "mysql"
 }
 
+/// Shared soft state. INACTIVE is written on delete by the CRUD base and
+/// filtered out of list queries, so this enum must keep that member.
 enum Status {
   ACTIVE
   INACTIVE
   PENDING
 }
 
+/// RBAC data scope. ALL = no filtering, BRANCH = filter by users.branch_id.
+/// Deliberately on the ROLE, not the user, so one role can be reused across
+/// branches.
 enum ScopeType {
   ALL
   BRANCH
 }
 
 model Branch {
-  id        Int      @id @default(autoincrement())
-  code      String   @unique // BR-CENTRAL, BR-BRANCH01
-  name      String
-  address   String?
-  phone     String?
-  isCentral Boolean  @default(false) // exactly one row = the central office
-  status    Status   @default(ACTIVE)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id        Int      @id @default(autoincrement()) @map("id")
+  code      String   @unique @map("code") // BR-CENTRAL, BR-BRANCH01
+  name      String   @map("name")
+  address   String?  @map("address") @db.Text
+  phone     String?  @map("phone")
+  isCentral Boolean  @default(false) @map("is_central") // exactly one row = the central office
+  status    Status   @default(ACTIVE) @map("status")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
   users User[]
+
+  @@map("branches")
 }
 
 model Role {
-  id        Int       @id @default(autoincrement())
-  name      String    @unique
-  isSuper   Boolean   @default(false)
-  scopeType ScopeType @default(BRANCH) // ALL | BRANCH
-  isSystem  Boolean   @default(false)
+  id        Int       @id @default(autoincrement()) @map("id")
+  name      String    @unique @map("name")
+  isSuper   Boolean   @default(false) @map("is_super")
+  scopeType ScopeType @default(BRANCH) @map("scope_type") // ALL | BRANCH
+  isSystem  Boolean   @default(false) @map("is_system")
 
-  groupGrants RoleGroupGrant[]
-  menuGrants  RoleMenuGrant[]
+  groupGrants RoleGroupGrant[] @relation("RoleGroupGrants")
+  menuGrants  RoleMenuGrant[]  @relation("RoleMenuGrants")
   users       User[]
+
+  @@map("roles")
 }
 
 /// LEVEL 1 — sidebar group visibility. Purely presentational: an un-granted
 /// group has no RoleMenuGrant rows for its items, so the BE guard already 403s.
 model RoleGroupGrant {
-  id        Int      @id @default(autoincrement())
-  roleId    Int
-  groupKey  String
-  createdAt DateTime @default(now())
+  id        Int      @id @default(autoincrement()) @map("id")
+  roleId    Int      @map("role_id")
+  groupKey  String   @map("group_key")
+  createdAt DateTime @default(now()) @map("created_at")
 
-  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  role Role @relation("RoleGroupGrants", fields: [roleId], references: [id], onDelete: Cascade)
 
   @@unique([roleId, groupKey])
+  @@map("role_group_grants")
 }
 
 /// LEVEL 2 + 3 — the actual enforcement. `menu` must match a MENU_KEYS entry
 /// from src/domain/permissions/menus.ts; the BE guard looks this row up.
 model RoleMenuGrant {
-  id        Int      @id @default(autoincrement())
-  roleId    Int
-  menu      String
-  canCreate Boolean  @default(false)
-  canRead   Boolean  @default(false)
-  canUpdate Boolean  @default(false)
-  canDelete Boolean  @default(false)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id        Int      @id @default(autoincrement()) @map("id")
+  roleId    Int      @map("role_id")
+  menu      String   @map("menu")
+  canCreate Boolean  @default(false) @map("can_create")
+  canRead   Boolean  @default(false) @map("can_read")
+  canUpdate Boolean  @default(false) @map("can_update")
+  canDelete Boolean  @default(false) @map("can_delete")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
-  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  role Role @relation("RoleMenuGrants", fields: [roleId], references: [id], onDelete: Cascade)
 
   @@unique([roleId, menu])
+  @@map("role_menu_grants")
 }
 
 model User {
-  id           Int      @id @default(autoincrement())
-  branchId     Int? // NULL = central office (no branch)
-  employeeId   Int?     @unique
-  name         String
-  email        String   @unique
-  phone        String?  @unique
-  password     String
-  status       Status   @default(ACTIVE)
-  roleId       Int?
-  refreshToken String?
-  tokenVersion Int      @default(0) // bump to invalidate all tokens
+  id           Int      @id @default(autoincrement()) @map("id")
+  branchId     Int?     @map("branch_id") // NULL = central office (no branch)
+  employeeId   Int?     @unique @map("employee_id")
+  name         String   @map("name")
+  email        String   @unique @map("email")
+  phone        String?  @unique @map("phone")
+  password     String   @map("password")
+  status       Status   @default(ACTIVE) @map("status")
+  roleId       Int?     @map("role_id")
+  refreshToken String?  @map("refresh_token")
+  /// Bumped to invalidate every issued token for this user at once.
+  tokenVersion Int      @default(0) @map("token_version")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
 
   branch  Branch? @relation(fields: [branchId], references: [id])
   roleRef Role?   @relation(fields: [roleId], references: [id])
+
+  @@index([branchId])
+  @@map("users")
 }
