@@ -5,6 +5,9 @@ import morgan from 'morgan';
 import cookieParser from 'cookie-parser';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
 import { successResponse } from './utils/response';
+import authRouter from './presentasion/routers/auth/authRouter';
+import branchRouter from './presentasion/routers/branches/branchRouter';
+import userRouter from './presentasion/routers/users/userRouter';
 
 const app = express();
 
@@ -19,7 +22,10 @@ app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 
-if (process.env.NODE_ENV !== 'production') {
+// Request logging is for a human watching a dev server. It is suppressed under
+// vitest so the test run reports assertions, not a wall of HTTP access lines.
+const isTestRun = process.env.NODE_ENV === 'test' || process.env.VITEST === 'true';
+if (process.env.NODE_ENV !== 'production' && !isTestRun) {
   app.use(morgan('dev'));
 }
 
@@ -31,6 +37,13 @@ app.get('/api/health', (_req, res) => {
     'Service is healthy'
   );
 });
+
+// ── Phase 1 — tenancy + auth ────────────────────────────────────────────────
+app.use('/api/auth', authRouter);
+// Read-only tenancy canaries. The write side (branch provisioning, user
+// management) is a later phase and is deliberately absent.
+app.use('/api/branches', branchRouter);
+app.use('/api/users', userRouter);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

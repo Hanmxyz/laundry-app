@@ -120,6 +120,25 @@ export function buildOrderBy(params: PaginationParams): Record<string, 'asc' | '
   return { [params.sort]: params.sortDir };
 }
 
+/**
+ * Constrain `params.sort` to a per-route whitelist.
+ *
+ * `sort` arrives from the query string, and `buildOrderBy` interpolates it
+ * straight into a Prisma `orderBy` key. Without a whitelist, `?sort=<any column>`
+ * makes the database order by a column the endpoint never intended to expose
+ * (and it errors with an opaque Prisma message on a column that does not exist).
+ * An unknown value silently falls back to `fallback` rather than 400-ing, so a
+ * stale client bookmark keeps working.
+ */
+export function clampSortField(
+  params: PaginationParams,
+  allowed: readonly string[],
+  fallback: string
+): PaginationParams {
+  if (allowed.includes(params.sort)) return params;
+  return { ...params, sort: fallback };
+}
+
 export function getPaginationMeta(params: PaginationParams, total: number) {
   const totalPages = Math.ceil(total / params.limit) || 0;
   return {

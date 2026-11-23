@@ -11,7 +11,8 @@ Multi-branch laundry POS backend API — Express 5 + TypeScript 5 + Prisma 7 (`@
 - Start built: `npm start` (node dist/server.js)
 - Type check: `npx tsc --noEmit`
 - Tests: `npm test` (vitest run)
-- Seed: `npm run db:seed`
+- Seed: `npm run db:seed` (idempotent; needs `SEED_SUPERADMIN_EMAIL`, `SEED_SUPERADMIN_PASSWORD`, `SEED_ADMIN_PASSWORD`)
+- Apply a migration: `bash scripts/migrations/apply-<name>.sh` — the script's pre-flight REFUSES to re-apply
 - **FORBIDDEN:** `prisma migrate dev`, `prisma db push`, `prisma migrate reset`. The `laundry_db` database is UNMANAGED — DDL is hand-written SQL in `prisma/migrations/<timestamp>_<name>/migration.sql`, applied by a guarded script and recorded with `npx prisma migrate resolve --applied <name>`.
 
 ## Conventions
@@ -22,6 +23,19 @@ Multi-branch laundry POS backend API — Express 5 + TypeScript 5 + Prisma 7 (`@
 - Money is `DECIMAL`: `String()`/`Number()` a Decimal before serializing; `BigInt.prototype.toJSON` is patched in `src/server.ts`.
 - `branchId` is never trusted from the client — scope comes from the authenticated session.
 - All file content is English: code, comments, docs, filenames, commit messages.
+
+## Authorization + tenant scoping
+- `MENU_KEYS` in `src/domain/permissions/menus.ts` is the SINGLE source of truth for permission keys. `checkPermission(menu, action)` fails LOUDLY on an unknown key — a typo must never become a silent 403. Add new keys there first.
+- Guards: `checkPermission('x','canRead')` = authenticate + per-resource/action grant from `role_menu_grants`. `req.user.isSuper` (the role row's `is_super` flag, NEVER a role name) bypasses. No linked role = fail closed.
+- `resolveScope` (`src/middleware/branchScope.ts`) derives `req.effectiveBranchId` + `req.baseWhere` from the SESSION. A BRANCH-scoped user's `?branchId` / `X-Branch-Id` is ignored entirely, and a BRANCH user with a null `branchId` is refused. Only a `scope_type = ALL` user may pick a branch via `X-Branch-Id` (or `?branchId`); an unknown or non-numeric id is 400, never a silent fallback.
+- Central-office profile switching = one login, then `X-Branch-Id` per request. No token swapping, no impersonation.
+- `PUSAT_AUDITOR` is `scope_type = ALL` + read-only (no create/update/delete grants anywhere). Routes that move central counters must ALSO carry `superAdminOnly`, so a grant handed out through the RBAC screen cannot reopen a closed hole.
+- `tokenVersion` is checked on every request: `logout` increments it, which invalidates every previously issued access token.
+
+## Routes (Phase 1)
+- `POST /api/auth/login` → token in the JSON BODY (Android cannot read an httpOnly cookie) + cookie fallback; `data.branches` is the switcher list for ALL-scoped users.
+- `POST /api/auth/refresh`, `POST /api/auth/logout`, `GET /api/auth/me`.
+- `GET /api/branches`, `GET /api/users` — read-only tenancy canaries, branch-scoped.
 
 ## Boundaries
 - NEVER commit `.env` or `backups/` (both gitignored).
@@ -44,3 +58,8 @@ Multi-branch laundry POS backend API — Express 5 + TypeScript 5 + Prisma 7 (`@
 - `TS2339 Property X does not exist on PrismaClient` after a schema change → run `npx prisma generate`.
 - `Do not know how to serialize a BigInt` → the `BigInt.prototype.toJSON` patch in `src/server.ts`.
 - Prisma pool timeout / RSA public key error → `allowPublicKeyRetrieval: true` in `src/config/database.ts`.
+- `403 You do not have canRead access on menu "x"` for a user that should have it → the grant lives in `role_menu_grants` on the ROLE, not the user; only the two read-only canaries are seeded so far.
+- `403 Permission key is unknown: x` → add the key to `MENU_KEYS` in `src/domain/permissions/menus.ts`; the guard refuses an unregistered key on purpose.
+- A branch user sees another branch's rows → that is a BUG, never a config: run `npm test` (the scoping cases are in `src/__tests__/phase1.test.ts`).
+- `Invalid branchId ... must be a positive integer` / `Unknown branchId ...` → `X-Branch-Id` is only honoured for a `scope_type = ALL` user, and it must name a real branch.
+- `This session is no longer valid` → `logout` (or a password reset) bumped `token_version`; sign in again.

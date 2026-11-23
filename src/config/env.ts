@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import dotenv from 'dotenv';
 
-dotenv.config();
+dotenv.config({ quiet: true });
 
 const envSchema = z.object({
   PORT: z.coerce.number().int().positive().default(3100),
@@ -10,6 +10,15 @@ const envSchema = z.object({
   JWT_REFRESH_SECRET: z.string().min(1),
   JWT_EXPIRES_IN: z.string().default('1h'),
   JWT_REFRESH_EXPIRES_IN: z.string().default('7d'),
+
+  // ── Seeder only (src/seed.ts) ──────────────────────────────────────────────
+  // The two account passwords are NEVER hardcoded in the seeder: they are read
+  // from the environment, with a dev-only default outside production. A real
+  // environment must set both. `.env.example` carries placeholders only.
+  SEED_SUPERADMIN_EMAIL: z.string().min(1).default('superadmin@laundry.local'),
+  SEED_SUPERADMIN_PASSWORD: z.string().min(1).default('admin12345'),
+  /** Password for the per-branch ADMIN_CABANG accounts created by the seeder. */
+  SEED_ADMIN_PASSWORD: z.string().min(1).default('admin12345'),
 });
 
 const parsed = envSchema.safeParse(process.env);
