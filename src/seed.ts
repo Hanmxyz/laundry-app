@@ -14,12 +14,15 @@
  *   SEED_ADMIN_PASSWORD       (the per-branch ADMIN_CABANG accounts)
  * The created account EMAILS are printed; the passwords never are.
  *
- * NOT SEEDED — the full `role_menu_grants` matrix is deliberately deferred to a
- * later phase. Phase 1 only needs the roles, the branches and the users to prove
- * authentication + tenancy scoping, so ONLY two read-only canary grants are
- * written (`users` and `branches`, for ADMIN_CABANG and PUSAT_AUDITOR). A role
- * with no grant is refused (fails closed) by `checkPermission`; the SUPER_ADMIN
- * account works regardless because `isSuper` bypasses grant lookups.
+ * NOT SEEDED HERE — `role_menu_grants`. The grant matrix moved to its own
+ * reconciling seeder (`scripts/rbac/seed-rbac.ts`, matrix in
+ * `src/seed/rbac.ts`) because a grant table needs more than an upsert loop: a
+ * row that was revoked in code has to be DELETED, or it survives forever. This
+ * seeder therefore stops after roles, branches and users and tells the operator
+ * which command to run next.
+ *
+ * ORDER MATTERS: this seeder creates the ROLES the RBAC seeder looks up, so run
+ * `npm run db:seed` first, then `npm run rbac:seed`.
  */
 import bcrypt from 'bcrypt';
 import { prisma } from './config/database';
@@ -197,59 +200,13 @@ async function main(): Promise<void> {
     console.log(`  ${account.created ? 'created' : 'exists '}  ${account.email}`);
   }
 
+  // Grants are NOT written here. The matrix lives in `src/seed/rbac.ts` and is
+  // applied by `scripts/rbac/seed-rbac.ts`, which also RECONCILES: a grant that
+  // was revoked in code is deleted, and a row whose menu key is not in
+  // MENU_KEYS is deleted. Keeping a second, narrower copy of the matrix in this
+  // file is exactly how the two drift apart.
   console.log('\n-- role_menu_grants --');
-  // Phase 2A grants. Deliberately narrow — the full matrix is Phase 2B.
-  //
-  //   ADMIN_CABANG : users  -> read + create + update   (it provisions its own
-  //                           staff; DELETE stays off, deactivation is a status
-  //                           flip so the audit trail survives)
-  //                  roles  -> read only                (it must populate the
-  //                           role picker, and it can NEVER grant a super role
-  //                           — the usecase refuses that regardless of grants)
-  //                  branches -> read only              (it may see its own
-  //                           branch and NOTHING else; provisioning a branch
-  //                           is superadmin-only)
-  //
-  //   PUSAT_AUDITOR: read only on every menu. "The central office only
-  //                  monitors" is expressed here as an ABSENCE of write flags,
-  //                  and the routers that move central counters additionally
-  //                  carry superAdminOnly, so this grant table can never widen it.
-  //
-  //   KASIR / GUDANG: no grants yet — their menus arrive with their modules.
-  const GRANTS: Array<{
-    role: string;
-    menu: string;
-    canRead?: boolean;
-    canCreate?: boolean;
-    canUpdate?: boolean;
-    canDelete?: boolean;
-  }> = [
-    { role: 'ADMIN_CABANG', menu: 'users', canRead: true, canCreate: true, canUpdate: true },
-    { role: 'ADMIN_CABANG', menu: 'branches', canRead: true },
-    { role: 'ADMIN_CABANG', menu: 'roles', canRead: true },
-    { role: 'PUSAT_AUDITOR', menu: 'users', canRead: true },
-    { role: 'PUSAT_AUDITOR', menu: 'branches', canRead: true },
-    { role: 'PUSAT_AUDITOR', menu: 'roles', canRead: true },
-  ];
-  for (const grant of GRANTS) {
-    const role = await prisma.role.findUnique({ where: { name: grant.role } });
-    if (!role) continue;
-    const flags = {
-      canRead: grant.canRead ?? false,
-      canCreate: grant.canCreate ?? false,
-      canUpdate: grant.canUpdate ?? false,
-      canDelete: grant.canDelete ?? false,
-    };
-    await prisma.roleMenuGrant.upsert({
-      where: { roleId_menu: { roleId: role.id, menu: grant.menu } },
-      create: { roleId: role.id, menu: grant.menu, ...flags },
-      update: flags,
-    });
-    const on = (['canRead', 'canCreate', 'canUpdate', 'canDelete'] as const)
-      .filter((k) => flags[k])
-      .join(',');
-    console.log(`  ${grant.role.padEnd(14)} ${grant.menu.padEnd(10)} ${on}`);
-  }
+  console.log('  skipped: run `npx tsx scripts/rbac/seed-rbac.ts` (npm run rbac:seed) to apply the grant matrix.');
 
   console.log('\nSeed complete. Account emails:');
   for (const account of accounts) console.log(`  - ${account.email}`);

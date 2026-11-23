@@ -9,6 +9,9 @@
     "start": "node dist/server.js",
     "db:generate": "prisma generate",
     "db:seed": "tsx src/seed.ts",
+    "rbac:seed": "tsx scripts/rbac/seed-rbac.ts",
+    "rbac:verify": "tsx scripts/rbac/seed-rbac.ts --verify",
+    "audit:scope": "node scripts/audit/audit-tenant-scope.js",
     "test": "vitest run"
   },
   "keywords": [
