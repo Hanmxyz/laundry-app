@@ -9,6 +9,10 @@ import authRouter from './presentasion/routers/auth/authRouter';
 import branchRouter from './presentasion/routers/branches/branchRouter';
 import userRouter from './presentasion/routers/users/userRouter';
 import roleRouter from './presentasion/routers/roles/roleRouter';
+import unitsRouter from './presentasion/routers/units/unitsRouter';
+import categoriesRouter from './presentasion/routers/categories/categoriesRouter';
+import servicesRouter from './presentasion/routers/services/servicesRouter';
+import productsRouter from './presentasion/routers/products/productsRouter';
 
 const app = express();
 
@@ -47,6 +51,15 @@ app.use('/api/branches', branchRouter);
 app.use('/api/users', userRouter);
 // Read-only role picker for the user form.
 app.use('/api/roles', roleRouter);
+
+// ── Phase 3A — global catalogue master data ─────────────────────────────────
+// All four families are GLOBAL tables (no branch_id): reads are open to any role
+// holding the grant, writes carry `superAdminOnly` because the central office
+// owns prices and the catalogue. No `resolveScope` is mounted on these routes.
+app.use('/api/units', unitsRouter);
+app.use('/api/categories', categoriesRouter);
+app.use('/api/services', servicesRouter);
+app.use('/api/products', productsRouter);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

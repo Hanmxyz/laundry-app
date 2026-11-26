@@ -1,0 +1,138 @@
+import { prisma } from '../../config/database';
+import { ServiceRepository } from '../../domain/services/repository';
+import {
+  CreateServiceInput,
+  SERVICE_SORT_FIELDS,
+  ServiceListResult,
+  ServiceRecord,
+  ServiceStatus,
+  UpdateServiceInput,
+} from '../../domain/services/entity';
+import {
+  buildOrderBy,
+  buildWhereFilter,
+  clampSortField,
+  PaginationParams,
+} from '../../utils/pagination';
+
+/** The shape Prisma returns for a `services` row (price is a Decimal object). */
+interface ServiceRow {
+  id: number;
+  code: string;
+  name: string;
+  unitType: string;
+  category: string;
+  price: { toString(): string };
+  isActive: boolean;
+  description: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/**
+ * DECIMAL(14,2) is serialized as a STRING. Handing a float to the Android client
+ * (or to JSON.stringify) loses cents; a string keeps the exact value the
+ * database holds.
+ */
+function toRecord(row: ServiceRow): ServiceRecord {
+  return {
+    id: row.id,
+    code: row.code,
+    name: row.name,
+    unitType: row.unitType,
+    category: row.category,
+    price: row.price.toString(),
+    isActive: row.isActive,
+    description: row.description,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+/** `?isActive=` arrives as a string from the query string — normalize it. */
+function parseIsActive(raw: unknown): boolean | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === true || raw === 1 || raw === 'true' || raw === '1') return true;
+  if (raw === false || raw === 0 || raw === 'false' || raw === '0') return false;
+  return undefined;
+}
+
+export class PrismaServiceRepository implements ServiceRepository {
+  async findMany(params: PaginationParams): Promise<ServiceListResult> {
+    const scoped = clampSortField(params, SERVICE_SORT_FIELDS, 'id');
+
+    // Active services only by default. `isActive` is whitelisted, so
+    // `?isActive=false` merges on top of this base and reopens retired rows.
+    const where = buildWhereFilter(scoped, { isActive: true });
+
+    const requested = parseIsActive(
+      params.filters?.isActive ?? params.filters?.isactive
+    );
+    if (requested !== undefined) where.isActive = requested;
+
+    const [items, total] = await Promise.all([
+      prisma.service.findMany({
+        where,
+        skip: scoped.skip,
+        take: scoped.take,
+        orderBy: buildOrderBy(scoped),
+      }),
+      prisma.service.count({ where }),
+    ]);
+
+    return { items: items.map((row) => toRecord(row as ServiceRow)), total };
+  }
+
+  async findById(id: number): Promise<ServiceRecord | null> {
+    const row = await prisma.service.findUnique({ where: { id } });
+    return row ? toRecord(row as ServiceRow) : null;
+  }
+
+  async create(input: CreateServiceInput): Promise<ServiceRecord> {
+    const row = await prisma.service.create({
+      data: {
+        code: input.code,
+        name: input.name,
+        unitType: input.unitType,
+        category: input.category,
+        // toFixed(2) keeps the DECIMAL(14,2) scale instead of relying on float
+        // formatting.
+        price: input.price.toFixed(2),
+        description: input.description ?? null,
+        isActive: true,
+      },
+    });
+    return toRecord(row as ServiceRow);
+  }
+
+  async update(id: number, input: UpdateServiceInput): Promise<ServiceRecord> {
+    const row = await prisma.service.update({
+      where: { id },
+      data: {
+        ...(input.code !== undefined ? { code: input.code } : {}),
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.unitType !== undefined ? { unitType: input.unitType } : {}),
+        ...(input.category !== undefined ? { category: input.category } : {}),
+        ...(input.price !== undefined ? { price: input.price.toFixed(2) } : {}),
+        ...(input.description !== undefined ? { description: input.description } : {}),
+      },
+    });
+    return toRecord(row as ServiceRow);
+  }
+
+  async setStatus(id: number, status: ServiceStatus): Promise<ServiceRecord> {
+    const row = await prisma.service.update({
+      where: { id },
+      data: { isActive: status === 'ACTIVE' },
+    });
+    return toRecord(row as ServiceRow);
+  }
+
+  async existsByCode(code: string, exceptId?: number): Promise<boolean> {
+    const row = await prisma.service.findUnique({ where: { code }, select: { id: true } });
+    if (!row) return false;
+    return exceptId === undefined ? true : row.id !== exceptId;
+  }
+}
+
+export const servicesRepository = new PrismaServiceRepository();

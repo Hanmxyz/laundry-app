@@ -1,0 +1,35 @@
+import { PaginationParams } from '../../utils/pagination';
+import {
+  CreateServiceInput,
+  ServiceListResult,
+  ServiceRecord,
+  ServiceStatus,
+  UpdateServiceInput,
+} from './entity';
+
+/**
+ * Persistence contract for the service catalogue.
+ *
+ * INTERFACE ONLY — the Prisma implementation lives in
+ * `src/data/db/servicesRepository.ts`, so a usecase never sees Prisma.
+ */
+export interface ServiceRepository {
+  /**
+   * Paginated list. Inactive services are excluded unless the caller asked for
+   * them explicitly (`?isActive=false`); that default belongs to the data layer.
+   */
+  findMany(params: PaginationParams): Promise<ServiceListResult>;
+
+  /** Unscoped single lookup — used to decide existence before a write. */
+  findById(id: number): Promise<ServiceRecord | null>;
+
+  create(input: CreateServiceInput): Promise<ServiceRecord>;
+
+  update(id: number, input: UpdateServiceInput): Promise<ServiceRecord>;
+
+  /** Flip ACTIVE <-> INACTIVE (the `is_active` boolean). No physical delete. */
+  setStatus(id: number, status: ServiceStatus): Promise<ServiceRecord>;
+
+  /** Unique-code probe; `exceptId` excludes the row being edited. */
+  existsByCode(code: string, exceptId?: number): Promise<boolean>;
+}
