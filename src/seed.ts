@@ -1,5 +1,6 @@
 /**
- * Phase 1 seeder — roles, branches and users. Idempotent.
+ * Seeder — roles, branches, users and the Phase 3A global catalogue
+ * (units, categories, services, products). Idempotent.
  *
  * Run:   npm run db:seed      (tsx src/seed.ts)
  *
@@ -150,11 +151,253 @@ async function ensureUser(params: {
   return { email: params.email, created: true };
 }
 
+
+// ── Phase 3A — global catalogue master data ─────────────────────────────────
+// Units, categories, services and products are GLOBAL tables (no branch_id) and
+// every price is set by the central office. Each block upserts on `code`, so a
+// re-run reconciles drifted values instead of duplicating rows.
+
+interface SeedUnit {
+  code: string;
+  name: string;
+}
+
+const UNITS: SeedUnit[] = [
+  { code: 'KG', name: 'Kilogram' },
+  { code: 'PCS', name: 'Pieces' },
+  { code: 'METER', name: 'Meter' },
+];
+
+interface SeedCategory {
+  code: string;
+  name: string;
+  description: string;
+}
+
+const CATEGORIES: SeedCategory[] = [
+  { code: 'CUCIAN', name: 'Cucian', description: 'Laundry services (wash, dry, iron)' },
+  {
+    code: 'AKSESORIS',
+    name: 'Aksesoris',
+    description: 'Accessories and consumables sold at the counter',
+  },
+];
+
+interface SeedService {
+  code: string;
+  name: string;
+  unitType: 'KG' | 'ITEM' | 'COIN';
+  category: 'SELF_SERVICE' | 'FULL_SERVICE' | 'EXPRESS';
+  price: string;
+  description: string;
+}
+
+/** The exact service set from the source workbook the project was derived from. */
+const SERVICES: SeedService[] = [
+  {
+    code: 'CK-LIPAT',
+    name: 'Cuci Kering Lipat',
+    unitType: 'KG',
+    category: 'FULL_SERVICE',
+    price: '7000.00',
+    description: 'Wash, dry and fold by weight',
+  },
+  {
+    code: 'CUCI',
+    name: 'Cuci Saja',
+    unitType: 'KG',
+    category: 'SELF_SERVICE',
+    price: '5000.00',
+    description: 'Wash only, self service',
+  },
+  {
+    code: 'KERING',
+    name: 'Kering Saja',
+    unitType: 'KG',
+    category: 'SELF_SERVICE',
+    price: '4000.00',
+    description: 'Dry only, self service',
+  },
+  {
+    code: 'CK',
+    name: 'Cuci Kering',
+    unitType: 'KG',
+    category: 'SELF_SERVICE',
+    price: '6000.00',
+    description: 'Wash and dry, self service',
+  },
+  {
+    code: 'BEDCOVER',
+    name: 'Bed Cover',
+    unitType: 'ITEM',
+    category: 'FULL_SERVICE',
+    price: '25000.00',
+    description: 'Per piece',
+  },
+  {
+    code: 'SELIMUT',
+    name: 'Selimut Tebal',
+    unitType: 'ITEM',
+    category: 'FULL_SERVICE',
+    price: '30000.00',
+    description: 'Thick blanket, per piece',
+  },
+  {
+    code: 'KOIN',
+    name: 'Tambah Koin',
+    unitType: 'COIN',
+    category: 'SELF_SERVICE',
+    price: '5000.00',
+    description: 'Additional self-service coin',
+  },
+  {
+    code: 'EXPRESS-CK',
+    name: 'Cuci Kering Lipat Express',
+    unitType: 'KG',
+    category: 'EXPRESS',
+    price: '12000.00',
+    description: 'Wash, dry and fold with express turnaround',
+  },
+];
+
+interface SeedProduct {
+  code: string;
+  name: string;
+  unit: string;
+  price: string;
+  cost: string;
+  minStock: number;
+}
+
+/**
+ * The central accessory catalogue. `stock` is NOT seeded as a writable value:
+ * every product starts at the column default (0), because the counter may only
+ * move through the stock ledger (Phase 4).
+ */
+const PRODUCTS: SeedProduct[] = [
+  { code: 'ACC-SABUN', name: 'Sabun', unit: 'pcs', price: '1000.00', cost: '800.00', minStock: 10 },
+  { code: 'ACC-DOWNY', name: 'Downy', unit: 'pcs', price: '1000.00', cost: '800.00', minStock: 10 },
+  {
+    code: 'ACC-KRESEK',
+    name: 'Kresek',
+    unit: 'pcs',
+    price: '2000.00',
+    cost: '1500.00',
+    minStock: 20,
+  },
+];
+
+async function seedUnits(): Promise<number> {
+  console.log('\n-- Units --');
+  for (const unit of UNITS) {
+    await prisma.unit.upsert({
+      where: { code: unit.code },
+      update: { name: unit.name },
+      create: { code: unit.code, name: unit.name, status: 'ACTIVE' },
+    });
+    console.log(`  unit ${unit.code.padEnd(10)} ${unit.name}`);
+  }
+  console.log(`  units: ${UNITS.length} (${UNITS.map((u) => u.code).join(', ')})`);
+  return UNITS.length;
+}
+
+async function seedCategories(): Promise<number> {
+  console.log('\n-- Categories --');
+  for (const category of CATEGORIES) {
+    await prisma.category.upsert({
+      where: { code: category.code },
+      update: { name: category.name, description: category.description },
+      create: {
+        code: category.code,
+        name: category.name,
+        description: category.description,
+        status: 'ACTIVE',
+      },
+    });
+    console.log(`  category ${category.code.padEnd(12)} ${category.name}`);
+  }
+  console.log(
+    `  categories: ${CATEGORIES.length} (${CATEGORIES.map((c) => c.code).join(', ')})`
+  );
+  return CATEGORIES.length;
+}
+
+async function seedServices(): Promise<number> {
+  console.log('\n-- Services (central price list) --');
+  for (const service of SERVICES) {
+    await prisma.service.upsert({
+      where: { code: service.code },
+      // Prices are reconciled on re-run: the central office owns them.
+      update: {
+        name: service.name,
+        unitType: service.unitType,
+        category: service.category,
+        price: service.price,
+        description: service.description,
+      },
+      create: {
+        code: service.code,
+        name: service.name,
+        unitType: service.unitType,
+        category: service.category,
+        price: service.price,
+        description: service.description,
+        isActive: true,
+      },
+    });
+    console.log(
+      `  service ${service.code.padEnd(12)} ${service.name.padEnd(28)} ` +
+        `${service.unitType.padEnd(5)} ${service.category.padEnd(13)} ${service.price}`
+    );
+  }
+  console.log(`  services: ${SERVICES.length}`);
+  return SERVICES.length;
+}
+
+async function seedProducts(): Promise<number> {
+  console.log('\n-- Products (central catalogue, stock 0) --');
+  for (const product of PRODUCTS) {
+    await prisma.product.upsert({
+      where: { code: product.code },
+      // NO `stock` on update: the counter is owned by the stock ledger, and a
+      // re-run must never reset it.
+      update: {
+        name: product.name,
+        unit: product.unit,
+        price: product.price,
+        cost: product.cost,
+        minStock: product.minStock,
+      },
+      create: {
+        code: product.code,
+        name: product.name,
+        unit: product.unit,
+        price: product.price,
+        cost: product.cost,
+        stock: 0,
+        minStock: product.minStock,
+        status: 'ACTIVE',
+      },
+    });
+    console.log(
+      `  product ${product.code.padEnd(12)} ${product.name.padEnd(10)} ` +
+        `${product.unit.padEnd(5)} price=${product.price} cost=${product.cost} minStock=${product.minStock}`
+    );
+  }
+  console.log(`  products: ${PRODUCTS.length} (all start at stock 0)`);
+  return PRODUCTS.length;
+}
+
 async function main(): Promise<void> {
-  console.log('Seeding Phase 1 (roles, branches, users) — idempotent\n');
+  console.log('Seeding roles, branches, users and the Phase 3A catalogue — idempotent\n');
 
   const roleIds = await seedRoles();
   const branchIds = await seedBranches();
+
+  await seedUnits();
+  await seedCategories();
+  await seedServices();
+  await seedProducts();
 
   console.log('\n-- Users --');
   const accounts: { email: string; created: boolean }[] = [];
