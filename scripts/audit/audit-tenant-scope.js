@@ -53,13 +53,17 @@ const GLOBAL_TABLES = new Map([
   // Prisma's own bookkeeping table.
   ['_prisma_migrations', 'Prisma migration history, no tenant dimension'],
   // Service catalogue + prices are set by the central office, not per branch.
-  ['services', 'catalogue and prices are central-office master data'],
-  // Accessory catalogue: one central stock plus a per-branch breakdown held in
-  // a separate branch_stock table, so the catalogue row itself is global.
-  ['products', 'accessory catalogue; per-branch stock lives in its own table'],
-  // Unit and category lookup lists are shared by every branch.
-  ['units', 'shared lookup list'],
-  ['categories', 'shared lookup list'],
+  // The table EXISTS (migration 20261126140000_master_catalogues) and is global
+  // on purpose: one price list for every branch, written super-admin only.
+  ['services', 'pusat-owned service catalogue: one price list for every branch'],
+  // Accessory catalogue: one central stock counter plus a per-branch breakdown
+  // held in a separate branch_stock table (Phase 4), so the catalogue row itself
+  // is global. Exists since 20261126140000_master_catalogues.
+  ['products', 'pusat-owned accessory catalogue; per-branch stock lives in its own table'],
+  // Unit and category lookup lists are shared by every branch. Both exist since
+  // migration 20261126140000_master_catalogues and carry no branch_id by design.
+  ['units', 'shared measurement-unit lookup list (no per-branch dimension)'],
+  ['categories', 'shared category lookup list (no per-branch dimension)'],
 ]);
 
 const SCHEMA_QUERIES = {
