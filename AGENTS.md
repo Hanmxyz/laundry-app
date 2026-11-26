@@ -50,6 +50,10 @@ Multi-branch laundry POS backend API — Express 5 + TypeScript 5 + Prisma 7 (`@
 - `PUT /api/branches/:id`, `PATCH /api/branches/:id/status` (superadmin).
 - `POST /api/users`, `PUT /api/users/:id/password`, `PATCH /api/users/:id/status` — `resolveScope` + own-branch rule.
 - `GET /api/roles` — read-only `[{ id, name, isSuper, scopeType }]` for the role picker. No role write side in this phase.
+- `GET /api/units`, `GET /api/categories`, `GET /api/services`, `GET /api/products` — GLOBAL catalogue reads; NO `resolveScope` (these tables carry no `branch_id`).
+- `POST`, `PUT /:id`, `PATCH /:id/status` on those four families — `superAdminOnly` ON TOP of `checkPermission`: the central office owns prices and the catalogue. Migration `20261126140000_master_catalogues` (`scripts/migrations/apply-20261126140000-master-catalogues.sh`).
+- Catalogue retirement is `PATCH /:id/status` (ACTIVE/INACTIVE); NO `DELETE` route exists in any of the four families. Lists hide INACTIVE rows unless `?status=INACTIVE` (services: `?isActive=false`).
+- A product payload may NEVER carry `stock`: it is the CENTRAL counter, writable only through the stock ledger (Phase 4). `minStock` is a threshold and is allowed. The zod schema AND the usecase refuse `stock`.
 - `:id` params are validated as positive integers → 400, never a Prisma crash.
 
 ## Provisioning + user management (Phase 2A)
