@@ -388,6 +388,166 @@ async function seedProducts(): Promise<number> {
   return PRODUCTS.length;
 }
 
+// ── Phase 3B — branch-owned master data ─────────────────────────────────────
+// Customers and employees BELONG to a branch (`branch_id` NOT NULL), so every
+// row below is seeded PER BRANCH and the unique key is `(branch_id, code)`.
+// Two branches deliberately share the code `CUST-001` and `EMP-001`: that is
+// the whole point of a per-branch namespace, and it also proves the composite
+// unique constraint is what is actually enforcing uniqueness.
+//
+// BR-CENTRAL is skipped on purpose. It is the central office (`is_central`),
+// not an operating shop, so it has no customers and no shift staff.
+
+/** Branch codes that are operating shops — never the central office. */
+const OPERATING_BRANCHES = ['BR-ISTIQOMAH', 'BR-PAITON'] as const;
+
+interface SeedCustomer {
+  code: string;
+  name: string;
+  phone: string;
+  address: string;
+}
+
+/** Identical codes across branches, different people — per-branch namespace. */
+const CUSTOMERS: SeedCustomer[] = [
+  {
+    code: 'CUST-001',
+    name: 'Siti Aminah',
+    phone: '081234567890',
+    address: 'Jl. Raya Paiton No. 12',
+  },
+  {
+    code: 'CUST-002',
+    name: 'Budi Santoso',
+    phone: '081298765432',
+    address: 'Jl. Merdeka No. 45',
+  },
+  {
+    code: 'CUST-003',
+    name: 'Dewi Lestari',
+    phone: '085712345678',
+    address: 'Jl. Diponegoro No. 8',
+  },
+];
+
+interface SeedEmployee {
+  code: string;
+  name: string;
+  phone: string;
+  position: string;
+  joinedAt: string;
+}
+
+/**
+ * The real shift staff from the source shift logs (Rina = shift 1,
+ * Yanti = shift 3, Kartini = shift 2). They are EMPLOYEES, not users: only the
+ * branch admin has a login, and putting a password on every operator would
+ * turn the HR list into an auth table.
+ */
+const EMPLOYEES: SeedEmployee[] = [
+  {
+    code: 'EMP-001',
+    name: 'Rina',
+    phone: '081211112222',
+    position: 'Operator Shift 1',
+    joinedAt: '2024-01-15',
+  },
+  {
+    code: 'EMP-002',
+    name: 'Yanti',
+    phone: '081233334444',
+    position: 'Operator Shift 3',
+    joinedAt: '2024-03-01',
+  },
+  {
+    code: 'EMP-003',
+    name: 'Kartini',
+    phone: '081255556666',
+    position: 'Operator Shift 2',
+    joinedAt: '2024-06-10',
+  },
+];
+
+async function seedCustomers(branchIds: Map<string, number>): Promise<number> {
+  console.log('\n-- Customers (per branch) --');
+  let written = 0;
+
+  for (const branchCode of OPERATING_BRANCHES) {
+    const branchId = branchIds.get(branchCode);
+    if (branchId === undefined) throw new Error(`Branch ${branchCode} was not created`);
+
+    for (const customer of CUSTOMERS) {
+      // `branchId_code` is the composite unique: the same code in another
+      // branch is a DIFFERENT row, which is exactly what we want here.
+      await prisma.customer.upsert({
+        where: { branchId_code: { branchId, code: customer.code } },
+        update: {
+          name: customer.name,
+          phone: customer.phone,
+          address: customer.address,
+        },
+        create: {
+          branchId,
+          code: customer.code,
+          name: customer.name,
+          phone: customer.phone,
+          address: customer.address,
+          status: 'ACTIVE',
+        },
+      });
+      written += 1;
+    }
+
+    console.log(
+      `  ${branchCode.padEnd(14)} customers: ` +
+        CUSTOMERS.map((c) => c.code).join(', ')
+    );
+  }
+
+  console.log(`  customers: ${written} rows across ${OPERATING_BRANCHES.length} branches`);
+  return written;
+}
+
+async function seedEmployees(branchIds: Map<string, number>): Promise<number> {
+  console.log('\n-- Employees (per branch, no login accounts) --');
+  let written = 0;
+
+  for (const branchCode of OPERATING_BRANCHES) {
+    const branchId = branchIds.get(branchCode);
+    if (branchId === undefined) throw new Error(`Branch ${branchCode} was not created`);
+
+    for (const employee of EMPLOYEES) {
+      await prisma.employee.upsert({
+        where: { branchId_code: { branchId, code: employee.code } },
+        update: {
+          name: employee.name,
+          phone: employee.phone,
+          position: employee.position,
+          joinedAt: new Date(employee.joinedAt),
+        },
+        create: {
+          branchId,
+          code: employee.code,
+          name: employee.name,
+          phone: employee.phone,
+          position: employee.position,
+          joinedAt: new Date(employee.joinedAt),
+          status: 'ACTIVE',
+        },
+      });
+      written += 1;
+    }
+
+    console.log(
+      `  ${branchCode.padEnd(14)} employees: ` +
+        EMPLOYEES.map((e) => `${e.code}=${e.name}`).join(', ')
+    );
+  }
+
+  console.log(`  employees: ${written} rows across ${OPERATING_BRANCHES.length} branches`);
+  return written;
+}
+
 async function main(): Promise<void> {
   console.log('Seeding roles, branches, users and the Phase 3A catalogue — idempotent\n');
 
@@ -398,6 +558,11 @@ async function main(): Promise<void> {
   await seedCategories();
   await seedServices();
   await seedProducts();
+
+  // Phase 3B: branch-owned master data. Seeded AFTER branches exist (they need
+  // real branch ids) and only for the operating shops.
+  await seedCustomers(branchIds);
+  await seedEmployees(branchIds);
 
   console.log('\n-- Users --');
   const accounts: { email: string; created: boolean }[] = [];

@@ -63,7 +63,9 @@ model Branch {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  users User[]
+  users     User[]
+  customers Customer[] @relation("BranchCustomers")
+  employees Employee[] @relation("BranchEmployees")
 
   @@map("branches")
 }
@@ -204,4 +206,74 @@ model Product {
 
   @@index([status])
   @@map("products")
+}
+
+/// A laundry shop CUSTOMER, owned by exactly ONE branch.
+///
+/// TENANT-SCOPED: `branch_id` is NOT NULLABLE and carries an FK to
+/// `branches.id` with ON DELETE RESTRICT. Deleting a branch must never
+/// silently erase its customers — the operator has to deal with the data
+/// first, which is exactly the conversation we want them to have.
+///
+/// `code` is unique PER BRANCH, not globally (`@@unique([branchId, code])`).
+/// Istiqomah and Paiton may each run their own CUST-001; a global unique would
+/// let one branch's numbering leak into the other branch's namespace and force
+/// an operator to invent a suffix nobody asked for.
+model Customer {
+  id        Int      @id @default(autoincrement()) @map("id")
+  branchId  Int      @map("branch_id")
+  code      String   @map("code") // CUST-001, unique inside its branch
+  name      String   @map("name")
+  /// Canonical 08xx form, normalised in the domain layer before it is saved.
+  phone     String?  @map("phone")
+  address   String?  @map("address") @db.Text
+  notes     String?  @map("notes") @db.Text
+  status    Status   @default(ACTIVE) @map("status")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  branch Branch @relation("BranchCustomers", fields: [branchId], references: [id], onDelete: Restrict)
+
+  @@unique([branchId, code])
+  @@index([branchId])
+  @@index([branchId, name])
+  @@map("customers")
+}
+
+/// A branch EMPLOYEE — a staff RECORD, deliberately separate from `users`.
+///
+/// WHY THIS IS NOT `users`:
+///   * an employee is a person on the payroll who may never log in; a `User`
+///     is a login credential (email + password + role + token_version);
+///   * Kasir Rina must be able to exist here with NO account at all — she
+///     works the shift, the branch admin records her, and nobody has to
+///     invent an email address for her;
+///   * merging the two would force a password onto every staff member and
+///     would put authentication rows into the HR list.
+/// The link, when an employee does get an account, is `users.employee_id`.
+///
+/// TENANT-SCOPED like `customers`: NOT NULLABLE `branch_id`, FK to
+/// `branches.id` with ON DELETE RESTRICT, `code` unique per branch.
+model Employee {
+  id        Int       @id @default(autoincrement()) @map("id")
+  branchId  Int       @map("branch_id")
+  code      String    @map("code") // EMP-001, unique inside its branch
+  name      String    @map("name")
+  /// Canonical 08xx form, normalised in the domain layer before it is saved.
+  phone     String?   @map("phone")
+  address   String?   @map("address") @db.Text
+  /// Free-text job title: 'Kasir', 'Operator', ...
+  position  String?   @map("position")
+  /// Employment start date. Must never be in the future.
+  joinedAt  DateTime? @map("joined_at") @db.Date
+  status    Status    @default(ACTIVE) @map("status")
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+
+  branch Branch @relation("BranchEmployees", fields: [branchId], references: [id], onDelete: Restrict)
+
+  @@unique([branchId, code])
+  @@index([branchId])
+  @@index([branchId, name])
+  @@map("employees")
 }

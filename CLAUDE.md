@@ -56,6 +56,17 @@ Multi-branch laundry POS backend API — Express 5 + TypeScript 5 + Prisma 7 (`@
 - A product payload may NEVER carry `stock`: it is the CENTRAL counter, writable only through the stock ledger (Phase 4). `minStock` is a threshold and is allowed. The zod schema AND the usecase refuse `stock`.
 - `:id` params are validated as positive integers → 400, never a Prisma crash.
 
+## Branch-owned master data (Phase 3B)
+- `GET|POST /api/customers`, `GET|PUT /api/customers/:id`, `PATCH /api/customers/:id/status`; same five shapes for `/api/employees`. Migration `20261126160000_tenant_master_data` (`scripts/migrations/apply-20261126160000-tenant-master-data.sh`).
+- These tables ARE branch-owned (`branch_id` NOT NULL, FK → `branches.id` ON DELETE RESTRICT), so unlike the catalogue they carry NO `superAdminOnly`: a branch admin manages its own shop, and the central office reaches them by selecting a branch with `X-Branch-Id`.
+- **`code` is unique PER BRANCH** (`@@unique([branchId, code])`), not globally: Istiqomah and Paiton may each run a `CUST-001`. A duplicate inside one branch is 409; the same code in another branch is 201.
+- **`branchId` is NEVER accepted from a payload** (`z.never().optional()`, same technique as `stock`). The target branch comes from the session: a BRANCH-scoped caller is pinned to its own branch, and an ALL-scoped caller must select one with `X-Branch-Id` or the create is a 400 — a record is never written without a branch.
+- **A row outside the caller's scope is 404, not 403**, on GET, PUT and PATCH status alike. A 403 would confirm the id exists in another tenant.
+- `branchId` is NOT in any list's filter whitelist. It is the tenant selector and comes from `resolveScope`; whitelisting it would let `?branchId=<other>` stack on top of the injected scope.
+- Phones are normalised to one canonical `08xx` form by `src/domain/shared/phone.ts` (`08xx` / `628xx` / `+628xx`), and an implausible number is a 400 rather than stored garbage. `employee.joinedAt` must not be in the future.
+- `employees` is deliberately NOT `users`: an employee is a person on the payroll who may never log in (Kasir Rina exists with no account), while a `User` is a login credential. Only the branch admin has a login.
+- Retirement is `PATCH /:id/status` (ACTIVE/INACTIVE); no `DELETE` route exists in either family. Default lists hide INACTIVE rows unless `?status=INACTIVE`.
+
 ## Provisioning + user management (Phase 2A)
 - **Provisioning is central-office only.** Every branch write carries `superAdminOnly` ON TOP of `checkPermission('branches', …)`, so a `canCreate` grant handed out through the RBAC screen still cannot mint tenants. Same rule for branch status changes.
 - **A branch admin can never grant a super role.** `CreateUserUsecase` refuses (403) any role whose `is_super` is true for a BRANCH-scoped caller — otherwise the user form becomes a one-click escalation to the central office. A BRANCH-scoped caller also cannot create a `branchId: null` (central-office) account, nor touch a user in another branch.

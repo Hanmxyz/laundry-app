@@ -13,6 +13,8 @@ import unitsRouter from './presentasion/routers/units/unitsRouter';
 import categoriesRouter from './presentasion/routers/categories/categoriesRouter';
 import servicesRouter from './presentasion/routers/services/servicesRouter';
 import productsRouter from './presentasion/routers/products/productsRouter';
+import customersRouter from './presentasion/routers/customers/customersRouter';
+import employeesRouter from './presentasion/routers/employees/employeesRouter';
 
 const app = express();
 
@@ -60,6 +62,16 @@ app.use('/api/units', unitsRouter);
 app.use('/api/categories', categoriesRouter);
 app.use('/api/services', servicesRouter);
 app.use('/api/products', productsRouter);
+
+// ── Phase 3B — tenant-scoped master data ────────────────────────────────────
+// Customers and employees BELONG to a branch (non-nullable branch_id), so these
+// routes deliberately carry NO `superAdminOnly`: a branch administrator must be
+// able to manage its own shop's customers and staff. The central office reaches
+// the same routes by selecting a branch with `X-Branch-Id`. Every route mounts
+// `resolveScope`, which resolves the tenant selector from the SESSION — a
+// `branchId` in the query string or body is never accepted.
+app.use('/api/customers', customersRouter);
+app.use('/api/employees', employeesRouter);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

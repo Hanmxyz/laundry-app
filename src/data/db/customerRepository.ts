@@ -1,0 +1,141 @@
+import { Prisma } from '@prisma/client';
+import { prisma } from '../../config/database';
+import { ConflictError } from '../../config/errors';
+import {
+  CUSTOMER_SORT_FIELDS,
+  CreateCustomerInput,
+  CustomerListResult,
+  CustomerRecord,
+  CustomerStatus,
+  UpdateCustomerInput,
+} from '../../domain/customers/entity';
+import { CustomerRepository } from '../../domain/customers/repository';
+import {
+  buildOrderBy,
+  buildWhereFilter,
+  clampSortField,
+  PaginationParams,
+} from '../../utils/pagination';
+
+/** Statuses a `?status=` filter may legitimately name. Anything else is ignored. */
+const FILTERABLE_STATUSES = new Set(['ACTIVE', 'INACTIVE', 'PENDING']);
+
+/** Turn a MySQL unique-constraint failure into the 409 the API contract promises. */
+function translateUniqueViolation(err: unknown): never {
+  if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+    throw new ConflictError('A customer with that code already exists in this branch');
+  }
+  throw err;
+}
+
+export class PrismaCustomerRepository implements CustomerRepository {
+  async findScoped(
+    params: PaginationParams,
+    scope: Record<string, unknown>
+  ): Promise<CustomerListResult> {
+    // `sort` comes from the query string and is interpolated into a Prisma
+    // orderBy key, so it is clamped to this table's sortable columns first.
+    const scoped = clampSortField(params, CUSTOMER_SORT_FIELDS, 'name');
+
+    // ── THE TENANT MAPPING ──────────────────────────────────────────────────
+    // `req.baseWhere = { branchId: 4 }` is the session-derived selector; on this
+    // table it lands on the table's OWN `branch_id` column. This is the only
+    // place tenancy becomes SQL for customers — a handler never builds it.
+    // ────────────────────────────────────────────────────────────────────────
+    const scopeWhere: Record<string, unknown> = {};
+    if (typeof scope.branchId === 'number') scopeWhere.branchId = scope.branchId;
+
+    // Default list = ACTIVE only. `status` IS a whitelisted client filter here
+    // (unlike branches), so `?status=INACTIVE` is the documented way to see
+    // retired rows; the value is re-validated below so a typo cannot reach the
+    // enum column and blow up as a 500.
+    const where = buildWhereFilter(scoped, { ...scopeWhere, status: 'ACTIVE' });
+
+    const requestedStatus = String(scoped.filters?.status ?? '').toUpperCase();
+    if (FILTERABLE_STATUSES.has(requestedStatus)) {
+      where.status = requestedStatus;
+    } else if ('status' in where) {
+      where.status = 'ACTIVE';
+    }
+
+    const [items, total] = await Promise.all([
+      prisma.customer.findMany({
+        where,
+        skip: scoped.skip,
+        take: scoped.take,
+        orderBy: buildOrderBy(scoped),
+      }),
+      prisma.customer.count({ where }),
+    ]);
+
+    return { items: items as CustomerRecord[], total };
+  }
+
+  async findByIdScoped(id: number, scope: Record<string, unknown>): Promise<CustomerRecord | null> {
+    const where: Prisma.CustomerWhereInput = { id };
+
+    // Same mapping as findScoped, so a cross-tenant id simply matches nothing
+    // and the usecase reports 404.
+    if (typeof scope.branchId === 'number') where.branchId = scope.branchId;
+
+    const row = await prisma.customer.findFirst({ where });
+    return (row as CustomerRecord | null) ?? null;
+  }
+
+  async create(input: CreateCustomerInput): Promise<CustomerRecord> {
+    try {
+      const row = await prisma.customer.create({
+        data: {
+          branchId: input.branchId,
+          code: input.code,
+          name: input.name,
+          phone: input.phone ?? null,
+          address: input.address ?? null,
+          notes: input.notes ?? null,
+          status: 'ACTIVE',
+        },
+      });
+      return row as CustomerRecord;
+    } catch (err) {
+      translateUniqueViolation(err);
+    }
+  }
+
+  async update(id: number, input: UpdateCustomerInput): Promise<CustomerRecord> {
+    try {
+      const row = await prisma.customer.update({
+        where: { id },
+        data: {
+          ...(input.code !== undefined ? { code: input.code } : {}),
+          ...(input.name !== undefined ? { name: input.name } : {}),
+          ...(input.phone !== undefined ? { phone: input.phone } : {}),
+          ...(input.address !== undefined ? { address: input.address } : {}),
+          ...(input.notes !== undefined ? { notes: input.notes } : {}),
+        },
+      });
+      return row as CustomerRecord;
+    } catch (err) {
+      translateUniqueViolation(err);
+    }
+  }
+
+  async setStatus(id: number, status: CustomerStatus): Promise<CustomerRecord> {
+    const row = await prisma.customer.update({ where: { id }, data: { status } });
+    return row as CustomerRecord;
+  }
+
+  async existsByCode(branchId: number, code: string, exceptId?: number): Promise<boolean> {
+    const found = await prisma.customer.findFirst({
+      where: {
+        branchId,
+        code,
+        ...(exceptId !== undefined ? { id: { not: exceptId } } : {}),
+      },
+      select: { id: true },
+    });
+    return found !== null;
+  }
+}
+
+/** Singleton the HTTP layer imports — one instance per process. */
+export const customerRepository = new PrismaCustomerRepository();
