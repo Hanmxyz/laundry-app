@@ -29,6 +29,21 @@ enum Status {
   PENDING
 }
 
+/// How a service is measured and priced. KG = by weight, ITEM = per piece,
+/// COIN = a self-service coin/token purchase.
+enum UnitType {
+  KG
+  ITEM
+  COIN
+}
+
+/// The commercial bucket a service belongs to. Used by the POS service picker.
+enum ServiceCategory {
+  SELF_SERVICE
+  FULL_SERVICE
+  EXPRESS
+}
+
 /// RBAC data scope. ALL = no filtering, BRANCH = filter by users.branch_id.
 /// Deliberately on the ROLE, not the user, so one role can be reused across
 /// branches.
@@ -121,4 +136,72 @@ model User {
 
   @@index([branchId])
   @@map("users")
+}
+
+/// Measurement-unit lookup (KG, PCS, METER, ...). GLOBAL master data: a shared
+/// lookup list, deliberately without a branch_id — see the tenant-scope audit
+/// allow-list.
+model Unit {
+  id        Int      @id @default(autoincrement()) @map("id")
+  code      String   @unique @map("code") // KG, PCS, METER
+  name      String   @map("name")
+  status    Status   @default(ACTIVE) @map("status")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("units")
+}
+
+/// Service/product category lookup (CUCIAN, AKSESORIS, ...). GLOBAL master data.
+model Category {
+  id          Int      @id @default(autoincrement()) @map("id")
+  code        String   @unique @map("code")
+  name        String   @map("name")
+  description String?  @map("description") @db.Text
+  status      Status   @default(ACTIVE) @map("status")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("categories")
+}
+
+/// The laundry service catalogue. Every price is set by the CENTRAL OFFICE, so
+/// this table deliberately has NO branch_id: one price list for all branches.
+/// Writes are restricted to `superAdminOnly` at the router.
+model Service {
+  id          Int             @id @default(autoincrement()) @map("id")
+  code        String          @unique @map("code") // CK-LIPAT
+  name        String          @map("name")
+  unitType    UnitType        @map("unit_type")
+  category    ServiceCategory @map("category")
+  price       Decimal         @db.Decimal(14, 2) @map("price")
+  isActive    Boolean         @default(true) @map("is_active")
+  description String?         @map("description") @db.Text
+  createdAt   DateTime        @default(now()) @map("created_at")
+  updatedAt   DateTime        @updatedAt @map("updated_at")
+
+  @@index([category])
+  @@index([isActive])
+  @@map("services")
+}
+
+/// Accessory catalogue (sabun, downy, kresek). `stock` is the CENTRAL counter
+/// only; per-branch stock arrives in a later phase (branch_stock). `minStock` is
+/// a THRESHOLD that drives a reorder warning, never a counter. The counter may
+/// only move through the stock ledger, so no write payload here may carry it.
+model Product {
+  id        Int      @id @default(autoincrement()) @map("id")
+  code      String   @unique @map("code") // ACC-SABUN
+  name      String   @map("name")
+  unit      String   @map("unit") // pcs, botol, ...
+  price     Decimal  @db.Decimal(14, 2) @map("price") // SELLING price
+  cost      Decimal? @db.Decimal(14, 2) @map("cost") // purchase price
+  stock     Int      @default(0) @map("stock") // central counter
+  minStock  Int      @default(0) @map("min_stock") // reorder threshold
+  status    Status   @default(ACTIVE) @map("status")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([status])
+  @@map("products")
 }
