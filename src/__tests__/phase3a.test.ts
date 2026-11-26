@@ -1,0 +1,488 @@
+/**
+ * Phase 3A acceptance gate — the GLOBAL catalogue master data: units,
+ * categories, services and products.
+ *
+ * Same fixture discipline as phase2a.test.ts: every row this suite creates is
+ * suffixed with a per-run token and deleted again in `afterAll`, so the suite
+ * neither depends on nor pollutes the seeded catalogue. It runs over real HTTP
+ * against the real Express app and the real MySQL database.
+ */
+import request from 'supertest';
+import bcrypt from 'bcrypt';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import app from '../app';
+import { prisma } from '../config/database';
+
+const RUN = `${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`;
+const RUNU = RUN.toUpperCase();
+const PASSWORD = 'Phase3A!Passw0rd';
+
+const email = (label: string) => `p3.${label}.${RUN}@test.local`;
+const svcCode = (label: string) => `P3-SVC-${label}-${RUNU}`;
+const prodCode = (label: string) => `P3-ACC-${label}-${RUNU}`;
+const unitCode = (label: string) => `P3U${label}${RUNU}`;
+const catCode = (label: string) => `P3C${label}${RUNU}`;
+
+interface Fixtures {
+  branchA: number;
+  roleBranch: number;
+  roleKasir: number;
+  roleSuper: number;
+  userSuper: number;
+  userBranchAdmin: number;
+  userKasir: number;
+}
+
+const fx: Partial<Fixtures> = {};
+
+/** Values a later test needs but that must never be printed. */
+const state: { productId?: number; serviceId?: number } = {};
+
+async function loginToken(userEmail: string, password: string): Promise<string> {
+  const res = await request(app).post('/api/auth/login').send({ email: userEmail, password });
+  expect(res.status).toBe(200);
+  return res.body.data.token as string;
+}
+
+beforeAll(async () => {
+  const passwordHash = await bcrypt.hash(PASSWORD, 4); // low rounds: fixtures only
+
+  const ensureRole = (name: string, isSuper: boolean, scopeType: 'ALL' | 'BRANCH') =>
+    prisma.role.upsert({
+      where: { name },
+      update: {},
+      create: { name, isSuper, scopeType, isSystem: true },
+    });
+
+  const roleSuper = await ensureRole('SUPER_ADMIN', true, 'ALL');
+  fx.roleSuper = roleSuper.id;
+
+  // A BRANCH-scoped role that DOES hold canCreate/canUpdate on the catalogue.
+  // Every 403 asserted against it is therefore the `superAdminOnly` rule, not a
+  // missing grant — the grant is present and still not enough.
+  const roleBranch = await prisma.role.create({
+    data: {
+      name: `ROLE-P3-BRANCH-${RUN}`,
+      isSuper: false,
+      scopeType: 'BRANCH',
+      isSystem: false,
+    },
+  });
+  fx.roleBranch = roleBranch.id;
+
+  for (const menu of ['services', 'products', 'units', 'categories'] as const) {
+    await prisma.roleMenuGrant.create({
+      data: {
+        roleId: roleBranch.id,
+        menu,
+        canRead: true,
+        canCreate: true,
+        canUpdate: true,
+      },
+    });
+  }
+
+  // A cashier: read-only on the catalogue, exactly like the RBAC matrix.
+  const roleKasir = await prisma.role.create({
+    data: { name: `ROLE-P3-KASIR-${RUN}`, isSuper: false, scopeType: 'BRANCH', isSystem: false },
+  });
+  fx.roleKasir = roleKasir.id;
+  await prisma.roleMenuGrant.create({
+    data: { roleId: roleKasir.id, menu: 'services', canRead: true },
+  });
+
+  const branchA = await prisma.branch.create({
+    data: { code: `BR-P3-${RUNU}`, name: `Phase3A Branch ${RUN}`, status: 'ACTIVE' },
+  });
+  fx.branchA = branchA.id;
+
+  const mkUser = (label: string, roleId: number, branchId: number | null) =>
+    prisma.user.create({
+      data: {
+        name: `Phase3A ${label}`,
+        email: email(label),
+        password: passwordHash,
+        status: 'ACTIVE',
+        roleId,
+        branchId,
+      },
+    });
+
+  fx.userSuper = (await mkUser('super', roleSuper.id, null)).id;
+  fx.userBranchAdmin = (await mkUser('branchadmin', roleBranch.id, branchA.id)).id;
+  fx.userKasir = (await mkUser('kasir', roleKasir.id, branchA.id)).id;
+}, 60_000);
+
+afterAll(async () => {
+  // Catalogue rows this suite created, then the identity fixtures.
+  await prisma.product.deleteMany({ where: { code: { contains: RUNU } } });
+  await prisma.service.deleteMany({ where: { code: { contains: RUNU } } });
+  await prisma.unit.deleteMany({ where: { code: { contains: RUNU } } });
+  await prisma.category.deleteMany({ where: { code: { contains: RUNU } } });
+
+  await prisma.user.deleteMany({ where: { email: { contains: RUN } } });
+
+  const roleIds = [fx.roleBranch, fx.roleKasir].filter((id): id is number => typeof id === 'number');
+  await prisma.roleMenuGrant.deleteMany({ where: { roleId: { in: roleIds } } });
+  await prisma.role.deleteMany({ where: { name: { contains: RUN } } });
+  await prisma.branch.deleteMany({ where: { code: { contains: RUNU } } });
+
+  await prisma.$disconnect();
+}, 60_000);
+
+// ────────────────────────────────────────────────────────────────────────────
+// 1. Services — central price list
+// ────────────────────────────────────────────────────────────────────────────
+describe('POST /api/services', () => {
+  it('lets the superadmin create a service and serializes price as a string', async () => {
+    const token = await loginToken(email('super'), PASSWORD);
+
+    const res = await request(app)
+      .post('/api/services')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        code: svcCode('A'),
+        name: 'Phase3A Service A',
+        unitType: 'KG',
+        category: 'FULL_SERVICE',
+        price: 7500,
+        description: 'Created by the Phase 3A suite',
+      });
+
+    expect(res.status).toBe(201);
+    expect(res.body.success).toBe(true);
+    expect(res.body.data.code).toBe(svcCode('A'));
+    expect(res.body.data.unitType).toBe('KG');
+    expect(res.body.data.category).toBe('FULL_SERVICE');
+    expect(res.body.data.isActive).toBe(true);
+    // DECIMAL(14,2) travels as a STRING, never as a float.
+    expect(typeof res.body.data.price).toBe('string');
+    expect(Number(res.body.data.price)).toBe(7500);
+
+    state.serviceId = res.body.data.id as number;
+  }, 30_000);
+
+  it('returns 409 for a duplicate service code, naming the code', async () => {
+    const token = await loginToken(email('super'), PASSWORD);
+
+    const res = await request(app)
+      .post('/api/services')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        code: svcCode('A').toLowerCase(),
+        name: 'Duplicate service code',
+        unitType: 'KG',
+        category: 'SELF_SERVICE',
+        price: 5000,
+      });
+
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('CONFLICT');
+    expect(res.body.error.message).toContain(svcCode('A'));
+
+    // The lower-case attempt normalized onto the existing row, so no second row.
+    expect(await prisma.service.count({ where: { code: svcCode('A') } })).toBe(1);
+  }, 30_000);
+
+  it('refuses a price of 0 and a negative price (400)', async () => {
+    const token = await loginToken(email('super'), PASSWORD);
+
+    for (const price of [0, -1000]) {
+      const res = await request(app)
+        .post('/api/services')
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          code: svcCode(`P${price}`),
+          name: `Bad price ${price}`,
+          unitType: 'KG',
+          category: 'SELF_SERVICE',
+          price,
+        });
+
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('VALIDATION_ERROR');
+    }
+
+    expect(
+      await prisma.service.count({ where: { code: { contains: RUNU } } })
+    ).toBe(1);
+  }, 30_000);
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// 2. Products — the stock counter is not writable from the form
+// ────────────────────────────────────────────────────────────────────────────
+describe('POST /api/products', () => {
+  it('refuses a payload carrying `stock` and creates NO row', async () => {
+    const token = await loginToken(email('super'), PASSWORD);
+    const before = await prisma.product.count({ where: { code: prodCode('STOCK') } });
+    expect(before).toBe(0);
+
+    const res = await request(app)
+      .post('/api/products')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        code: prodCode('STOCK'),
+        name: 'Sabun With Stock',
+        unit: 'pcs',
+        price: 1000,
+        cost: 800,
+        stock: 50,
+        minStock: 10,
+      });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('VALIDATION_ERROR');
+    expect(res.body.error.message).toContain('Stock cannot be set from the product form');
+
+    // PROOF nothing was written.
+    expect(await prisma.product.count({ where: { code: prodCode('STOCK') } })).toBe(before);
+  }, 30_000);
+
+  it('creates a product without `stock`, starting the counter at 0', async () => {
+    const token = await loginToken(email('super'), PASSWORD);
+
+    const res = await request(app)
+      .post('/api/products')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        code: prodCode('OK'),
+        name: 'Phase3A Sabun',
+        unit: 'pcs',
+        price: 1000,
+        cost: 800,
+        minStock: 10,
+      });
+
+    expect(res.status).toBe(201);
+    expect(res.body.data.stock).toBe(0);
+    expect(res.body.data.minStock).toBe(10);
+    expect(typeof res.body.data.price).toBe('string');
+    expect(Number(res.body.data.price)).toBe(1000);
+    expect(typeof res.body.data.cost).toBe('string');
+
+    state.productId = res.body.data.id as number;
+  }, 30_000);
+
+  it('refuses `stock` on update and leaves the DB counter untouched', async () => {
+    const token = await loginToken(email('super'), PASSWORD);
+    const id = state.productId as number;
+
+    // A counter value that exists ONLY because something wrote it directly —
+    // exactly what the ledger will do in Phase 4.
+    await prisma.product.update({ where: { id }, data: { stock: 7 } });
+
+    const res = await request(app)
+      .put(`/api/products/${id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ name: 'Renamed With Stock', stock: 99 });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.message).toContain('Stock cannot be set from the product form');
+
+    const stored = await prisma.product.findUnique({
+      where: { id },
+      select: { stock: true, name: true },
+    });
+    expect(stored?.stock).toBe(7);
+    // The rejected payload changed nothing at all.
+    expect(stored?.name).toBe('Phase3A Sabun');
+  }, 30_000);
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// 3. Authorization — branch roles read, only the central office writes
+// ────────────────────────────────────────────────────────────────────────────
+describe('catalogue authorization', () => {
+  it('lets a BRANCH admin read /api/services and /api/products', async () => {
+    const token = await loginToken(email('branchadmin'), PASSWORD);
+
+    const services = await request(app)
+      .get('/api/services')
+      .set('Authorization', `Bearer ${token}`);
+    expect(services.status).toBe(200);
+    expect(Array.isArray(services.body.data)).toBe(true);
+
+    const products = await request(app)
+      .get('/api/products')
+      .set('Authorization', `Bearer ${token}`);
+    expect(products.status).toBe(200);
+    expect(Array.isArray(products.body.data)).toBe(true);
+  }, 30_000);
+
+  it('refuses a BRANCH admin writing a service: superAdminOnly, not a missing grant', async () => {
+    const token = await loginToken(email('branchadmin'), PASSWORD);
+
+    const res = await request(app)
+      .post('/api/services')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        code: svcCode('DENIED'),
+        name: 'Branch Attempt',
+        unitType: 'KG',
+        category: 'SELF_SERVICE',
+        price: 5000,
+      });
+
+    expect(res.status).toBe(403);
+    // The role HOLDS canCreate on services, so this message can only come from
+    // the second layer.
+    expect(res.body.error.message).toContain('central administrators');
+    expect(await prisma.service.count({ where: { code: svcCode('DENIED') } })).toBe(0);
+  }, 30_000);
+
+  it('refuses a BRANCH admin creating a product', async () => {
+    const token = await loginToken(email('branchadmin'), PASSWORD);
+
+    const res = await request(app)
+      .post('/api/products')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ code: prodCode('DENIED'), name: 'Branch Product', unit: 'pcs', price: 1000 });
+
+    expect(res.status).toBe(403);
+    expect(res.body.error.message).toContain('central administrators');
+    expect(await prisma.product.count({ where: { code: prodCode('DENIED') } })).toBe(0);
+  }, 30_000);
+
+  it('lets a KASIR read /api/services but refuses the write', async () => {
+    const token = await loginToken(email('kasir'), PASSWORD);
+
+    const read = await request(app)
+      .get('/api/services')
+      .set('Authorization', `Bearer ${token}`);
+    expect(read.status).toBe(200);
+
+    const write = await request(app)
+      .post('/api/services')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        code: svcCode('KASIR'),
+        name: 'Kasir Attempt',
+        unitType: 'KG',
+        category: 'SELF_SERVICE',
+        price: 5000,
+      });
+
+    expect(write.status).toBe(403);
+    expect(write.body.error.message).toContain('canCreate');
+  }, 30_000);
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// 4. Status flip hides the row; there is no DELETE route
+// ────────────────────────────────────────────────────────────────────────────
+describe('PATCH /api/products/:id/status', () => {
+  it('hides an INACTIVE product from the default list and shows it with ?status=INACTIVE', async () => {
+    const token = await loginToken(email('super'), PASSWORD);
+    const id = state.productId as number;
+    const code = prodCode('OK');
+
+    // Visible while ACTIVE.
+    const active = await request(app)
+      .get(`/api/products?code=${code}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(active.status).toBe(200);
+    expect(active.body.meta.total).toBe(1);
+
+    const flip = await request(app)
+      .patch(`/api/products/${id}/status`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ status: 'INACTIVE' });
+    expect(flip.status).toBe(200);
+    expect(flip.body.data.status).toBe('INACTIVE');
+
+    const hidden = await request(app)
+      .get(`/api/products?code=${code}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(hidden.status).toBe(200);
+    expect(hidden.body.meta.total).toBe(0);
+
+    const revealed = await request(app)
+      .get(`/api/products?code=${code}&status=INACTIVE`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(revealed.status).toBe(200);
+    expect(revealed.body.meta.total).toBe(1);
+    expect(revealed.body.data[0].status).toBe('INACTIVE');
+
+    // Deactivation, never deletion: the row is still there.
+    expect(await prisma.product.count({ where: { id } })).toBe(1);
+  }, 30_000);
+
+  it('has no DELETE route at all', async () => {
+    const token = await loginToken(email('super'), PASSWORD);
+
+    const res = await request(app)
+      .delete(`/api/products/${state.productId}`)
+      .set('Authorization', `Bearer ${token}`);
+
+    expect(res.status).toBe(404);
+    expect(await prisma.product.count({ where: { id: state.productId as number } })).toBe(1);
+  }, 30_000);
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// 5. Units and categories — the lookup lists
+// ────────────────────────────────────────────────────────────────────────────
+describe('units and categories', () => {
+  it('creates a unit, rejects a duplicate code and lists it', async () => {
+    const token = await loginToken(email('super'), PASSWORD);
+
+    const created = await request(app)
+      .post('/api/units')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ code: unitCode('A'), name: 'Phase3A Unit' });
+    expect(created.status).toBe(201);
+    expect(created.body.data.code).toBe(unitCode('A'));
+
+    const duplicate = await request(app)
+      .post('/api/units')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ code: unitCode('A'), name: 'Duplicate Unit' });
+    expect(duplicate.status).toBe(409);
+
+    const list = await request(app)
+      .get(`/api/units?code=${unitCode('A')}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(list.status).toBe(200);
+    expect(list.body.meta.total).toBe(1);
+  }, 30_000);
+
+  it('creates a category and lists it', async () => {
+    const token = await loginToken(email('super'), PASSWORD);
+
+    const created = await request(app)
+      .post('/api/categories')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ code: catCode('A'), name: 'Phase3A Category', description: 'Fixture category' });
+    expect(created.status).toBe(201);
+
+    const list = await request(app)
+      .get('/api/categories')
+      .set('Authorization', `Bearer ${token}`);
+    expect(list.status).toBe(200);
+    expect((list.body.data as { code: string }[]).map((row) => row.code)).toContain(catCode('A'));
+  }, 30_000);
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// 6. Path parameters
+// ────────────────────────────────────────────────────────────────────────────
+describe('non-numeric :id', () => {
+  it('returns 400 instead of a Prisma crash', async () => {
+    const token = await loginToken(email('super'), PASSWORD);
+
+    const put = await request(app)
+      .put('/api/services/not-a-number')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ name: 'Whatever' });
+    expect(put.status).toBe(400);
+    expect(put.body.error.code).toBe('VALIDATION_ERROR');
+
+    const patch = await request(app)
+      .patch('/api/products/12abc/status')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ status: 'INACTIVE' });
+    expect(patch.status).toBe(400);
+  }, 30_000);
+});
