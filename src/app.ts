@@ -15,6 +15,7 @@ import servicesRouter from './presentasion/routers/services/servicesRouter';
 import productsRouter from './presentasion/routers/products/productsRouter';
 import customersRouter from './presentasion/routers/customers/customersRouter';
 import employeesRouter from './presentasion/routers/employees/employeesRouter';
+import branchStockRouter from './presentasion/routers/branchStock/branchStockRouter';
 
 const app = express();
 
@@ -72,6 +73,11 @@ app.use('/api/products', productsRouter);
 // `branchId` in the query string or body is never accepted.
 app.use('/api/customers', customersRouter);
 app.use('/api/employees', employeesRouter);
+
+// Per-branch stock is MANUAL and branch-owned (Phase 4). No `superAdminOnly`:
+// a branch counts its own shelf; the central office corrects the same numbers by
+// selecting a branch with `X-Branch-Id`.
+app.use('/api/branch-stocks', branchStockRouter);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

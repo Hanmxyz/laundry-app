@@ -77,15 +77,17 @@ function only(rows: ReadonlyArray<readonly [MenuKey, Partial<GrantFlags>]>): Mat
  * read on every key, zero writes everywhere.
  *
  * ADMIN_CABANG runs one branch. It writes its own staff, customers, orders,
- * payments, receivables, shifts and expenses, and may read (never write) the
- * catalogue, because prices and products are set by the central office. A
- * restock (`branchStock` write) is a central-warehouse action, so it only reads
- * its own stock levels.
+ * payments, receivables, shifts, expenses AND its own shelf counts: stock is
+ * entered MANUALLY per branch (Phase 4 decision), so counting the shelf is a
+ * branch action, not a central-warehouse one. It may read (never write) the
+ * catalogue, because prices and products are set by the central office.
  *
  * KASIR is the till: customers/orders/payments plus read-only catalogue, shifts
- * and receivables.
+ * and receivables. It reads stock levels (it needs to know whether an accessory
+ * can be sold) but does NOT correct them — a sale moves stock through the order
+ * module, which writes its own movement row.
  *
- * GUDANG is the warehouse hand: stock movements and read-only product catalogue.
+ * GUDANG is the warehouse hand: it owns the shelf count outright.
  */
 export const RBAC_MATRIX: readonly RoleGrantMatrix[] = [
   {
@@ -110,7 +112,9 @@ export const RBAC_MATRIX: readonly RoleGrantMatrix[] = [
       shifts: { canCreate: true, canUpdate: true },
       expenses: { canCreate: true, canUpdate: true },
       stockMovements: { canCreate: true },
-      // branchStock: read only — a restock is a central-warehouse action.
+      // The branch counts its own shelf: manual stock is a branch action. Every
+      // write still lands as a movement row, so "manual" stays auditable.
+      branchStock: { canUpdate: true },
     }),
   },
   {
@@ -123,6 +127,9 @@ export const RBAC_MATRIX: readonly RoleGrantMatrix[] = [
       ['payments', { canRead: true, canCreate: true }],
       ['shifts', { canRead: true }],
       ['receivables', { canRead: true }],
+      // Reads the shelf so it knows whether an accessory can still be sold; a
+      // sale moves stock through the order module, never by editing the count.
+      ['branchStock', { canRead: true }],
     ]),
   },
   {

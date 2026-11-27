@@ -63,9 +63,11 @@ model Branch {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  users     User[]
-  customers Customer[] @relation("BranchCustomers")
-  employees Employee[] @relation("BranchEmployees")
+  users          User[]
+  customers      Customer[]      @relation("BranchCustomers")
+  employees      Employee[]      @relation("BranchEmployees")
+  stocks         BranchStock[]
+  stockMovements StockMovement[]
 
   @@map("branches")
 }
@@ -176,7 +178,7 @@ model Service {
   name        String          @map("name")
   unitType    UnitType        @map("unit_type")
   category    ServiceCategory @map("category")
-  price       Decimal         @db.Decimal(14, 2) @map("price")
+  price       Decimal         @map("price") @db.Decimal(14, 2)
   isActive    Boolean         @default(true) @map("is_active")
   description String?         @map("description") @db.Text
   createdAt   DateTime        @default(now()) @map("created_at")
@@ -196,13 +198,16 @@ model Product {
   code      String   @unique @map("code") // ACC-SABUN
   name      String   @map("name")
   unit      String   @map("unit") // pcs, botol, ...
-  price     Decimal  @db.Decimal(14, 2) @map("price") // SELLING price
-  cost      Decimal? @db.Decimal(14, 2) @map("cost") // purchase price
+  price     Decimal  @map("price") @db.Decimal(14, 2) // SELLING price
+  cost      Decimal? @map("cost") @db.Decimal(14, 2) // purchase price
   stock     Int      @default(0) @map("stock") // central counter
   minStock  Int      @default(0) @map("min_stock") // reorder threshold
   status    Status   @default(ACTIVE) @map("status")
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
+
+  branchStocks   BranchStock[]
+  stockMovements StockMovement[]
 
   @@index([status])
   @@map("products")
@@ -276,4 +281,74 @@ model Employee {
   @@index([branchId])
   @@index([branchId, name])
   @@map("employees")
+}
+
+/// The stock a SINGLE BRANCH physically holds for ONE product.
+///
+/// This is the operational truth for selling: the accessories counter
+/// (Sabun / Downy / Kresek) that the shift sheet records as
+/// `Stok -> Jual -> Sisa` is exactly this row.
+///
+/// `quantity` is entered MANUALLY by the branch (Phase 4 decision: each shop
+/// counts its own shelf; there is no central warehouse pool to transfer from).
+/// Manual is not the same as unrecorded: every write goes through
+/// `stockMovements`, so the number is always explainable by its history.
+///
+/// TENANT-SCOPED: `branch_id` NOT NULL + FK ON DELETE RESTRICT. A missing row
+/// means "never counted", which reads as 0 — the API materialises those pairs
+/// rather than omitting them, so a branch cannot mistake "absent" for "unknown".
+model BranchStock {
+  id        Int      @id @default(autoincrement()) @map("id")
+  branchId  Int      @map("branch_id")
+  productId Int      @map("product_id")
+  quantity  Int      @default(0) @map("quantity")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  branch  Branch  @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([branchId, productId])
+  @@index([branchId])
+  @@index([productId])
+  @@map("branch_stocks")
+}
+
+/// Why a branch counter moved. Wave 1 writes OPENING, ADJUSTMENT and SALE;
+/// TRANSFER_IN / TRANSFER_OUT exist so a future central warehouse needs no
+/// schema change.
+enum StockMovementType {
+  OPENING
+  ADJUSTMENT
+  SALE
+  TRANSFER_IN
+  TRANSFER_OUT
+}
+
+/// Append-only history of every stock change, at branch level.
+///
+/// `quantity` is a SIGNED delta, and `quantityBefore` / `quantityAfter` are
+/// stored alongside it: the pair lets an auditor verify that
+/// `before + delta = after` for every single row, which is what makes a manual
+/// counter trustworthy. Nothing ever updates or deletes a movement row.
+///
+/// TENANT-SCOPED: `branch_id` NOT NULL + FK ON DELETE RESTRICT.
+model StockMovement {
+  id             Int               @id @default(autoincrement()) @map("id")
+  branchId       Int               @map("branch_id")
+  productId      Int               @map("product_id")
+  type           StockMovementType @map("type")
+  quantity       Int               @map("quantity")
+  quantityBefore Int               @map("quantity_before")
+  quantityAfter  Int               @map("quantity_after")
+  note           String?           @map("note") @db.VarChar(255)
+  createdById    Int?              @map("created_by_id")
+  createdAt      DateTime          @default(now()) @map("created_at")
+
+  branch  Branch  @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([branchId, createdAt])
+  @@index([branchId, productId, createdAt])
+  @@map("stock_movements")
 }

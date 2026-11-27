@@ -548,6 +548,88 @@ async function seedEmployees(branchIds: Map<string, number>): Promise<number> {
   return written;
 }
 
+/**
+ * Opening shelf counts per branch, keyed by product code.
+ *
+ * Taken from the handwritten shift sheet's `Stok` column. Istiqomah uses the
+ * sheet's real figures; Paiton gets a plausible first count so both branches have
+ * a non-empty matrix to exercise.
+ */
+const OPENING_STOCK: Record<string, Record<string, number>> = {
+  'BR-ISTIQOMAH': { 'ACC-SABUN': 149, 'ACC-DOWNY': 276, 'ACC-KRESEK': 8 },
+  'BR-PAITON': { 'ACC-SABUN': 40, 'ACC-DOWNY': 60, 'ACC-KRESEK': 10 },
+};
+
+/**
+ * Phase 4 — opening shelf counts, entered manually per branch.
+ *
+ * The numbers come from the handwritten shift sheet's `Stok` column for the
+ * first shift of the day (Sabun 149, Downy 276, Kresek 8 for the shop that sheet
+ * belongs to). They are OPENING balances: a first count, not a restock.
+ *
+ * IDEMPOTENT, AND DELIBERATELY SO: a row that already exists is left ALONE. Once
+ * a branch has counted its shelf, re-running the seed must never overwrite a real
+ * count with the fixture number — otherwise `npm run db:seed` would quietly
+ * corrupt live stock and leave history that contradicts itself.
+ */
+async function seedBranchStocks(branchIds: Map<string, number>): Promise<number> {
+  console.log('\n-- Branch stock (manual opening counts) --');
+  let created = 0;
+
+  for (const [branchCode, counts] of Object.entries(OPENING_STOCK)) {
+    const branchId = branchIds.get(branchCode);
+    if (branchId === undefined) throw new Error(`Branch ${branchCode} was not created`);
+
+    const shown: string[] = [];
+
+    for (const [productCode, quantity] of Object.entries(counts)) {
+      const product = await prisma.product.findUnique({ where: { code: productCode } });
+      if (!product) throw new Error(`Product ${productCode} was not seeded`);
+
+      const existing = await prisma.branchStock.findUnique({
+        where: { branchId_productId: { branchId, productId: product.id } },
+      });
+
+      if (existing) {
+        shown.push(`${productCode}=${existing.quantity} (kept)`);
+        continue;
+      }
+
+      // Counter and its ledger row together: a count without history would be
+      // exactly the kind of number nobody can audit.
+      await prisma.$transaction(async (tx) => {
+        await tx.branchStock.create({
+          data: { branchId, productId: product.id, quantity },
+        });
+
+        if (quantity > 0) {
+          await tx.stockMovement.create({
+            data: {
+              branchId,
+              productId: product.id,
+              type: 'OPENING',
+              quantity,
+              quantityBefore: 0,
+              quantityAfter: quantity,
+              note: 'Opening count from the handwritten shift sheet',
+            },
+          });
+        }
+      });
+
+      created += 1;
+      shown.push(`${productCode}=${quantity}`);
+    }
+
+    console.log(`  ${branchCode.padEnd(14)} ${shown.join(', ')}`);
+  }
+
+  console.log(
+    `  branch stock: ${created} new counter(s); existing counts were not touched`
+  );
+  return created;
+}
+
 async function main(): Promise<void> {
   console.log('Seeding roles, branches, users and the Phase 3A catalogue — idempotent\n');
 
@@ -563,6 +645,7 @@ async function main(): Promise<void> {
   // real branch ids) and only for the operating shops.
   await seedCustomers(branchIds);
   await seedEmployees(branchIds);
+  await seedBranchStocks(branchIds);
 
   console.log('\n-- Users --');
   const accounts: { email: string; created: boolean }[] = [];

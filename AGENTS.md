@@ -53,7 +53,7 @@ Multi-branch laundry POS backend API — Express 5 + TypeScript 5 + Prisma 7 (`@
 - `GET /api/units`, `GET /api/categories`, `GET /api/services`, `GET /api/products` — GLOBAL catalogue reads; NO `resolveScope` (these tables carry no `branch_id`).
 - `POST`, `PUT /:id`, `PATCH /:id/status` on those four families — `superAdminOnly` ON TOP of `checkPermission`: the central office owns prices and the catalogue. Migration `20261126140000_master_catalogues` (`scripts/migrations/apply-20261126140000-master-catalogues.sh`).
 - Catalogue retirement is `PATCH /:id/status` (ACTIVE/INACTIVE); NO `DELETE` route exists in any of the four families. Lists hide INACTIVE rows unless `?status=INACTIVE` (services: `?isActive=false`).
-- A product payload may NEVER carry `stock`: it is the CENTRAL counter, writable only through the stock ledger (Phase 4). `minStock` is a threshold and is allowed. The zod schema AND the usecase refuse `stock`.
+- A product payload may NEVER carry `stock`. `products.stock` is the LEGACY central counter and is **not consulted when selling**: branch availability comes from `branch_stocks`, which each branch counts manually (Phase 4). `minStock` is a threshold and is allowed. The zod schema AND the usecase refuse `stock`.
 - `:id` params are validated as positive integers → 400, never a Prisma crash.
 
 ## Branch-owned master data (Phase 3B)
@@ -66,6 +66,20 @@ Multi-branch laundry POS backend API — Express 5 + TypeScript 5 + Prisma 7 (`@
 - Phones are normalised to one canonical `08xx` form by `src/domain/shared/phone.ts` (`08xx` / `628xx` / `+628xx`), and an implausible number is a 400 rather than stored garbage. `employee.joinedAt` must not be in the future.
 - `employees` is deliberately NOT `users`: an employee is a person on the payroll who may never log in (Kasir Rina exists with no account), while a `User` is a login credential. Only the branch admin has a login.
 - Retirement is `PATCH /:id/status` (ACTIVE/INACTIVE); no `DELETE` route exists in either family. Default lists hide INACTIVE rows unless `?status=INACTIVE`.
+
+## Per-branch stock (Phase 4)
+- `GET /api/branch-stocks`, `PUT /api/branch-stocks/:productId`, `GET /api/branch-stocks/movements`. Migration `20261127090000_branch_stock` (`scripts/migrations/apply-20261127090000-branch-stock.sh`).
+- **Stock is MANUAL and per branch** (decision 11, hanz 2026-11-27). Each branch counts its own shelf; there is NO central warehouse pool and therefore no transfer step to derive a number from. `branch_stocks.quantity` is written directly.
+- Manual is not unrecorded. Every write appends a `stock_movements` row with a SIGNED delta plus `quantity_before` / `quantity_after`, and the counter upsert and the movement insert commit in ONE transaction — a crash between them would leave a number no history explains.
+- The database enforces the arithmetic: `CHECK (quantity_before + quantity = quantity_after)` and `CHECK (quantity <> 0)`. A hand-written INSERT that lies about the delta is rejected by MySQL (error 3819), not merely discouraged in code.
+- `PUT` takes the ABSOLUTE count (`{ "quantity": 149 }`), never a delta — the operator transcribes the shelf exactly as the paper sheet's `Stok` column does. The service derives the delta.
+- Re-submitting the quantity already on file is **200 with `changed: false` and NO movement row**. It is not an error, and a zero-delta ledger row would claim the shelf moved when it did not.
+- First count is `OPENING`; every later correction is `ADJUSTMENT`. `SALE` / `TRANSFER_IN` / `TRANSFER_OUT` exist in the enum so the order module and a future warehouse need no schema change.
+- `GET /api/branch-stocks` returns **every ACTIVE product**, not only the counted ones: uncounted pairs arrive as `quantity: 0, hasCount: false` so "we hold none" stays distinguishable from "nobody counted this yet".
+- A stock read with **no branch is a 400**, never an aggregate. Quantities are not the same thing across branches, so summing them would invent a number that describes nothing. A BRANCH-scoped caller always has a branch; an ALL-scoped caller must send `X-Branch-Id`.
+- `GET /api/branch-stocks/movements` is registered **BEFORE** `PUT /:productId` in the router — Express matches in declaration order, so the reverse would treat `movements` as a product id.
+- Grants: `branchStock` is R for KASIR, RU for ADMIN_CABANG and GUDANG, R for PUSAT_AUDITOR (built from `MENU_KEYS`). A cashier reads the shelf but never edits the count — a sale moves stock through the order module, which will write its own `SALE` row.
+- Seeding counts only fills counters that **do not exist yet**; an existing count is reported `(kept)` and left untouched, so `npm run db:seed` can never overwrite a real shelf count with a fixture number.
 
 ## Provisioning + user management (Phase 2A)
 - **Provisioning is central-office only.** Every branch write carries `superAdminOnly` ON TOP of `checkPermission('branches', …)`, so a `canCreate` grant handed out through the RBAC screen still cannot mint tenants. Same rule for branch status changes.
