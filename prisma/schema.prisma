@@ -63,11 +63,13 @@ model Branch {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  users          User[]
-  customers      Customer[]      @relation("BranchCustomers")
-  employees      Employee[]      @relation("BranchEmployees")
-  stocks         BranchStock[]
-  stockMovements StockMovement[]
+  users            User[]
+  customers        Customer[]        @relation("BranchCustomers")
+  employees        Employee[]        @relation("BranchEmployees")
+  stocks           BranchStock[]
+  stockMovements   StockMovement[]
+  shiftSessions    ShiftSession[]
+  stockOpnameLines StockOpnameLine[]
 
   @@map("branches")
 }
@@ -206,8 +208,9 @@ model Product {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  branchStocks   BranchStock[]
-  stockMovements StockMovement[]
+  branchStocks     BranchStock[]
+  stockMovements   StockMovement[]
+  stockOpnameLines StockOpnameLine[]
 
   @@index([status])
   @@map("products")
@@ -351,4 +354,87 @@ model StockMovement {
   @@index([branchId, createdAt])
   @@index([branchId, productId, createdAt])
   @@map("stock_movements")
+}
+
+/// A cashier's shift: the unit the paper sheet is written in.
+///
+/// One OPEN shift per branch, enforced by a DB-level generated column +
+/// unique index (see the migration) rather than by application logic alone.
+///
+/// The sheet's accessory columns map onto this and its opname lines:
+///   `Stok`  -> StockOpnameLine.openingQty  (snapshot taken at open)
+///   `Sisa`  -> the shelf at close          (branch_stocks.quantity)
+///   `Jual`  -> openingQty - Sisa           (derived at close)
+///   counted -> StockOpnameLine.closingQty  (what the hand actually found)
+///   selisih -> closingQty - Sisa
+///
+/// `openingQty` is ALWAYS server-derived. A client-supplied value is refused,
+/// because a shift whose starting point the client can choose is not a count.
+enum ShiftStatus {
+  OPEN
+  CLOSED
+}
+
+model ShiftSession {
+  id           Int         @id @default(autoincrement()) @map("id")
+  branchId     Int         @map("branch_id")
+  /// 1, 2, 3 ... within the branch's business date. Assigned by the server.
+  shiftNo      Int         @map("shift_no")
+  businessDate DateTime    @map("business_date") @db.Date
+  status       ShiftStatus @default(OPEN) @map("status")
+  /// Cash in the drawer when the shift started (the float).
+  openingCash  Decimal     @default(0) @map("opening_cash") @db.Decimal(14, 2)
+  closingCash  Decimal?    @map("closing_cash") @db.Decimal(14, 2)
+  /// openingCash + CASH takings. Wave 1 has no payment ledger yet, so it equals
+  /// the float; the field and the variance arithmetic do not change later.
+  cashExpected Decimal?    @map("cash_expected") @db.Decimal(14, 2)
+  cashVariance Decimal?    @map("cash_variance") @db.Decimal(14, 2)
+  openingNote  String?     @map("opening_note") @db.VarChar(255)
+  closingNote  String?     @map("closing_note") @db.VarChar(255)
+  openedById   Int?        @map("opened_by_id")
+  closedById   Int?        @map("closed_by_id")
+  openedAt     DateTime    @default(now()) @map("opened_at")
+  closedAt     DateTime?   @map("closed_at")
+  createdAt    DateTime    @default(now()) @map("created_at")
+  updatedAt    DateTime    @updatedAt @map("updated_at")
+
+  branch Branch            @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  lines  StockOpnameLine[]
+
+  @@unique([branchId, businessDate, shiftNo])
+  @@index([branchId, status])
+  @@index([branchId, businessDate])
+  @@map("shift_sessions")
+}
+
+/// One product's row in an opname: what the shelf held, what was sold, and what
+/// the hand found when counting.
+///
+/// TENANT-SCOPED: `branch_id` is denormalised alongside `shift_id` so the
+/// tenant audit can verify isolation without joining through the shift.
+model StockOpnameLine {
+  id         Int      @id @default(autoincrement()) @map("id")
+  branchId   Int      @map("branch_id")
+  shiftId    Int      @map("shift_id")
+  productId  Int      @map("product_id")
+  /// Snapshot of branch_stocks.quantity when the shift opened.
+  openingQty Int      @map("opening_qty")
+  /// Derived at close: openingQty - the shelf at close.
+  soldQty    Int?     @map("sold_qty")
+  /// What the operator counted. NULL until a count is entered.
+  closingQty Int?     @map("closing_qty")
+  /// closingQty - the shelf at close. Non-zero means stock went missing or the
+  /// count is wrong; either way it must be visible.
+  difference Int?     @map("difference")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  branch  Branch       @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  shift   ShiftSession @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+  product Product      @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([shiftId, productId])
+  @@index([branchId])
+  @@index([shiftId])
+  @@map("stock_opname_lines")
 }

@@ -16,6 +16,7 @@ import productsRouter from './presentasion/routers/products/productsRouter';
 import customersRouter from './presentasion/routers/customers/customersRouter';
 import employeesRouter from './presentasion/routers/employees/employeesRouter';
 import branchStockRouter from './presentasion/routers/branchStock/branchStockRouter';
+import shiftRouter from './presentasion/routers/shifts/shiftRouter';
 
 const app = express();
 
@@ -78,6 +79,10 @@ app.use('/api/employees', employeesRouter);
 // a branch counts its own shelf; the central office corrects the same numbers by
 // selecting a branch with `X-Branch-Id`.
 app.use('/api/branch-stocks', branchStockRouter);
+
+// Shifts belong to a branch (Phase 5). No `superAdminOnly`: the cashier opens and
+// closes the shift; the central office reads the same rows with `X-Branch-Id`.
+app.use('/api/shifts', shiftRouter);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

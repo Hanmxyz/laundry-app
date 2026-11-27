@@ -81,6 +81,20 @@ Multi-branch laundry POS backend API — Express 5 + TypeScript 5 + Prisma 7 (`@
 - Grants: `branchStock` is R for KASIR, RU for ADMIN_CABANG and GUDANG, R for PUSAT_AUDITOR (built from `MENU_KEYS`). A cashier reads the shelf but never edits the count — a sale moves stock through the order module, which will write its own `SALE` row.
 - Seeding counts only fills counters that **do not exist yet**; an existing count is reported `(kept)` and left untouched, so `npm run db:seed` can never overwrite a real shelf count with a fixture number.
 
+## Shifts + opname (Phase 5)
+- `GET /api/shifts`, `GET /api/shifts/current`, `GET /api/shifts/:id`, `POST /api/shifts/open`, `PUT /api/shifts/:id/opname/:productId`, `POST /api/shifts/:id/close`. Migration `20261127140000_shift_opname` (`scripts/migrations/apply-20261127140000-shift-opname.sh`).
+- The paper sheet's three accessory columns are now DERIVED, never typed: `Stok` = `stock_opname_lines.opening_qty` (snapshot of `branch_stocks.quantity` taken at OPEN), `Sisa` = the live shelf at CLOSE, `Jual` = `opening_qty - Sisa`, `selisih` = `closing_qty - Sisa`. A client may only ever send `closingQty`.
+- **One OPEN shift per branch, enforced in the DATABASE.** MySQL has no partial unique index, so the migration adds a STORED generated column `open_branch_id = CASE WHEN status='OPEN' THEN branch_id ELSE NULL END` plus `UNIQUE (open_branch_id)`. NULLs do not collide, so any number of CLOSED shifts coexist while a second OPEN one is impossible. Prisma does not model the column — that is the point: application code cannot write it.
+- **`shift_sessions.branch_id` uses `ON UPDATE RESTRICT`, not CASCADE** — MySQL rejects a foreign key with `ON UPDATE CASCADE` on a column feeding a STORED generated column (error 1215). Not a style choice; the alternative does not compile.
+- `openingQty` is read INSIDE the open transaction. A sale landing at the same moment is either included in the snapshot or waits — it can never slip between the read and the write.
+- `/api/shifts/current` returns `data: null` with **200** when nothing is open. A branch before its first shift is a valid state, not an error, so a 404 would push the client into the wrong path. It is also declared **BEFORE** `/:id` in the router, or Express matches "current" as an id.
+- `businessDate` is the date in **Asia/Jakarta**, computed with `Intl.DateTimeFormat`, not the process date. A server in UTC would otherwise file every evening shift after 17:00 WIB under the next day and quietly corrupt the daily report.
+- Closing is one transaction: derive every line, push each disagreement into `branch_stocks` as an `ADJUSTMENT` movement, then seal `cashExpected` / `cashVariance`. A negative `difference` (stock found MORE than expected) is kept visible, never clamped.
+- Lines the operator never counted are finalised at the live shelf with a zero difference and reported as `assumedUnchanged` in the response — "I forgot to count" must look different from "I counted and it matched".
+- A CLOSED shift is history: closing again is 409, and an opname write on it is 404.
+- `cashExpected` equals `openingCash` in wave 1 because no payment ledger exists yet. Phase 6 only adds the CASH takings into that number; the field and the variance arithmetic are final.
+- Grants: `shifts` is RCU for both KASIR and ADMIN_CABANG — the cashier is the person who opens and closes the till. `PUSAT_AUDITOR` reads.
+
 ## Provisioning + user management (Phase 2A)
 - **Provisioning is central-office only.** Every branch write carries `superAdminOnly` ON TOP of `checkPermission('branches', …)`, so a `canCreate` grant handed out through the RBAC screen still cannot mint tenants. Same rule for branch status changes.
 - **A branch admin can never grant a super role.** `CreateUserUsecase` refuses (403) any role whose `is_super` is true for a BRANCH-scoped caller — otherwise the user form becomes a one-click escalation to the central office. A BRANCH-scoped caller also cannot create a `branchId: null` (central-office) account, nor touch a user in another branch.
@@ -116,3 +130,7 @@ Multi-branch laundry POS backend API — Express 5 + TypeScript 5 + Prisma 7 (`@
 - A branch user sees another branch's rows → that is a BUG, never a config: run `npm test` (the scoping cases are in `src/__tests__/phase1.test.ts`).
 - `Invalid branchId ... must be a positive integer` / `Unknown branchId ...` → `X-Branch-Id` is only honoured for a `scope_type = ALL` user, and it must name a real branch.
 - `This session is no longer valid` → `logout` (or a password reset) bumped `token_version`; sign in again.
+- `ERROR 1215 Cannot add foreign key constraint` while creating a table with a STORED generated column → that column's base column cannot use `ON UPDATE CASCADE`. Use `ON UPDATE RESTRICT` (`shift_sessions.branch_id` does).
+- `Duplicate entry ... for key 'uq_shift_sessions_one_open_per_branch'` → the branch already has an OPEN shift. Close it first; two open shifts would be two counts of one drawer.
+- `GET /api/shifts/current` returning a 400 about an id → the route was moved below `/:id` in the router. `/current` must stay above it.
+- Shift filed under the wrong day → `businessDate` comes from `jakartaBusinessDate()`; the process `TZ` is irrelevant by design, so check the server clock, not the timezone setting.

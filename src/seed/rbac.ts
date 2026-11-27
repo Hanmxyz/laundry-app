@@ -125,7 +125,7 @@ export const RBAC_MATRIX: readonly RoleGrantMatrix[] = [
       ['products', { canRead: true }],
       ['orders', { canRead: true, canCreate: true, canUpdate: true }],
       ['payments', { canRead: true, canCreate: true }],
-      ['shifts', { canRead: true }],
+      ['shifts', { canRead: true, canCreate: true, canUpdate: true }],
       ['receivables', { canRead: true }],
       // Reads the shelf so it knows whether an accessory can still be sold; a
       // sale moves stock through the order module, never by editing the count.
