@@ -1,0 +1,195 @@
+# Laundry Istiqomah — Android API Contract
+
+Version 1.0 — 2026-11-30. Derived from the decompiled Android client
+(`app-debug.apk`, package `com.projek.laundry_istiqomah`) and the laundry-api
+implementation (waves 1–6). The app is currently 100% offline (Room); this
+contract is the target API for the online rewrite of the client.
+
+## 1. Conventions
+
+- **Base URL**: `http://<host>:3100/api`
+- **Auth**: `Authorization: Bearer <accessToken>` on every route except
+  `POST /auth/login`. Token comes in the login JSON BODY (Android cannot read
+  httpOnly cookies). Refresh via `POST /auth/refresh` with the refreshToken.
+- **Branch context**: the login session carries the user's branch. An
+  ALL-scope (central office) user MAY pass `X-Branch-Id: <id>` to act on a
+  branch; a BRANCH-scoped user's `X-Branch-Id` is ignored.
+- **Response envelope (success)**:
+
+```json
+{ "success": true, "message": "...", "data": { }, "meta": { "page": 1, "limit": 20, "total": 42, "totalPages": 3 } }
+```
+
+- **Response envelope (error)**:
+
+```json
+{ "success": false, "error": { "code": "VALIDATION_ERROR", "message": "human readable" } }
+```
+
+- **HTTP codes**: 400 validation / bad id, 401 auth, 403 permission,
+  404 not found OR cross-tenant (a 403 would confirm existence), 409 conflict
+  (duplicate pending request, closed shift, duplicate name).
+- **Money** is ALWAYS a decimal string (`"8000"`, `"6000.5"`) — never a JS
+  float. Quantities: `KG` may be fractional (`"2.5"`), every other unit is a
+  whole number.
+- **List routes** accept `?page=&limit=&search=` where noted.
+
+## 2. Screen-to-endpoint map (Android → API)
+
+| Android screen (flow) | Room entity (source of truth) | API endpoint(s) |
+|---|---|---|
+| LoginActivity | PenggunaEntity | `POST /auth/login`, `GET /auth/me` |
+| MainActivity / cabang | CabangEntity | `GET /branches` |
+| Daftar layanan (kasir) | LayananEntity | `GET /services` + `GET /services/prices/resolved` |
+| Harga outlet | HargaOutletEntity | `GET /services/prices`, `PUT /services/prices` |
+| Shift (pilih shift aktif) | ShiftEntity | `GET /shift-templates` |
+| Buat nota (kasir) | NotaEntity + BarisNotaEntity | `POST /orders` |
+| Detail nota / list nota | NotaDenganBaris | `GET /orders`, `GET /orders/:id`, `GET /orders/:id/receipt` |
+| Bayar / tambah bayaran | NotaEntity.dibayar, metode | `POST /orders/:id/payments` |
+| Status produksi | NotaEntity.statusProduksi | `PATCH /orders/:id/status` |
+| Piutang (bayar belakangan) | NotaEntity.statusBayar | `GET /receivables` |
+| PermintaanBatal (void) | PermintaanBatalEntity | `POST /orders/:id/void-requests`, `GET /void-requests`, `POST /void-requests/:id/decide` |
+| Pengeluaran | PengeluaranEntity | `GET /expenses`, `POST /expenses`, `PATCH /expenses/:id/status` |
+| TutupKasir | TutupKasirEntity | `GET /reports/shift-recap`, `POST /shift-closures` |
+| RekapShift | computed | `GET /reports/shift-recap`, `GET /shift-closures` |
+| Stok (sabon/downy) | (shelf counts) | `GET /branch-stocks`, `PUT /branch-stocks` |
+| Mutasi koin | (machine drawer) | `GET /coin-movements`, `GET /coin-movements/balance`, `POST /coin-movements` |
+| Promo | (app Promo entity) | `GET /promos`, `POST /promos`, `PUT /promos/:id`, `PATCH /promos/:id/status` |
+| Riwayat harga | PerubahanHarga | `GET /price-histories` |
+| Pelanggan | DaftarMember | `GET /customers`, `POST /customers`, `PUT /customers/:id`, `PATCH /customers/:id/status` |
+
+## 3. Endpoint reference
+
+### 3.1 Auth
+
+`POST /auth/login` — body `{ email, password }` →
+`data: { token, refreshToken, user: { id, name, email, roleName, scopeType, branchId, branches? } }`.
+`data.branches` is the profile switcher list for ALL-scope users.
+`POST /auth/refresh` — `{ refreshToken }`. `POST /auth/logout` — invalidates
+the whole token family. `GET /auth/me` — session user.
+
+### 3.2 Catalogue (central, read for everyone / write superadmin)
+
+- `GET /services` — every ACTIVE service: `{ id, code, name, category, unitType, price, tracksStock, minStock, coinOut, durationMin, sortOrder, isActive }`. `?isActive=false` reveals retired rows.
+- `GET /categories`, `GET /units` — pickers.
+- `POST/PUT/PATCH /services(/:id)(/status)` — central office only (superadmin).
+- `GET /promos` — active promos; `?status=INACTIVE` reveals retired.
+  `{ id, name, type: 'PERSENTASE'|'JUMLAH', value, targetType: 'LAYANAN'|'KATEGORI', targetRef, days: ['MON'..], timeStart, timeEnd, dateStart, dateEnd, isActive }`
+
+### 3.3 Branch prices (HargaOutlet)
+
+- `GET /services/prices` — this branch's overrides: `{ serviceId, price, updatedAt }`
+- `PUT /services/prices` — body `{ serviceId, price }` upserts THIS branch's override (branch admin).
+- `GET /services/prices/resolved` — **the kasir price screen in one call**:
+  every ACTIVE service with `{ serviceId, code, name, category, unitType, basePrice, price, overridden }` where `price` = override ?? base.
+- `GET /price-histories?serviceId=` — append-only audit rows
+  `{ serviceId, branchId|null, oldPrice, newPrice, effectiveAt }`. NULL branch = base price change.
+
+### 3.4 Shifts
+
+- `GET /shift-templates` — this branch's shifts:
+  `{ id, name, startTime: 'HH:MM', endTime: 'HH:MM', aktif: isActive }`.
+  Midnight-crossing shifts (end < start) are legal.
+- `POST/PUT/PATCH /shift-templates(/:id)(/status)` — branch admin.
+
+### 3.5 Orders (nota) — core flow
+
+`POST /orders` — body:
+
+```json
+{
+  "shiftTemplateId": 3,
+  "items": [
+    { "serviceId": 12, "qty": "2.5", "unitPrice": "8000", "notes": null }
+  ],
+  "payments": [ { "method": "CASH", "amount": "10000" } ],
+  "discount": "0",
+  "notes": "cabutan"
+}
+```
+
+- `unitPrice` is the device's display price — the server compares it with the
+  EFFECTIVE price (override + promo-aware) and 400s on mismatch ("refresh the
+  price list").
+- Promo resolution is server-side: winning promo per line, post-promo
+  `unitPrice`/`subtotal` snapshots. `discount` field = manual + accumulated
+  promo discounts.
+- Response `data`: order with `code` (`IST-YYYYMMDD-NNN`), `statusBayar`
+  (LUNAS / BAYAR_BELAKANG), `statusProduksi` (RECEIVED→PROCESSING→DONE→PICKED_UP), items, payments.
+
+Other routes: `GET /orders` (list, filters date/status), `GET /orders/:id`,
+`GET /orders/:id/receipt`, `POST /orders/:id/payments` `{ method, amount }`,
+`PATCH /orders/:id/status` `{ status }`, `GET /receivables`.
+
+### 3.6 Void (PermintaanBatal)
+
+- `POST /orders/:id/void-requests` — body `{ reason }`. Kasir. 409 if a
+  PENDING request exists or the order is CANCELLED/PICKED_UP.
+- `GET /void-requests?status=PENDING` — branch scoped.
+- `POST /void-requests/:id/decide` — body `{ decision: 'APPROVED'|'REJECTED' }`.
+  Owner-equivalent. The requester cannot decide their own request (403).
+  APPROVED → order CANCELLED + `voidedAt` stamped; stock and coins restored
+  automatically.
+
+### 3.7 Expenses (Pengeluaran)
+
+- `GET /expenses?from&to&category` — paginated, branch scoped.
+- `POST /expenses` — `{ category, amount, note }` (free-text category:
+  LISTRIK/AIR/GAS/GAJI/LAINNYA). Kasir may create.
+- `PATCH /expenses/:id/status` — `{ status: 'INACTIVE' }` voids the row.
+
+### 3.8 Reports + closures (RekapShift / TutupKasir)
+
+- `GET /reports/shift-recap?date=YYYY-MM-DD&shiftTemplateId=N` —
+
+```json
+{ "date": "2026-11-30", "shift": { "id": 3, "name": "Pagi" },
+  "cash": "150000", "qris": "50000", "receivable": "20000",
+  "expenses": "5000", "orderCount": 12,
+  "perCashier": [ { "userId": 5, "name": "Kasir A", "cash": "100000", "qris": "0", "orderCount": 8 } ] }
+```
+
+- `POST /shift-closures` — body `{ businessDate, shiftTemplateId, physicalCash? }`.
+  The server RECOMPUTES the recap and freezes it; `variance = physicalCash -
+  cash` server-side. 409 duplicate (branch,date,shift). Immutable — no PUT/DELETE.
+- `GET /shift-closures?from&to`, `GET /shift-closures/:id`.
+
+### 3.9 Stock + coins
+
+- `GET /branch-stocks` — this branch's shelf:
+  `{ serviceId, name, quantity, minStock, status: 'AMAN'|'MENIPIS'|'HABIS' }`
+- `PUT /branch-stocks` — `{ serviceId, quantity }` sets the count (opname).
+- Sales of tracksStock services auto-decrement; approved voids auto-restore.
+- `GET /coin-movements?from&to&type` — ledger; `GET /coin-movements/balance` —
+  signed sum. `POST /coin-movements` `{ type, quantity, note }` for manual
+  entries (PANEN_COIN_BOX, KOMPENSASI_MESIN_RUSAK, BELI_SUPPLIER,
+  KOREKSI_AUDIT). `JUAL` is system-generated only → 400 on manual POST.
+  Selling a coinOut service auto-writes the JUAL movement.
+
+### 3.10 Customers (DaftarMember)
+
+`GET/POST /customers`, `GET/PUT /customers/:id`, `PATCH /customers/:id/status`
+— branch-scoped: `{ id, name, phone, isActive }`.
+
+## 4. Status vocabularies
+
+- Order `statusProduksi`: `RECEIVED | PROCESSING | DONE | PICKED_UP | CANCELLED`
+- Order `statusBayar`: `LUNAS | BAYAR_BELAKANG` (bb = total − paid)
+- Payment `method`: `CASH | QRIS`
+- Void decision: `PENDING | APPROVED | REJECTED`
+- Expense status: `ACTIVE | INACTIVE`
+- Stock status: `AMAN | MENIPIS | HABIS`
+- Coin movement type: `JUAL | PANEN_COIN_BOX | KOMPENSASI_MESIN_RUSAK | BELI_SUPPLIER | KOREKSI_AUDIT`
+- Promo type: `PERSENTASE | JUMLAH`; target: `LAYANAN | KATEGORI`
+
+## 5. Notes for the Android rewrite
+
+- The Room entities map 1:1 to API resources — keep them as the offline cache
+  schema; sync via these endpoints.
+- Money is Long (rupiah, whole) in Room but decimal strings on the wire —
+  convert at the DTO layer, never store a float.
+- The login screen should call `GET /shift-templates` and
+  `GET /services/prices/resolved` after login and cache both for the kasir
+  flow; `POST /orders` validates `unitPrice` against the same resolution.
+- Void approval, shift closure and price overrides are owner screens; the
+  kasir account gets 403 on their write routes by design.
