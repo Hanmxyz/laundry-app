@@ -64,6 +64,10 @@ const GLOBAL_TABLES = new Map([
   // migration 20261126140000_master_catalogues and carry no branch_id by design.
   ['units', 'shared measurement-unit lookup list (no per-branch dimension)'],
   ['categories', 'shared category lookup list (no per-branch dimension)'],
+  // Wave 6: a promo is a CENTRAL-OFFICE marketing rule (like `services`, the
+  // price domain is pusat-owned) — it applies to every branch equally, so a
+  // branch_id on it would be a number that describes nothing.
+  ['promos', 'pusat-owned marketing rule: one promo applies to every branch equally'],
 ]);
 
 const SCHEMA_QUERIES = {

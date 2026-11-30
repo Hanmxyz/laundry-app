@@ -25,7 +25,12 @@ export interface ServiceRepository {
 
   create(input: CreateServiceInput): Promise<ServiceRecord>;
 
-  update(id: number, input: UpdateServiceInput): Promise<ServiceRecord>;
+  /**
+   * Update a service row. When `price` changes, a `price_histories` row
+   * (branch_id NULL — a base change) is appended in the SAME transaction.
+   * `actorId` is the requesting user, recorded on the history row.
+   */
+  update(id: number, input: UpdateServiceInput, actorId?: number | null): Promise<ServiceRecord>;
 
   /** Flip ACTIVE <-> INACTIVE (the `is_active` boolean). No physical delete. */
   setStatus(id: number, status: ServiceStatus): Promise<ServiceRecord>;

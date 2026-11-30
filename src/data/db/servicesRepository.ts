@@ -120,24 +120,55 @@ export class PrismaServiceRepository implements ServiceRepository {
     return toRecord(row as ServiceRow);
   }
 
-  async update(id: number, input: UpdateServiceInput): Promise<ServiceRecord> {
-    const row = await prisma.service.update({
-      where: { id },
-      data: {
-        ...(input.code !== undefined ? { code: input.code } : {}),
-        ...(input.name !== undefined ? { name: input.name } : {}),
-        ...(input.unitType !== undefined ? { unitType: input.unitType } : {}),
-        ...(input.category !== undefined ? { category: input.category } : {}),
-        ...(input.price !== undefined ? { price: input.price.toFixed(2) } : {}),
-        ...(input.description !== undefined ? { description: input.description } : {}),
-        ...(input.tracksStock !== undefined ? { tracksStock: input.tracksStock } : {}),
-        ...(input.minStock !== undefined ? { minStock: input.minStock } : {}),
-        ...(input.coinOut !== undefined ? { coinOut: input.coinOut } : {}),
-        ...(input.durationMin !== undefined ? { durationMin: input.durationMin } : {}),
-        ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}),
-      },
+  async update(id: number, input: UpdateServiceInput, actorId?: number | null): Promise<ServiceRecord> {
+    // A base-price change is HISTORY the moment it lands, so the update and its
+    // price_histories row (branch_id NULL — a base change affects every branch)
+    // commit in ONE transaction. An update without its history row would be a
+    // bug, not a rounding note.
+    return prisma.$transaction(async (tx) => {
+      if (input.price !== undefined) {
+        const existing = await tx.service.findUnique({
+          where: { id },
+          select: { price: true },
+        });
+
+        const oldPrice = existing ? existing.price.toString() : null;
+        const newPrice = input.price.toFixed(2);
+
+        // A price that did not move writes no history row — a zero-change entry
+        // would claim the price changed when it did not (the same rule as a
+        // stock count).
+        if (oldPrice === null || oldPrice !== newPrice) {
+          await tx.priceHistory.create({
+            data: {
+              serviceId: id,
+              branchId: null,
+              oldPrice,
+              newPrice,
+              changedBy: actorId ?? null,
+            },
+          });
+        }
+      }
+
+      const row = await tx.service.update({
+        where: { id },
+        data: {
+          ...(input.code !== undefined ? { code: input.code } : {}),
+          ...(input.name !== undefined ? { name: input.name } : {}),
+          ...(input.unitType !== undefined ? { unitType: input.unitType } : {}),
+          ...(input.category !== undefined ? { category: input.category } : {}),
+          ...(input.price !== undefined ? { price: input.price.toFixed(2) } : {}),
+          ...(input.description !== undefined ? { description: input.description } : {}),
+          ...(input.tracksStock !== undefined ? { tracksStock: input.tracksStock } : {}),
+          ...(input.minStock !== undefined ? { minStock: input.minStock } : {}),
+          ...(input.coinOut !== undefined ? { coinOut: input.coinOut } : {}),
+          ...(input.durationMin !== undefined ? { durationMin: input.durationMin } : {}),
+          ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}),
+        },
+      });
+      return toRecord(row as ServiceRow);
     });
-    return toRecord(row as ServiceRow);
   }
 
   async setStatus(id: number, status: ServiceStatus): Promise<ServiceRecord> {

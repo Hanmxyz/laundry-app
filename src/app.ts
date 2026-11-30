@@ -12,6 +12,12 @@ import roleRouter from './presentasion/routers/roles/roleRouter';
 import unitsRouter from './presentasion/routers/units/unitsRouter';
 import categoriesRouter from './presentasion/routers/categories/categoriesRouter';
 import servicesRouter from './presentasion/routers/services/servicesRouter';
+// Wave 6 — mounted BEFORE /api/services: the prices sub-family must be wired
+// before the catalogue router, or Express would offer "/api/services/prices"
+// to servicesRouter first and its `/:id` family would treat "prices" as an id.
+import branchPriceRouter from './presentasion/routers/branchPrices/branchPriceRouter';
+import promoRouter from './presentasion/routers/promos/promoRouter';
+import priceHistoryRouter from './presentasion/routers/priceHistories/priceHistoryRouter';
 import customersRouter from './presentasion/routers/customers/customersRouter';
 import employeesRouter from './presentasion/routers/employees/employeesRouter';
 import branchStockRouter from './presentasion/routers/branchStock/branchStockRouter';
@@ -69,7 +75,20 @@ app.use('/api/roles', roleRouter);
 // Wave 5 retired /api/products: accessories are category-ITEM services.
 app.use('/api/units', unitsRouter);
 app.use('/api/categories', categoriesRouter);
+// Wave 6 — the branch price override sub-family. Mounted BEFORE /api/services
+// (see the import note): /api/services/prices must resolve here, not inside the
+// catalogue router's `/:id` family.
+app.use('/api/services/prices', branchPriceRouter);
 app.use('/api/services', servicesRouter);
+
+// Promos (Android: Promo) — a CENTRAL marketing rule. Global table (no
+// branch_id): reads are open to grant holders; writes carry `superAdminOnly`
+// inside the router, exactly like the catalogue families.
+app.use('/api/promos', promoRouter);
+
+// Price history (Android: RiwayatHarga) — READ-ONLY, session-scoped. Rows are
+// written by the price paths themselves; there is no write route.
+app.use('/api/price-histories', priceHistoryRouter);
 
 // ── Phase 3B — tenant-scoped master data ────────────────────────────────────
 // Customers and employees BELONG to a branch (non-nullable branch_id), so these

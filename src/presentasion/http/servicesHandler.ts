@@ -70,7 +70,11 @@ export const updateService = async (
 ): Promise<void> => {
   try {
     const id = parseIdParam(req.params.id, 'service id');
-    const row = await updateServiceUsecase.execute(id, req.body as UpdateServicePayload);
+    const row = await updateServiceUsecase.execute(
+      id,
+      req.body as UpdateServicePayload,
+      req.user?.id ?? null
+    );
     return void successResponse(res, row, 'Service updated');
   } catch (err) {
     next(err);

@@ -38,4 +38,10 @@ export interface CategoryRepository {
    * re-saving a category with its own code is not a conflict.
    */
   existsByCode(code: string, exceptId?: number): Promise<boolean>;
+
+  /**
+   * Unique-NAME probe (Wave 6): a KATEGORI promo targets the category NAME the
+   * app displays, so the promo usecase verifies the name exists before writing.
+   */
+  existsByName(name: string): Promise<boolean>;
 }

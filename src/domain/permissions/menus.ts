@@ -46,6 +46,10 @@ export const MENU_KEYS = [
   'employees',
   'units',
   'categories',
+  // Wave 6 — prices + promos (Android: Promo, HargaOutlet, RiwayatHarga)
+  'promos',
+  'branchPrices',
+  'priceHistories',
   // Branch operations
   'orders',
   'payments',

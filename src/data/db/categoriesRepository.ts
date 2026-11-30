@@ -78,6 +78,13 @@ export class PrismaCategoryRepository implements CategoryRepository {
     if (!row) return false;
     return exceptId === undefined ? true : row.id !== exceptId;
   }
+
+  async existsByName(name: string): Promise<boolean> {
+    // The column is utf8mb4_unicode_ci, so this comparison is already
+    // case-insensitive — a KATEGORI promo target typed in any case matches.
+    const row = await prisma.category.findFirst({ where: { name }, select: { id: true } });
+    return row !== null;
+  }
 }
 
 export const categoriesRepository = new PrismaCategoryRepository();

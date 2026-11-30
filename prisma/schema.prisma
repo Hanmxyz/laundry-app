@@ -82,6 +82,8 @@ model Branch {
   expenses         Expense[]
   shiftClosures    ShiftClosure[]
   coinMovements    CoinMovement[]
+  servicePrices    BranchServicePrice[]
+  priceHistories   PriceHistory[]
 
   @@map("branches")
 }
@@ -157,6 +159,8 @@ model User {
   expenses              Expense[]
   shiftClosures         ShiftClosure[]
   coinMovements         CoinMovement[]
+  branchServicePrices   BranchServicePrice[] @relation("BranchServicePriceUpdaters")
+  priceHistories        PriceHistory[]      @relation("PriceHistoryChangers")
 
   @@index([branchId])
   @@map("users")
@@ -218,6 +222,9 @@ model Service {
   orderItems     OrderItem[]     @relation("ServiceOrderItems")
   branchStocks   BranchStock[]
   stockMovements StockMovement[]
+  /// Per-branch price overrides (Wave 6, Android: HargaOutlet).
+  branchPrices   BranchServicePrice[]
+  priceHistories PriceHistory[]
 
   @@index([category])
   @@index([isActive])
@@ -722,4 +729,120 @@ model CoinMovement {
 
   @@index([branchId, createdAt])
   @@map("coin_movements")
+}
+
+/// The promo TYPE (Android: Promo.tipe). PERSENTASE = a percentage of the
+/// line, JUMLAH = a fixed rupiah amount off the line.
+enum PromoType {
+  PERSENTASE
+  JUMLAH
+}
+
+/// What a promo targets (Android: Promo.sasaran). LAYANAN = one service row
+/// (targetRef = the service CODE), KATEGORI = a whole service category
+/// (targetRef = the category NAME).
+enum PromoTargetType {
+  LAYANAN
+  KATEGORI
+}
+
+/// A central-office marketing rule (Android: Promo).
+///
+/// GLOBAL ON PURPOSE — like `services`, the price domain is owned by the
+/// central office: a promo applies to EVERY branch equally, so the table
+/// carries no branch_id (see the tenant-scope audit allow-list) and its write
+/// side carries `superAdminOnly`. Reads are open to any role holding the
+/// `promos` grant so the kasir screen can show them.
+///
+/// `value` is a percentage (1-100, CHECK-capped) when type is PERSENTASE, or a
+/// rupiah amount when type is JUMLAH. `days` is a JSON array of
+/// 'MON'...'SUN' (empty = every day). The time/date windows are NULL = no
+/// window. The windows are evaluated against the JAKARTA wall clock.
+///
+/// There is no DELETE route: retirement is `PATCH /:id/status` (is_active).
+model Promo {
+  id         Int             @id @default(autoincrement()) @map("id")
+  name       String          @map("name") @db.VarChar(100)
+  type       PromoType       @map("type")
+  value      Decimal         @map("value") @db.Decimal(14, 2)
+  targetType PromoTargetType @map("target_type")
+  /// A service code (LAYANAN) or a category name (KATEGORI); existence is
+  /// validated in the usecase against the live catalogue.
+  targetRef  String          @map("target_ref") @db.VarChar(100)
+  /// JSON array of 'MON','TUE',...'SUN'. Empty array = every day.
+  days       Json            @map("days")
+  timeStart  DateTime?       @map("time_start") @db.Time(0)
+  timeEnd    DateTime?       @map("time_end") @db.Time(0)
+  dateStart  DateTime?       @map("date_start") @db.Date
+  dateEnd    DateTime?       @map("date_end") @db.Date
+  isActive   Boolean         @default(true) @map("is_active")
+  createdAt  DateTime        @default(now()) @map("created_at")
+  updatedAt  DateTime        @updatedAt @map("updated_at")
+
+  @@index([isActive])
+  @@index([targetType, targetRef])
+  @@map("promos")
+}
+
+/// An OPTIONAL per-branch price override for one service (Android:
+/// HargaOutlet). The effective price of a service in a branch is
+/// `override ?? services.price`.
+///
+/// TENANT-SCOPED: `branch_id` NOT NULL + FK ON DELETE RESTRICT, and the unique
+/// pair (branch_id, service_id) also leads with it, so a branch holds at most
+/// one override per service. No `superAdminOnly`: a branch admin manages its
+/// own shop's price list, exactly like branch_stocks; the central office
+/// reaches the same rows with `X-Branch-Id`.
+///
+/// Every write also appends a `price_histories` row in the same transaction —
+/// an override change without its history row is a bug, not a rounding note.
+model BranchServicePrice {
+  id        Int      @id @default(autoincrement()) @map("id")
+  branchId  Int      @map("branch_id")
+  serviceId Int      @map("service_id")
+  price     Decimal  @map("price") @db.Decimal(14, 2)
+  updatedBy Int?     @map("updated_by")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  branch  Branch  @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  service Service @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  updater User?   @relation("BranchServicePriceUpdaters", fields: [updatedBy], references: [id], onDelete: SetNull)
+
+  @@unique([branchId, serviceId])
+  @@index([serviceId])
+  @@map("branch_service_prices")
+}
+
+/// Append-only audit trail of every price change (Android: PerubahanHarga /
+/// RiwayatHarga).
+///
+/// WRITTEN AUTOMATICALLY by the two price-changing code paths — the service
+/// PUT (base change: branch_id NULL) and the branch override upsert (branch
+/// change: branch_id set) — inside the same transaction. There is NO write
+/// route: a history row a client could fabricate is worse than no history.
+/// There is no update and no delete either: history is immutable.
+///
+/// `branch_id` is NULLABLE on purpose: NULL = a BASE (catalogue) change, which
+/// affects every branch, so every branch user sees NULL rows plus their own
+/// branch's rows. The audit reports it as a WARN for exactly that reason.
+model PriceHistory {
+  id          Int       @id @default(autoincrement()) @map("id")
+  serviceId   Int       @map("service_id")
+  /// NULL = a BASE (catalogue) change; non-NULL = an override change for that
+  /// branch. See the model doc for why the branch user also sees NULL rows.
+  branchId    Int?      @map("branch_id")
+  oldPrice    Decimal?  @map("old_price") @db.Decimal(14, 2)
+  newPrice    Decimal   @map("new_price") @db.Decimal(14, 2)
+  changedBy   Int?      @map("changed_by")
+  effectiveAt DateTime  @default(now()) @map("effective_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  service Service @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  branch  Branch? @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  changer User?   @relation("PriceHistoryChangers", fields: [changedBy], references: [id], onDelete: SetNull)
+
+  @@index([serviceId, effectiveAt])
+  @@index([branchId])
+  @@map("price_histories")
 }

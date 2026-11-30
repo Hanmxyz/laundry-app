@@ -121,6 +121,13 @@ export const RBAC_MATRIX: readonly RoleGrantMatrix[] = [
       // The branch counts its own shelf: manual stock is a branch action. Every
       // write still lands as a movement row, so "manual" stays auditable.
       branchStock: { canUpdate: true },
+      // Wave 6: the branch admin reads promos (they change what a nota charges)
+      // but never writes one — a promo is a central-office marketing rule and
+      // the write routes carry superAdminOnly. It sets its OWN branch's price
+      // overrides and reads its own price history (its rows + base rows).
+      promos: { canRead: true },
+      branchPrices: { canRead: true, canUpdate: true },
+      priceHistories: { canRead: true },
     }),
   },
   {

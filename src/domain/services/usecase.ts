@@ -61,7 +61,7 @@ export class CreateServiceUsecase {
 export class UpdateServiceUsecase {
   constructor(private readonly repo: ServiceRepository) {}
 
-  async execute(id: number, input: UpdateServiceInput): Promise<ServiceRecord> {
+  async execute(id: number, input: UpdateServiceInput, actorId?: number | null): Promise<ServiceRecord> {
     const existing = await this.repo.findById(id);
     if (!existing) throw new NotFoundError('Service');
 
@@ -88,7 +88,9 @@ export class UpdateServiceUsecase {
       );
     }
 
-    return this.repo.update(id, next);
+    // `actorId` rides along to the repository, which appends the price_histories
+    // row in the same transaction when the price actually changes.
+    return this.repo.update(id, next, actorId);
   }
 }
 

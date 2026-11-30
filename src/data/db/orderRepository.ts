@@ -40,6 +40,7 @@ import {
   sumMoney,
   toCents,
 } from '../../domain/shared/money';
+import { resolveLinePrice, ResolvablePromo } from '../../domain/orders/priceResolver';
 import { PaginationParams } from '../../utils/pagination';
 
 type OrderWithRelations = Prisma.OrderGetPayload<{
@@ -59,6 +60,10 @@ interface ResolvedLine {
   /** tracksStock services move the shelf; coinOut > 0 moves the coin drawer. */
   tracksStock: boolean;
   coinOut: number;
+  /** The resolved-line subtotal BEFORE the promo discount (snapshot of gross). */
+  grossSubtotal: string;
+  /** The winning promo's discount for this line; "0.00" when none matched. */
+  promoDiscount: string;
 }
 
 /**
@@ -330,15 +335,25 @@ export class PrismaOrderRepository implements OrderRepository {
       }
 
       const lines = await this.resolveLines(tx, input);
+
+      // The nota's subtotal is summed over the POST-promo line subtotals, so it
+      // already excludes what the promos took off. The order-level `discount`
+      // column therefore carries the MANUAL amount PLUS the accumulated promo
+      // discounts — the DB CHECK `total = subtotal - discount` stays true on
+      // exactly the values written, and `discount` remains the one number a
+      // receipt prints as "what came off".
       const subtotal = sumMoney(lines.map((line) => line.subtotal));
 
-      if (compareMoney(input.discount, subtotal) > 0) {
+      const promoTotal = sumMoney(lines.map((line) => line.promoDiscount));
+      const discount = sumMoney([input.discount, promoTotal]);
+
+      if (compareMoney(discount, subtotal) > 0) {
         throw new ValidationError(
-          `The discount (${input.discount}) cannot exceed the subtotal (${subtotal}).`
+          `The discount (${discount}) cannot exceed the subtotal (${subtotal}).`
         );
       }
 
-      const total = subtractMoney(subtotal, input.discount);
+      const total = subtractMoney(subtotal, discount);
 
       const paidCents = input.payments.reduce((sum, payment) => {
         const cents = toCents(payment.amount);
@@ -377,7 +392,7 @@ export class PrismaOrderRepository implements OrderRepository {
           status: 'RECEIVED',
           promisedAt: input.promisedAt,
           subtotal,
-          discount: input.discount,
+          discount,
           total,
           paidAmount: fromCents(paidCents),
           bbAmount: fromCents(toCents(total) - paidCents),
@@ -431,9 +446,22 @@ export class PrismaOrderRepository implements OrderRepository {
   /**
    * Turn the requested lines into priced rows, or refuse the whole nota.
    *
-   * The price is read from the catalogue, never from the request. A `unitPrice`
-   * that disagrees with it is a stale price list on the device, which is a
-   * mistake worth surfacing: charging yesterday's price silently is worse.
+   * Wave 6 price resolution, all read INSIDE this transaction so the nota and
+   * the numbers it snapshots are consistent:
+   *
+   *   1. the effective unit price = the branch override (`branch_service_prices`)
+   *      when one exists, else the catalogue price (`services.price`);
+   *   2. the ACTIVE promos are loaded once and fed to the pure resolver: among
+   *      those whose windows contain the Jakarta NOW and whose target matches
+   *      the line, the ONE giving the biggest discount wins — never stacked;
+   *   3. the line's persisted `subtotal` is the POST-promo amount
+   *      (`gross - discount`), so the item snapshot reflects what the customer
+   *      is actually charged; the winning promos' discounts are accumulated
+   *      into the order-level `discount` together with any manual discount.
+   *
+   * A client-supplied `unitPrice` is still compared against the EFFECTIVE price:
+   * a stale price list on the device is a mistake worth surfacing, whether the
+   * number it holds is the base or the override.
    */
   private async resolveLines(
     tx: Prisma.TransactionClient,
@@ -445,9 +473,11 @@ export class PrismaOrderRepository implements OrderRepository {
       where: { id: { in: serviceIds } },
       select: {
         id: true,
+        code: true,
         name: true,
         price: true,
         unitType: true,
+        category: true,
         isActive: true,
         tracksStock: true,
         coinOut: true,
@@ -455,6 +485,55 @@ export class PrismaOrderRepository implements OrderRepository {
     });
 
     const serviceById = new Map(services.map((service) => [service.id, service]));
+
+    // The branch's overrides for exactly these services, read in the same
+    // transaction: a price set the instant the nota is written is either in
+    // this read or not yet applied — it can never be half-applied.
+    const overrides = await tx.branchServicePrice.findMany({
+      where: { branchId: input.branchId, serviceId: { in: serviceIds } },
+      select: { serviceId: true, price: true },
+    });
+    const overrideByService = new Map(overrides.map((row) => [row.serviceId, row.price.toString()]));
+
+    // Active promos only: the resolver decides windows/targets; is_active was
+    // already the coarse filter. Central by design — a promo applies to every
+    // branch equally.
+    const activePromoRows = await tx.promo.findMany({
+      where: { isActive: true },
+      select: {
+        id: true,
+        name: true,
+        type: true,
+        value: true,
+        targetType: true,
+        targetRef: true,
+        days: true,
+        timeStart: true,
+        timeEnd: true,
+        dateStart: true,
+        dateEnd: true,
+      },
+    });
+
+    const now = new Date();
+
+    // Normalise TIME (epoch Date -> 'HH:MM') and DATE (UTC midnight -> 'YYYY-MM-DD')
+    // columns into the strings the pure resolver expects.
+    const promos: ReadonlyArray<ResolvablePromo & { id: number; name: string }> = activePromoRows.map(
+      (row) => ({
+        id: row.id,
+        name: row.name,
+        type: row.type as 'PERSENTASE' | 'JUMLAH',
+        value: row.value.toString(),
+        targetType: row.targetType as 'LAYANAN' | 'KATEGORI',
+        targetRef: row.targetRef,
+        days: Array.isArray(row.days) ? (row.days as unknown[]).map(String) : [],
+        timeStart: row.timeStart === null ? null : row.timeStart.toISOString().slice(11, 16),
+        timeEnd: row.timeEnd === null ? null : row.timeEnd.toISOString().slice(11, 16),
+        dateStart: row.dateStart === null ? null : row.dateStart.toISOString().slice(0, 10),
+        dateEnd: row.dateEnd === null ? null : row.dateEnd.toISOString().slice(0, 10),
+      })
+    );
 
     const lines: ResolvedLine[] = [];
 
@@ -471,9 +550,6 @@ export class PrismaOrderRepository implements OrderRepository {
         );
       }
 
-      const unitPrice = String(service.price);
-      this.assertPriceMatches(item.unitPrice, unitPrice, service.name);
-
       // KG is sold by weight; ITEM/COIN/SASET are counted, so a fraction is a typo.
       if (service.unitType !== 'KG' && !/^\d+$/.test(item.qty)) {
         throw new ValidationError(
@@ -482,15 +558,36 @@ export class PrismaOrderRepository implements OrderRepository {
         );
       }
 
+      const overridePrice = overrideByService.get(service.id) ?? null;
+
+      const resolved = resolveLinePrice(
+        {
+          serviceId: service.id,
+          code: service.code,
+          category: service.category,
+          basePrice: service.price.toString(),
+          overridePrice,
+        },
+        item.qty,
+        promos,
+        now
+      );
+
+      // A device price must match the EFFECTIVE price — the override when one
+      // exists, else the catalogue value.
+      this.assertPriceMatches(item.unitPrice, resolved.unitPrice, service.name);
+
       lines.push({
         serviceId: service.id,
         name: service.name,
         qty: item.qty,
-        unitPrice,
-        subtotal: lineSubtotal(item.qty, unitPrice),
+        unitPrice: resolved.unitPrice,
+        subtotal: resolved.subtotal,
         notes: item.notes ?? null,
         tracksStock: service.tracksStock,
         coinOut: service.coinOut,
+        grossSubtotal: resolved.grossSubtotal,
+        promoDiscount: resolved.discount,
       });
     }
 
