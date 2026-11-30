@@ -9,6 +9,7 @@ import {
   StockAdjustment,
 } from '../../domain/shifts/entity';
 import { CloseShiftInput, OpenShiftInput, ShiftRepository } from '../../domain/shifts/repository';
+import { fromCents, toCents } from '../../domain/shared/money';
 import { PaginationParams } from '../../utils/pagination';
 
 /** A shift row with its opname lines and their product. */
@@ -307,11 +308,23 @@ export class PrismaShiftRepository implements ShiftRepository {
         }
       }
 
-      // Wave 1 has no payment ledger yet, so expected cash equals the float. The
-      // field and the variance arithmetic are final: Phase 6 only adds the CASH
-      // takings into `cashExpected`, not a new contract.
-      const cashExpected = Number(shift.openingCash);
-      const cashVariance = input.closingCash - cashExpected;
+      // Expected cash is the float plus every CASH payment written against this
+      // shift. QRIS never touches the drawer, so it is excluded by the method
+      // filter rather than subtracted afterwards. Integer cents keep the variance
+      // exact — a float subtraction here produces variance like -0.0000001 that
+      // then prints on a report.
+      const cashPayments = await tx.payment.findMany({
+        where: { shiftId: shift.id, method: 'CASH' },
+        select: { amount: true },
+      });
+
+      const cashTakingsCents = cashPayments.reduce(
+        (total, payment) => total + toCents(String(payment.amount)),
+        0
+      );
+      const cashExpectedCents = toCents(String(shift.openingCash)) + cashTakingsCents;
+      const cashExpected = fromCents(cashExpectedCents);
+      const cashVariance = fromCents(toCents(String(input.closingCash)) - cashExpectedCents);
 
       const closed = await tx.shiftSession.update({
         where: { id: shift.id },

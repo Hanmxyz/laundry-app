@@ -1,0 +1,109 @@
+/**
+ * Persistence contract for orders and the money received against them.
+ *
+ * Payments live in this contract rather than in a module of their own because a
+ * payment and the order balance it changes must commit or fail together. A
+ * separate repository would need a transaction that spans two abstractions, and
+ * the first thing to break would be the `bb_amount = total - paid_amount`
+ * invariant.
+ *
+ * Every method that takes a `scope` is tenant-filtered in the implementation, so
+ * a cross-tenant id comes back as `null` (-> 404) instead of leaking a row.
+ */
+import { PaginationParams } from '../../utils/pagination';
+import { OrderListResult, OrderStatus, OrderView, PaymentMethod, ReceiptView } from './entity';
+
+export interface CreateOrderItemInput {
+  serviceId?: number;
+  productId?: number;
+  /** Decimal string, already shape-checked by the validation layer. */
+  qty: string;
+  /** Optional; when present it must match the catalogue price. */
+  unitPrice?: string;
+  notes?: string;
+}
+
+export interface CreateOrderPaymentInput {
+  method: PaymentMethod;
+  amount: string;
+  /** CASH only. */
+  tenderedAmount?: string;
+  reference?: string;
+}
+
+export interface CreateOrderInput {
+  /** From the session, never from the payload. */
+  branchId: number;
+  customerId: number | null;
+  /** Used when `customerId` is null, and as the printed name otherwise. */
+  customerName: string | null;
+  promisedAt: Date | null;
+  /** Decimal string; `"0"` when the nota carries no discount. */
+  discount: string;
+  notes: string | null;
+  items: CreateOrderItemInput[];
+  /** Money taken at the counter, applied inside the same transaction. */
+  payments: CreateOrderPaymentInput[];
+  /** `YYYY-MM-DD` in Asia/Jakarta, computed by the usecase. */
+  businessDate: string;
+  createdById: number | null;
+}
+
+export interface ApplyPaymentInput {
+  branchId: number;
+  orderId: number;
+  method: PaymentMethod;
+  amount: string;
+  tenderedAmount?: string;
+  reference?: string;
+  receivedById: number | null;
+}
+
+export interface UpdateStatusInput {
+  branchId: number;
+  orderId: number;
+  status: OrderStatus;
+  /** Appended to the order note when a cancellation needs a reason. */
+  note?: string;
+  actorId: number | null;
+}
+
+export interface OrderRepository {
+  /** Scoped list. `?status=`, `?customerId=`, `?from=`, `?to=` narrow it. */
+  list(params: PaginationParams, scope: Record<string, unknown>): Promise<OrderListResult>;
+
+  /** Detail with lines and payments. Outside the caller's scope -> null (404). */
+  findByIdScoped(id: number, scope: Record<string, unknown>): Promise<OrderView | null>;
+
+  /**
+   * Write the nota in ONE transaction: allocate the daily sequence, snapshot the
+   * catalogue prices, deduct accessory stock with a SALE movement per product,
+   * and apply any money taken at the counter.
+   *
+   * The transaction is the point. A nota that exists while its accessory sale
+   * never left the shelf would make the next opname blame the cashier for stock
+   * that was legitimately sold.
+   */
+  create(input: CreateOrderInput): Promise<OrderView>;
+
+  /**
+   * Apply money to an existing nota.
+   *
+   * Refuses (400) when the amount exceeds the remaining balance and (409) when no
+   * shift is open — cash must land in a drawer somebody will count.
+   */
+  applyPayment(input: ApplyPaymentInput): Promise<OrderView>;
+
+  /**
+   * Move the order through its lifecycle. Returns `null` when the order is not in
+   * scope; throws `ConflictError` for an illegal transition and for cancelling a
+   * nota that has already taken money.
+   */
+  updateStatus(input: UpdateStatusInput): Promise<OrderView | null>;
+
+  /** Orders with an outstanding balance (`bb_amount > 0`), newest first. */
+  listReceivables(params: PaginationParams, scope: Record<string, unknown>): Promise<OrderListResult>;
+
+  /** Everything a printed nota needs, in one payload. */
+  findReceiptScoped(id: number, scope: Record<string, unknown>): Promise<ReceiptView | null>;
+}

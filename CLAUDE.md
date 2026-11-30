@@ -55,6 +55,7 @@ Multi-branch laundry POS backend API — Express 5 + TypeScript 5 + Prisma 7 (`@
 - Catalogue retirement is `PATCH /:id/status` (ACTIVE/INACTIVE); NO `DELETE` route exists in any of the four families. Lists hide INACTIVE rows unless `?status=INACTIVE` (services: `?isActive=false`).
 - A product payload may NEVER carry `stock`. `products.stock` is the LEGACY central counter and is **not consulted when selling**: branch availability comes from `branch_stocks`, which each branch counts manually (Phase 4). `minStock` is a threshold and is allowed. The zod schema AND the usecase refuse `stock`.
 - `:id` params are validated as positive integers → 400, never a Prisma crash.
+- Orders and money (Phase 6): `GET|POST /api/orders`, `GET /api/orders/:id`, `GET /api/orders/:id/receipt`, `POST /api/orders/:id/payments`, `PATCH /api/orders/:id/status`, `GET /api/receivables`. Branch-scoped; no `superAdminOnly`. `/receipt` is declared BEFORE `/:id` so Express does not read it as an id.
 
 ## Branch-owned master data (Phase 3B)
 - `GET|POST /api/customers`, `GET|PUT /api/customers/:id`, `PATCH /api/customers/:id/status`; same five shapes for `/api/employees`. Migration `20261126160000_tenant_master_data` (`scripts/migrations/apply-20261126160000-tenant-master-data.sh`).
@@ -92,8 +93,24 @@ Multi-branch laundry POS backend API — Express 5 + TypeScript 5 + Prisma 7 (`@
 - Closing is one transaction: derive every line, push each disagreement into `branch_stocks` as an `ADJUSTMENT` movement, then seal `cashExpected` / `cashVariance`. A negative `difference` (stock found MORE than expected) is kept visible, never clamped.
 - Lines the operator never counted are finalised at the live shelf with a zero difference and reported as `assumedUnchanged` in the response — "I forgot to count" must look different from "I counted and it matched".
 - A CLOSED shift is history: closing again is 409, and an opname write on it is 404.
-- `cashExpected` equals `openingCash` in wave 1 because no payment ledger exists yet. Phase 6 only adds the CASH takings into that number; the field and the variance arithmetic are final.
+- `cashExpected` = `openingCash` + every CASH payment written against that shift (Phase 6). QRIS is excluded by the method filter, not subtracted later — a transfer never enters the drawer. Integer cents, so the variance prints as `0`, not `-0.0000001`.
 - Grants: `shifts` is RCU for both KASIR and ADMIN_CABANG — the cashier is the person who opens and closes the till. `PUSAT_AUDITOR` reads.
+
+## Orders + payments (Phase 6)
+- `GET /api/orders`, `GET /api/orders/:id`, `GET /api/orders/:id/receipt`, `POST /api/orders`, `POST /api/orders/:id/payments`, `PATCH /api/orders/:id/status`, `GET /api/receivables`. Migration `20261128090000_orders_payments` (`scripts/migrations/apply-20261128090000-orders-payments.sh`).
+- **A nota cannot exist outside an open shift.** `orders.shift_id` is `NOT NULL` and the server reads the branch's OPEN shift inside the transaction; with no shift open the write is 409. That is the paper sheet's structure, and it is what makes `cashExpected` add up at close.
+- `code` is `LDR-YYMMDD-NNNN`, numbered **per branch per business date** (`@@unique([branchId, businessDate, dailySeq])`, plus `@@unique([branchId, code])`). Two branches both print `-0001`; the central office never sees them side by side because it always reads one branch through `X-Branch-Id`. A collision from two devices is retried on the unique index, not silently duplicated.
+- **Every total is derived, never accepted.** `subtotal`, `total`, `paidAmount` and `bbAmount` are refused in the payload (strict schema) and computed server-side; the database re-checks them with `CHECK (total = subtotal - discount)` and `CHECK (bb_amount = total - paid_amount)`.
+- The line price is read from the CATALOGUE. A client may send `unitPrice`, but only the catalogue value is accepted — a stale price on the device is a 400, never a silent discount. `OrderItem.name` snapshots the catalogue name at order time so a later rename cannot rewrite history.
+- One line is either a SERVICE or a PRODUCT: `CHECK ((service_id IS NULL) <> (product_id IS NULL))`. A product line is an accessory sale — it deducts `branch_stocks` and files a `SALE` movement **in the same transaction as the nota**, so a nota can never exist without its stock leaving the shelf, and the shelf can never leave without a nota.
+- Quantity shape follows the unit: `KG` accepts decimals (3 dp), `ITEM`/`COIN` must be whole numbers. Money arithmetic is integer cents (`src/domain/shared/money.ts`) — `2.5 kg x 7,000` is exactly `17500`, not `17500.000000000002`.
+- **BB is not a payment method.** `bbAmount` is derived as `total - paidAmount`; an unpaid remainder is settled by a later Payment row. Applying money above the remaining balance is 400, and the extra cash is expressed as `tenderedAmount` (change), so the ledger never records money nobody handed over. Omitting `tenderedAmount` on CASH means "exactly enough" — the column still records it, so the drawer arithmetic has no nulls.
+- QRIS takes no `tenderedAmount` and produces no change — enforced by a `CHECK`, not only by the schema.
+- Lifecycle: `RECEIVED -> PROCESSING -> DONE -> PICKED_UP`, with `RECEIVED -> DONE` allowed for express work. `PICKED_UP` and `CANCELLED` are terminal. `DONE` stamps `finishedAt`, `PICKED_UP` stamps `pickedUpAt`.
+- Cancelling restores accessory stock through an `ADJUSTMENT` movement and is **refused once money has been received** (409): there is no refund path in wave 1, and a cancel that silently keeps the cash is worse than an error.
+- `GET /api/orders/:id/receipt` is the print contract: branch identity, items, payments and `balance {total, paid, remaining, fullyPaid}` normalised to two decimals. The backend does not render PDF or ESC/POS — the Android client prints.
+- `receivables` is a VIEW over orders (`bbAmount > 0`, not cancelled), mounted separately at `/api/receivables` with its own menu key so the owner can see who owes what without being granted the ability to write notas.
+- Grants: `orders` RCU for KASIR/ADMIN_CABANG, `payments` RC, `receivables` R. `PUSAT_AUDITOR` reads.
 
 ## Provisioning + user management (Phase 2A)
 - **Provisioning is central-office only.** Every branch write carries `superAdminOnly` ON TOP of `checkPermission('branches', …)`, so a `canCreate` grant handed out through the RBAC screen still cannot mint tenants. Same rule for branch status changes.
@@ -134,3 +151,8 @@ Multi-branch laundry POS backend API — Express 5 + TypeScript 5 + Prisma 7 (`@
 - `Duplicate entry ... for key 'uq_shift_sessions_one_open_per_branch'` → the branch already has an OPEN shift. Close it first; two open shifts would be two counts of one drawer.
 - `GET /api/shifts/current` returning a 400 about an id → the route was moved below `/:id` in the router. `/current` must stay above it.
 - Shift filed under the wrong day → `businessDate` comes from `jakartaBusinessDate()`; the process `TZ` is irrelevant by design, so check the server clock, not the timezone setting.
+- `ERROR 3823 Check constraint 'x' cannot refer to column 'y' which is used in a foreign key constraint with ON UPDATE CASCADE` → MySQL refuses to combine a `CHECK` and a cascading update on the same column. `order_items.service_id` / `product_id` use `ON UPDATE RESTRICT` for that reason: ids are autoincrement and never updated, so nothing is lost.
+- `409 No shift is open in this branch` on `POST /api/orders` → the till is closed. Open a shift first; a nota without a shift is cash nobody reconciles.
+- `400 The remaining balance of LDR-… is X` → `amount` is the money APPLIED, not the money handed over. Send the cash the customer gave as `tenderedAmount` and the change is computed.
+- `400 … is sold per piece, so qty must be a whole number` → the service has `unitType = ITEM`/`COIN`. Only `KG` takes fractional weight.
+- `409 An order that is X can only move to …` → the lifecycle chain is enforced; there is no way to skip `DONE` before `PICKED_UP`.

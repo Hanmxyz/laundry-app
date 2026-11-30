@@ -1,0 +1,214 @@
+/**
+ * Order usecases.
+ *
+ * The rules that live here are the ones that must be true regardless of which
+ * HTTP route reached them: the branch comes from the session, a nota cannot be
+ * written outside a shift, money may never exceed the remaining balance, and an
+ * order only moves along its lifecycle chain.
+ *
+ * Everything that needs the database row lives in the repository's transaction —
+ * a balance check outside the transaction it protects is not a check.
+ */
+import { NotFoundError, ValidationError, ConflictError } from '../../config/errors';
+import { PaginationParams } from '../../utils/pagination';
+import { compareMoney, sumMoney, subtractMoney } from '../shared/money';
+import { requireWriteBranchId, WriteScope } from '../shared/tenant';
+import { jakartaBusinessDate } from '../shifts/usecase';
+import { OrderListResult, OrderStatus, OrderView, ReceiptView } from './entity';
+import {
+  ApplyPaymentInput,
+  CreateOrderInput,
+  OrderRepository,
+  UpdateStatusInput,
+} from './repository';
+import {
+  CreateOrderPayload,
+  CreatePaymentPayload,
+  OrderStatusPayload,
+} from './validation';
+
+/**
+ * Where an order may go next.
+ *
+ * RECEIVED -> DONE is allowed because an express service can finish inside one
+ * shift; DONE -> PICKED_UP is the only way to reach PICKED_UP, so the hand-over
+ * timestamp always exists. PICKED_UP and CANCELLED are terminal: money and stock
+ * have already been settled by then, and reopening a closed nota is a
+ * correction, not a status change.
+ */
+export const ORDER_TRANSITIONS: Record<OrderStatus, readonly OrderStatus[]> = {
+  RECEIVED: ['PROCESSING', 'DONE', 'CANCELLED'],
+  PROCESSING: ['DONE', 'CANCELLED'],
+  DONE: ['PICKED_UP'],
+  PICKED_UP: [],
+  CANCELLED: [],
+};
+
+/** Human-readable form of the chain, for error messages. */
+function allowedFrom(status: OrderStatus): string {
+  const next = ORDER_TRANSITIONS[status];
+  return next.length === 0 ? 'nothing — it is final' : next.join(', ');
+}
+
+export class ListOrdersUsecase {
+  constructor(private readonly repository: OrderRepository) {}
+
+  execute(params: PaginationParams, scope: Record<string, unknown>): Promise<OrderListResult> {
+    return this.repository.list(params, scope);
+  }
+}
+
+export class GetOrderUsecase {
+  constructor(private readonly repository: OrderRepository) {}
+
+  async execute(id: number, scope: Record<string, unknown>): Promise<OrderView> {
+    const order = await this.repository.findByIdScoped(id, scope);
+    if (!order) throw new NotFoundError('Order');
+    return order;
+  }
+}
+
+export class CreateOrderUsecase {
+  constructor(private readonly repository: OrderRepository) {}
+
+  async execute(
+    payload: CreateOrderPayload,
+    scope: WriteScope,
+    actorId: number | null,
+    now: Date = new Date()
+  ): Promise<OrderView> {
+    const branchId = requireWriteBranchId(scope, 'writing an order');
+
+    // A nota always prints a name. Either the customer row supplies it, or the
+    // cashier types it for a walk-in; an order with no name is an order nobody
+    // can hand the laundry back to.
+    if (payload.customerId === undefined && !payload.customerName) {
+      throw new ValidationError(
+        'Send customerId for a registered customer, or customerName for a walk-in. ' +
+          'Every nota carries a name.'
+      );
+    }
+
+    const input: CreateOrderInput = {
+      branchId,
+      customerId: payload.customerId ?? null,
+      customerName: payload.customerName ?? null,
+      promisedAt: payload.promisedAt ? new Date(payload.promisedAt) : null,
+      discount: payload.discount ?? '0',
+      notes: payload.notes ?? null,
+      items: payload.items.map((item) => ({
+        serviceId: item.serviceId,
+        productId: item.productId,
+        qty: item.qty,
+        unitPrice: item.unitPrice,
+        notes: item.notes,
+      })),
+      payments: (payload.payments ?? []).map((payment) => ({
+        method: payment.method,
+        amount: payment.amount,
+        tenderedAmount: payment.tenderedAmount,
+        reference: payment.reference,
+      })),
+      businessDate: jakartaBusinessDate(now),
+      createdById: actorId,
+    };
+
+    return this.repository.create(input);
+  }
+}
+
+export class ApplyPaymentUsecase {
+  constructor(private readonly repository: OrderRepository) {}
+
+  async execute(
+    orderId: number,
+    payload: CreatePaymentPayload,
+    scope: WriteScope,
+    actorId: number | null
+  ): Promise<OrderView> {
+    const branchId = requireWriteBranchId(scope, 'recording a payment');
+
+    const input: ApplyPaymentInput = {
+      branchId,
+      orderId,
+      method: payload.method,
+      amount: payload.amount,
+      tenderedAmount: payload.tenderedAmount,
+      reference: payload.reference,
+      receivedById: actorId,
+    };
+
+    return this.repository.applyPayment(input);
+  }
+}
+
+export class SetOrderStatusUsecase {
+  constructor(private readonly repository: OrderRepository) {}
+
+  async execute(
+    orderId: number,
+    payload: OrderStatusPayload,
+    scope: WriteScope,
+    actorId: number | null
+  ): Promise<OrderView> {
+    const branchId = requireWriteBranchId(scope, 'changing an order status');
+
+    const current = await this.repository.findByIdScoped(orderId, { branchId });
+    if (!current) throw new NotFoundError('Order');
+
+    // Checked before the write so the caller gets the reason, not a generic
+    // conflict from deeper down.
+    if (!ORDER_TRANSITIONS[current.status].includes(payload.status)) {
+      throw new ConflictError(
+        `An order that is ${current.status} can only move to ${allowedFrom(current.status)}. ` +
+          `It cannot jump to ${payload.status}.`
+      );
+    }
+
+    const input: UpdateStatusInput = {
+      branchId,
+      orderId,
+      status: payload.status,
+      note: payload.note,
+      actorId,
+    };
+
+    const updated = await this.repository.updateStatus(input);
+    if (!updated) throw new NotFoundError('Order');
+    return updated;
+  }
+}
+
+export class ListReceivablesUsecase {
+  constructor(private readonly repository: OrderRepository) {}
+
+  execute(params: PaginationParams, scope: Record<string, unknown>): Promise<OrderListResult> {
+    return this.repository.listReceivables(params, scope);
+  }
+}
+
+export class GetReceiptUsecase {
+  constructor(private readonly repository: OrderRepository) {}
+
+  async execute(id: number, scope: Record<string, unknown>): Promise<ReceiptView> {
+    const receipt = await this.repository.findReceiptScoped(id, scope);
+    if (!receipt) throw new NotFoundError('Order');
+    return receipt;
+  }
+}
+
+/**
+ * The remaining balance of an order, as a decimal string.
+ *
+ * Exported because the payment flow, the receivables list and the receipt all
+ * need to agree on it, and three independent subtractions is three chances to
+ * disagree.
+ */
+export function remainingBalance(order: Pick<OrderView, 'total' | 'paidAmount'>): string {
+  return subtractMoney(order.total, order.paidAmount);
+}
+
+/** True when the money received covers the total. */
+export function isFullyPaid(order: Pick<OrderView, 'total' | 'paidAmount'>): boolean {
+  return compareMoney(sumMoney([order.paidAmount]), order.total) >= 0;
+}

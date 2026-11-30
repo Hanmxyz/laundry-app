@@ -17,6 +17,8 @@ import customersRouter from './presentasion/routers/customers/customersRouter';
 import employeesRouter from './presentasion/routers/employees/employeesRouter';
 import branchStockRouter from './presentasion/routers/branchStock/branchStockRouter';
 import shiftRouter from './presentasion/routers/shifts/shiftRouter';
+import orderRouter from './presentasion/routers/orders/orderRouter';
+import receivableRouter from './presentasion/routers/receivables/receivableRouter';
 
 const app = express();
 
@@ -83,6 +85,13 @@ app.use('/api/branch-stocks', branchStockRouter);
 // Shifts belong to a branch (Phase 5). No `superAdminOnly`: the cashier opens and
 // closes the shift; the central office reads the same rows with `X-Branch-Id`.
 app.use('/api/shifts', shiftRouter);
+
+// Orders and the money received against them (Phase 6). No `superAdminOnly`: a
+// nota belongs to the branch that wrote it, and the central office reads the same
+// rows with `X-Branch-Id`. Receivables is a view over orders, mounted separately
+// because it has its own menu key.
+app.use('/api/orders', orderRouter);
+app.use('/api/receivables', receivableRouter);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

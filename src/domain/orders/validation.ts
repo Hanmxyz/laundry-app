@@ -1,0 +1,230 @@
+/**
+ * Payload validation for orders, payments and the receivables view.
+ *
+ * Note what is ABSENT from every schema below, because the server derives it and
+ * a client that could send it could lie about money:
+ *
+ *   subtotal, total        computed from the lines and the catalogue prices;
+ *   paidAmount, bbAmount   computed from the payment rows;
+ *   status                 moves only through the transition endpoint;
+ *   code, dailySeq         allocated by the server, per branch, per day;
+ *   shiftId                the branch's OPEN shift, never the caller's choice;
+ *   branchId               resolved from the session.
+ *
+ * Money arrives as a string OR a number and is normalised to a 2-decimal string.
+ * A number is accepted because a mobile client naturally sends one; it is NOT
+ * trusted for arithmetic — the repository does integer-cent math so that a
+ * float artifact can never reach a receipt.
+ */
+import { z } from 'zod';
+
+import { toCents } from '../shared/money';
+
+/** The branch comes from the session; a payload copy is refused loudly. */
+const forbiddenBranchId = z
+  .never({
+    message:
+      'branchId cannot be set from the payload. The branch is resolved from the session: ' +
+      'a branch account writes in its own branch, and a central-office account selects one with X-Branch-Id.',
+  })
+  .optional();
+
+/** Same for the shift: it is whatever shift is OPEN, not whatever was sent. */
+const forbiddenShiftId = z
+  .never({
+    message:
+      'shiftId cannot be set from the payload. An order is written into the branch shift that is ' +
+      'currently OPEN; open a shift first.',
+  })
+  .optional();
+
+const MONEY_PATTERN = /^\d{1,12}(\.\d{1,2})?$/;
+const QTY_PATTERN = /^\d{1,7}(\.\d{1,3})?$/;
+
+/**
+ * A non-negative decimal with at most two places, normalised to a string.
+ *
+ * Rejecting `"10.005"` rather than silently rounding it is deliberate: a third
+ * decimal on a rupiah amount is always a bug upstream, and rounding it here
+ * would hide the bug in the ledger.
+ */
+const money = z.union([z.string(), z.number()]).transform((value, ctx) => {
+  const raw = typeof value === 'number' ? String(value) : value.trim();
+
+  if (!MONEY_PATTERN.test(raw)) {
+    ctx.addIssue({
+      code: 'custom',
+      message: 'must be a non-negative amount with at most 2 decimal places (e.g. "25000" or "25000.50")',
+    });
+    return z.NEVER;
+  }
+
+  return raw;
+});
+
+/** A non-negative decimal with at most three places (weights are sold by 0.25 kg). */
+const quantity = z.union([z.string(), z.number()]).transform((value, ctx) => {
+  const raw = typeof value === 'number' ? String(value) : value.trim();
+
+  if (!QTY_PATTERN.test(raw)) {
+    ctx.addIssue({
+      code: 'custom',
+      message: 'must be a positive quantity with at most 3 decimal places (e.g. 3.5 for 3.5 kg)',
+    });
+    return z.NEVER;
+  }
+
+  if (Number(raw) <= 0) {
+    ctx.addIssue({ code: 'custom', message: 'must be greater than zero' });
+    return z.NEVER;
+  }
+
+  return raw;
+});
+
+const isoDateTime = z
+  .string()
+  .trim()
+  .refine((value) => !Number.isNaN(Date.parse(value)), 'must be an ISO-8601 date-time');
+
+/**
+ * One line. EITHER `serviceId` (cucian) OR `productId` (accessory), never both
+ * and never neither — the same rule the database enforces.
+ *
+ * `unitPrice` is optional and, when present, must MATCH the catalogue. It exists
+ * so a stale price list on the device is caught instead of silently overridden.
+ */
+const orderItemInput = z
+  .object({
+    serviceId: z.number().int().positive().optional(),
+    productId: z.number().int().positive().optional(),
+    qty: quantity,
+    unitPrice: money.optional(),
+    notes: z.string().trim().max(255).optional(),
+  })
+  .strict()
+  .superRefine((item, ctx) => {
+    const hasService = item.serviceId !== undefined;
+    const hasProduct = item.productId !== undefined;
+
+    if (hasService === hasProduct) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['serviceId'],
+        message: 'send exactly one of serviceId (cucian) or productId (accessory), not both and not neither',
+      });
+    }
+  });
+
+/**
+ * One payment as it arrives with the nota, or later on its own.
+ *
+ * The METHOD SHAPE is checked here because it is a property of the input: CASH
+ * must say how much was handed over, QRIS must not pretend to hand anything
+ * back. Whether the amount fits the remaining balance needs the order row, so
+ * that check lives in the transaction.
+ */
+const paymentInput = z
+  .object({
+    method: z.enum(['CASH', 'QRIS'], {
+      message: 'must be CASH or QRIS — "BB" is not a payment method, it is an unpaid remainder',
+    }),
+    amount: money,
+    tenderedAmount: money.optional(),
+    reference: z.string().trim().max(100).optional(),
+  })
+  .strict()
+  .superRefine((payment, ctx) => {
+    if (payment.method === 'CASH') {
+      // Omitted tenderedAmount means the customer handed over exactly `amount`,
+      // so there is no change to compute. Sending it is how a client asks for
+      // change — the field never has to be a copy of `amount`.
+      if (payment.tenderedAmount === undefined) return;
+
+      if (toCents(payment.tenderedAmount) < toCents(payment.amount)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['tenderedAmount'],
+          message: 'cannot be less than the amount being paid',
+        });
+      }
+
+      return;
+    }
+
+    if (payment.tenderedAmount !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['tenderedAmount'],
+        message: 'is CASH-only: a QRIS transfer hands over no cash and produces no change',
+      });
+    }
+  });
+
+export const createOrderSchema = z
+  .object({
+    customerId: z.number().int().positive().optional(),
+    /** Required for a walk-in with no customer row; ignored when customerId is set. */
+    customerName: z.string().trim().min(1).max(150).optional(),
+    promisedAt: isoDateTime.optional(),
+    discount: money.optional(),
+    notes: z.string().trim().max(1000).optional(),
+    items: z
+      .array(orderItemInput)
+      .min(1, 'an order needs at least one line')
+      .max(50, 'a nota with more than 50 lines is a data-entry mistake'),
+    /** Money taken at the counter. Omit (or empty) to leave the nota unpaid. */
+    payments: z.array(paymentInput).max(5).optional(),
+    branchId: forbiddenBranchId,
+    shiftId: forbiddenShiftId,
+  })
+  .strict();
+
+export const createPaymentSchema = z
+  .object({
+    method: z.enum(['CASH', 'QRIS']),
+    amount: money,
+    tenderedAmount: money.optional(),
+    reference: z.string().trim().max(100).optional(),
+  })
+  .strict()
+  .superRefine((payment, ctx) => {
+    if (payment.method === 'CASH') {
+      // Omitted tenderedAmount means the customer handed over exactly `amount`,
+      // so there is no change to compute. Sending it is how a client asks for
+      // change — the field never has to be a copy of `amount`.
+      if (payment.tenderedAmount === undefined) return;
+
+      if (toCents(payment.tenderedAmount) < toCents(payment.amount)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['tenderedAmount'],
+          message: 'cannot be less than the amount being paid',
+        });
+      }
+
+      return;
+    }
+
+    if (payment.tenderedAmount !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['tenderedAmount'],
+        message: 'is CASH-only: a QRIS transfer hands over no cash and produces no change',
+      });
+    }
+  });
+
+export const orderStatusSchema = z
+  .object({
+    status: z.enum(['PROCESSING', 'DONE', 'PICKED_UP', 'CANCELLED'], {
+      message:
+        'must be one of PROCESSING, DONE, PICKED_UP or CANCELLED — RECEIVED is where an order starts',
+    }),
+    note: z.string().trim().max(255).optional(),
+  })
+  .strict();
+
+export type CreateOrderPayload = z.infer<typeof createOrderSchema>;
+export type CreatePaymentPayload = z.infer<typeof createPaymentSchema>;
+export type OrderStatusPayload = z.infer<typeof orderStatusSchema>;
