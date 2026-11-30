@@ -41,6 +41,15 @@ export class CreateServiceUsecase {
 
     assertPositivePrice(input.price);
 
+    // The zod schema already refuses tracksStock on a non-ITEM category; this
+    // is the invariant restated at the domain boundary, so no caller can ever
+    // route around it.
+    if (input.tracksStock === true && input.category !== 'ITEM') {
+      throw new ValidationError(
+        'tracksStock is only allowed for category ITEM (soap/softener and other shelf goods).'
+      );
+    }
+
     if (await this.repo.existsByCode(code)) {
       throw new ConflictError(`Service code "${code}" is already in use`);
     }
@@ -67,6 +76,17 @@ export class UpdateServiceUsecase {
     }
 
     if (next.price !== undefined) assertPositivePrice(next.price);
+
+    // Same ITEM-only rule on update, evaluated against the MERGED row: a caller
+    // may flip tracksStock and category in either order across two requests,
+    // and neither intermediate state may create a stock-tracked non-ITEM row.
+    const nextCategory = next.category ?? (existing.category as UpdateServiceInput['category']);
+    const nextTracksStock = next.tracksStock ?? existing.tracksStock;
+    if (nextTracksStock === true && nextCategory !== 'ITEM') {
+      throw new ValidationError(
+        'tracksStock is only allowed for category ITEM (soap/softener and other shelf goods).'
+      );
+    }
 
     return this.repo.update(id, next);
   }

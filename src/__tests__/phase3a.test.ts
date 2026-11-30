@@ -1,6 +1,7 @@
 /**
  * Phase 3A acceptance gate — the GLOBAL catalogue master data: units,
- * categories, services and products.
+ * categories and services (Wave 5: products retired; accessories are now
+ * category-ITEM services with tracksStock).
  *
  * Same fixture discipline as phase2a.test.ts: every row this suite creates is
  * suffixed with a per-run token and deleted again in `afterAll`, so the suite
@@ -20,7 +21,7 @@ const PASSWORD = 'Phase3A!Passw0rd';
 
 const email = (label: string) => `p3.${label}.${RUN}@test.local`;
 const svcCode = (label: string) => `P3-SVC-${label}-${RUNU}`;
-const prodCode = (label: string) => `P3-ACC-${label}-${RUNU}`;
+const itemCode = (label: string) => `P3-ACC-${label}-${RUNU}`;
 const unitCode = (label: string) => `P3U${label}${RUNU}`;
 const catCode = (label: string) => `P3C${label}${RUNU}`;
 
@@ -37,7 +38,7 @@ interface Fixtures {
 const fx: Partial<Fixtures> = {};
 
 /** Values a later test needs but that must never be printed. */
-const state: { productId?: number; serviceId?: number } = {};
+const state: { itemId?: number; serviceId?: number } = {};
 
 async function loginToken(userEmail: string, password: string): Promise<string> {
   const res = await request(app).post('/api/auth/login').send({ email: userEmail, password });
@@ -71,7 +72,7 @@ beforeAll(async () => {
   });
   fx.roleBranch = roleBranch.id;
 
-  for (const menu of ['services', 'products', 'units', 'categories'] as const) {
+  for (const menu of ['services', 'units', 'categories'] as const) {
     await prisma.roleMenuGrant.create({
       data: {
         roleId: roleBranch.id,
@@ -116,7 +117,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
   // Catalogue rows this suite created, then the identity fixtures.
-  await prisma.product.deleteMany({ where: { code: { contains: RUNU } } });
   await prisma.service.deleteMany({ where: { code: { contains: RUNU } } });
   await prisma.unit.deleteMany({ where: { code: { contains: RUNU } } });
   await prisma.category.deleteMany({ where: { code: { contains: RUNU } } });
@@ -211,82 +211,75 @@ describe('POST /api/services', () => {
 });
 
 // ────────────────────────────────────────────────────────────────────────────
-// 2. Products — the stock counter is not writable from the form
+// 2. Item services — stock-tracked accessories (Wave 5; products retired)
 // ────────────────────────────────────────────────────────────────────────────
-describe('POST /api/products', () => {
-  it('refuses a payload carrying `stock` and creates NO row', async () => {
-    const token = await loginToken(email('super'), PASSWORD);
-    const before = await prisma.product.count({ where: { code: prodCode('STOCK') } });
-    expect(before).toBe(0);
-
-    const res = await request(app)
-      .post('/api/products')
-      .set('Authorization', `Bearer ${token}`)
-      .send({
-        code: prodCode('STOCK'),
-        name: 'Sabun With Stock',
-        unit: 'pcs',
-        price: 1000,
-        cost: 800,
-        stock: 50,
-        minStock: 10,
-      });
-
-    expect(res.status).toBe(400);
-    expect(res.body.error.code).toBe('VALIDATION_ERROR');
-    expect(res.body.error.message).toContain('Stock cannot be set from the product form');
-
-    // PROOF nothing was written.
-    expect(await prisma.product.count({ where: { code: prodCode('STOCK') } })).toBe(before);
-  }, 30_000);
-
-  it('creates a product without `stock`, starting the counter at 0', async () => {
+describe('POST /api/services (category ITEM, tracksStock)', () => {
+  it('creates a stock-tracked item service with a minStock threshold', async () => {
     const token = await loginToken(email('super'), PASSWORD);
 
     const res = await request(app)
-      .post('/api/products')
+      .post('/api/services')
       .set('Authorization', `Bearer ${token}`)
       .send({
-        code: prodCode('OK'),
+        code: itemCode('OK'),
         name: 'Phase3A Sabun',
-        unit: 'pcs',
+        unitType: 'SASET',
+        category: 'ITEM',
         price: 1000,
-        cost: 800,
+        tracksStock: true,
         minStock: 10,
       });
 
     expect(res.status).toBe(201);
-    expect(res.body.data.stock).toBe(0);
+    expect(res.body.data.code).toBe(itemCode('OK'));
+    expect(res.body.data.category).toBe('ITEM');
+    expect(res.body.data.tracksStock).toBe(true);
     expect(res.body.data.minStock).toBe(10);
     expect(typeof res.body.data.price).toBe('string');
     expect(Number(res.body.data.price)).toBe(1000);
-    expect(typeof res.body.data.cost).toBe('string');
 
-    state.productId = res.body.data.id as number;
+    state.itemId = res.body.data.id as number;
   }, 30_000);
 
-  it('refuses `stock` on update and leaves the DB counter untouched', async () => {
+  it('refuses tracksStock=true on a non-ITEM service (400) and creates NO row', async () => {
     const token = await loginToken(email('super'), PASSWORD);
-    const id = state.productId as number;
-
-    // A counter value that exists ONLY because something wrote it directly —
-    // exactly what the ledger will do in Phase 4.
-    await prisma.product.update({ where: { id }, data: { stock: 7 } });
 
     const res = await request(app)
-      .put(`/api/products/${id}`)
+      .post('/api/services')
       .set('Authorization', `Bearer ${token}`)
-      .send({ name: 'Renamed With Stock', stock: 99 });
+      .send({
+        code: itemCode('BAD'),
+        name: 'KG With Stock',
+        unitType: 'KG',
+        category: 'FULL_SERVICE',
+        price: 7000,
+        tracksStock: true,
+      });
 
     expect(res.status).toBe(400);
-    expect(res.body.error.message).toContain('Stock cannot be set from the product form');
+    expect(res.body.error.code).toBe('VALIDATION_ERROR');
 
-    const stored = await prisma.product.findUnique({
+    // PROOF nothing was written.
+    expect(await prisma.service.count({ where: { code: itemCode('BAD') } })).toBe(0);
+  }, 30_000);
+
+  it('refuses minStock without tracksStock on update and leaves the row untouched', async () => {
+    const token = await loginToken(email('super'), PASSWORD);
+    const id = state.itemId as number;
+
+    const res = await request(app)
+      .put(`/api/services/${id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ tracksStock: false, minStock: 99 });
+
+    expect(res.status).toBe(400);
+
+    const stored = await prisma.service.findUnique({
       where: { id },
-      select: { stock: true, name: true },
+      select: { tracksStock: true, minStock: true, name: true },
     });
-    expect(stored?.stock).toBe(7);
-    // The rejected payload changed nothing at all.
+    expect(stored?.tracksStock).toBe(true);
+    expect(stored?.minStock).toBe(10);
     expect(stored?.name).toBe('Phase3A Sabun');
   }, 30_000);
 });
@@ -295,7 +288,7 @@ describe('POST /api/products', () => {
 // 3. Authorization — branch roles read, only the central office writes
 // ────────────────────────────────────────────────────────────────────────────
 describe('catalogue authorization', () => {
-  it('lets a BRANCH admin read /api/services and /api/products', async () => {
+  it('lets a BRANCH admin read /api/services', async () => {
     const token = await loginToken(email('branchadmin'), PASSWORD);
 
     const services = await request(app)
@@ -303,12 +296,6 @@ describe('catalogue authorization', () => {
       .set('Authorization', `Bearer ${token}`);
     expect(services.status).toBe(200);
     expect(Array.isArray(services.body.data)).toBe(true);
-
-    const products = await request(app)
-      .get('/api/products')
-      .set('Authorization', `Bearer ${token}`);
-    expect(products.status).toBe(200);
-    expect(Array.isArray(products.body.data)).toBe(true);
   }, 30_000);
 
   it('refuses a BRANCH admin writing a service: superAdminOnly, not a missing grant', async () => {
@@ -332,17 +319,24 @@ describe('catalogue authorization', () => {
     expect(await prisma.service.count({ where: { code: svcCode('DENIED') } })).toBe(0);
   }, 30_000);
 
-  it('refuses a BRANCH admin creating a product', async () => {
+  it('refuses a BRANCH admin creating an item service', async () => {
     const token = await loginToken(email('branchadmin'), PASSWORD);
 
     const res = await request(app)
-      .post('/api/products')
+      .post('/api/services')
       .set('Authorization', `Bearer ${token}`)
-      .send({ code: prodCode('DENIED'), name: 'Branch Product', unit: 'pcs', price: 1000 });
+      .send({
+        code: itemCode('DENIED'),
+        name: 'Branch Item',
+        unitType: 'SASET',
+        category: 'ITEM',
+        price: 1000,
+        tracksStock: true,
+      });
 
     expect(res.status).toBe(403);
     expect(res.body.error.message).toContain('central administrators');
-    expect(await prisma.product.count({ where: { code: prodCode('DENIED') } })).toBe(0);
+    expect(await prisma.service.count({ where: { code: itemCode('DENIED') } })).toBe(0);
   }, 30_000);
 
   it('lets a KASIR read /api/services but refuses the write', async () => {
@@ -372,52 +366,52 @@ describe('catalogue authorization', () => {
 // ────────────────────────────────────────────────────────────────────────────
 // 4. Status flip hides the row; there is no DELETE route
 // ────────────────────────────────────────────────────────────────────────────
-describe('PATCH /api/products/:id/status', () => {
-  it('hides an INACTIVE product from the default list and shows it with ?status=INACTIVE', async () => {
+describe('PATCH /api/services/:id/status', () => {
+  it('hides an INACTIVE service from the default list and shows it with ?isActive=false', async () => {
     const token = await loginToken(email('super'), PASSWORD);
-    const id = state.productId as number;
-    const code = prodCode('OK');
+    const id = state.itemId as number;
+    const code = itemCode('OK');
 
     // Visible while ACTIVE.
     const active = await request(app)
-      .get(`/api/products?code=${code}`)
+      .get(`/api/services?code=${code}`)
       .set('Authorization', `Bearer ${token}`);
     expect(active.status).toBe(200);
     expect(active.body.meta.total).toBe(1);
 
     const flip = await request(app)
-      .patch(`/api/products/${id}/status`)
+      .patch(`/api/services/${id}/status`)
       .set('Authorization', `Bearer ${token}`)
       .send({ status: 'INACTIVE' });
     expect(flip.status).toBe(200);
-    expect(flip.body.data.status).toBe('INACTIVE');
+    expect(flip.body.data.isActive).toBe(false);
 
     const hidden = await request(app)
-      .get(`/api/products?code=${code}`)
+      .get(`/api/services?code=${code}`)
       .set('Authorization', `Bearer ${token}`);
     expect(hidden.status).toBe(200);
     expect(hidden.body.meta.total).toBe(0);
 
     const revealed = await request(app)
-      .get(`/api/products?code=${code}&status=INACTIVE`)
+      .get(`/api/services?code=${code}&isActive=false`)
       .set('Authorization', `Bearer ${token}`);
     expect(revealed.status).toBe(200);
     expect(revealed.body.meta.total).toBe(1);
-    expect(revealed.body.data[0].status).toBe('INACTIVE');
+    expect(revealed.body.data[0].isActive).toBe(false);
 
     // Deactivation, never deletion: the row is still there.
-    expect(await prisma.product.count({ where: { id } })).toBe(1);
+    expect(await prisma.service.count({ where: { id } })).toBe(1);
   }, 30_000);
 
   it('has no DELETE route at all', async () => {
     const token = await loginToken(email('super'), PASSWORD);
 
     const res = await request(app)
-      .delete(`/api/products/${state.productId}`)
+      .delete(`/api/services/${state.itemId}`)
       .set('Authorization', `Bearer ${token}`);
 
     expect(res.status).toBe(404);
-    expect(await prisma.product.count({ where: { id: state.productId as number } })).toBe(1);
+    expect(await prisma.service.count({ where: { id: state.itemId as number } })).toBe(1);
   }, 30_000);
 });
 
@@ -480,7 +474,7 @@ describe('non-numeric :id', () => {
     expect(put.body.error.code).toBe('VALIDATION_ERROR');
 
     const patch = await request(app)
-      .patch('/api/products/12abc/status')
+      .patch('/api/services/12abc/status')
       .set('Authorization', `Bearer ${token}`)
       .send({ status: 'INACTIVE' });
     expect(patch.status).toBe(400);

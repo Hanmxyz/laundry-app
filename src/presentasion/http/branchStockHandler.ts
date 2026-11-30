@@ -39,10 +39,10 @@ function writeScope(req: Request): WriteScope {
 /**
  * GET /api/branch-stocks
  *
- * Returns EVERY active product for the selected branch — never only the counted
- * ones. A product nobody has counted yet arrives as `quantity: 0,
- * hasCount: false` so the client can prompt for a first count instead of
- * pretending the shelf is empty.
+ * Returns EVERY active stock-tracked service for the selected branch — never
+ * only the counted ones. A service nobody has counted yet arrives as
+ * `quantity: 0, hasCount: false` so the client can prompt for a first count
+ * instead of pretending the shelf is empty.
  */
 export const listBranchStocks = async (
   req: Request,
@@ -58,7 +58,7 @@ export const listBranchStocks = async (
 };
 
 /**
- * PUT /api/branch-stocks/:productId
+ * PUT /api/branch-stocks/:serviceId
  *
  * `quantity` is the ABSOLUTE count on the shelf, not a delta. The service
  * derives the delta itself and appends a movement row, so the client never has
@@ -70,17 +70,17 @@ export const setBranchStock = async (
   next: NextFunction
 ): Promise<void> => {
   try {
-    const productId = parseIdParam(req.params.productId, 'product id');
+    const serviceId = parseIdParam(req.params.serviceId, 'service id');
     const result = await setBranchStockUsecase.execute(
-      productId,
+      serviceId,
       req.body as SetBranchStockPayload,
       writeScope(req),
       req.user?.id ?? null
     );
 
     const message = result.changed
-      ? `Stock recorded: ${result.stock.name} now ${result.stock.quantity} ${result.stock.unit}`
-      : `Stock unchanged: ${result.stock.name} already ${result.stock.quantity} ${result.stock.unit}`;
+      ? `Stock recorded: ${result.stock.name} now ${result.stock.quantity}`
+      : `Stock unchanged: ${result.stock.name} already ${result.stock.quantity}`;
 
     return void successResponse(res, result, message);
   } catch (err) {
@@ -91,10 +91,10 @@ export const setBranchStock = async (
 /**
  * GET /api/branch-stocks/movements
  *
- * Append-only history, newest first. `?productId=` narrows to one product.
+ * Append-only history, newest first. `?serviceId=` narrows to one service.
  *
- * IMPORTANT: this route is registered BEFORE the parameterised `/:productId`
- * route in the router, otherwise Express would match "movements" as a product id
+ * IMPORTANT: this route is registered BEFORE the parameterised `/:serviceId`
+ * route in the router, otherwise Express would match "movements" as a service id
  * and the handler would 400 on a non-numeric param.
  */
 export const listStockMovements = async (
@@ -105,19 +105,19 @@ export const listStockMovements = async (
   try {
     const params = parsePagination(req.query as PaginationQuery, ['note'], 'id', 'desc');
 
-    // Read the product filter explicitly: `productId` is NOT in the filter
+    // Read the service filter explicitly: `serviceId` is NOT in the filter
     // whitelist because the repository maps it onto the same column it uses for
     // tenancy-adjacent filtering, and a string "abc" must not reach Prisma.
-    const rawProductId = req.query.productId;
-    let productId: number | undefined;
-    if (rawProductId !== undefined && rawProductId !== '') {
-      productId = parseIdParam(String(rawProductId), 'product id');
+    const rawServiceId = req.query.serviceId;
+    let serviceId: number | undefined;
+    if (rawServiceId !== undefined && rawServiceId !== '') {
+      serviceId = parseIdParam(String(rawServiceId), 'service id');
     }
 
     const { items, total } = await listStockMovementsUsecase.execute(
       params,
       req.baseWhere ?? {},
-      productId
+      serviceId
     );
 
     return void paginatedResponse(res, items, getPaginationMeta(params, total));

@@ -116,6 +116,8 @@ export const RBAC_MATRIX: readonly RoleGrantMatrix[] = [
       // Closes the shift (TutupKasir): full control over the snapshot.
       shiftClosures: { canCreate: true },
       stockMovements: { canCreate: true },
+      // The branch records its own coin harvests / compensation / purchases.
+      coinMovements: { canCreate: true },
       // The branch counts its own shelf: manual stock is a branch action. Every
       // write still lands as a movement row, so "manual" stays auditable.
       branchStock: { canUpdate: true },
@@ -126,7 +128,6 @@ export const RBAC_MATRIX: readonly RoleGrantMatrix[] = [
     grants: only([
       ['customers', { canRead: true, canCreate: true }],
       ['services', { canRead: true }],
-      ['products', { canRead: true }],
       ['orders', { canRead: true, canCreate: true, canUpdate: true }],
       ['payments', { canRead: true, canCreate: true }],
       ['shiftTemplates', { canRead: true }],
@@ -141,16 +142,18 @@ export const RBAC_MATRIX: readonly RoleGrantMatrix[] = [
       // Reads the shelf so it knows whether an accessory can still be sold; a
       // sale moves stock through the order module, never by editing the count.
       ['branchStock', { canRead: true }],
+      // Reads the coin ledger and records harvest/purchase/compensation lines.
+      ['coinMovements', { canRead: true, canCreate: true }],
     ]),
   },
   {
     role: 'GUDANG',
     grants: only([
-      ['products', { canRead: true }],
       ['stockMovements', { canRead: true, canCreate: true }],
       ['branchStock', { canRead: true, canUpdate: true }],
       ['units', { canRead: true }],
       ['categories', { canRead: true }],
+      ['services', { canRead: true }],
     ]),
   },
 ];

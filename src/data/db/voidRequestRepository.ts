@@ -150,6 +150,8 @@ export class PrismaVoidRequestRepository implements VoidRequestRepository {
           where: { id: row.order.id },
           data: { status: 'CANCELLED', voidedAt: now, voidRequestId: row.id },
         });
+
+        await this.restoreOrderEffects(tx, row.order.id, input.branchId, row.order.code, input.decidedBy);
       }
 
       const updated = await tx.voidRequest.update({
@@ -164,6 +166,83 @@ export class PrismaVoidRequestRepository implements VoidRequestRepository {
 
       return toView(updated);
     });
+  }
+
+  /**
+   * Undo what the nota did to the shelf and the coin drawer.
+   *
+   * Stock: every stock-tracked ITEM line goes back with a RESTORE movement
+   * (NOT an ADJUSTMENT — the type must say WHY the shelf grew: an approved
+   * void, not a human recount).
+   *
+   * Coins: the auto-JUAL movement the order wrote is reversed by a positive
+   * KOREKSI_AUDIT movement linked to the same order, so the coin drawer
+   * balance returns to what it was before the nota.
+   *
+   * Both run inside the decide transaction: a void can never be approved
+   * without its side effects being undone in the same commit.
+   */
+  private async restoreOrderEffects(
+    tx: Prisma.TransactionClient,
+    orderId: number,
+    branchId: number,
+    orderCode: string,
+    decidedBy: number | null
+  ): Promise<void> {
+    const items = await tx.orderItem.findMany({
+      where: { orderId },
+      select: { serviceId: true, qty: true, service: { select: { tracksStock: true } } },
+    });
+
+    for (const item of items) {
+      if (!item.service.tracksStock) continue;
+
+      const quantity = Number(item.qty);
+      const stock = await tx.branchStock.findUnique({
+        where: { branchId_serviceId: { branchId, serviceId: item.serviceId } },
+      });
+      const before = stock?.quantity ?? 0;
+      const after = before + quantity;
+
+      await tx.branchStock.upsert({
+        where: { branchId_serviceId: { branchId, serviceId: item.serviceId } },
+        update: { quantity: after },
+        create: { branchId, serviceId: item.serviceId, quantity: after },
+      });
+
+      await tx.stockMovement.create({
+        data: {
+          branchId,
+          serviceId: item.serviceId,
+          type: 'RESTORE',
+          quantity,
+          quantityBefore: before,
+          quantityAfter: after,
+          note: `Voided order ${orderCode}`,
+          createdById: decidedBy,
+        },
+      });
+    }
+
+    // Reverse the auto-JUAL coin movement, if the order wrote one.
+    const sold = await tx.coinMovement.aggregate({
+      where: { orderId, type: 'JUAL' },
+      _sum: { quantity: true },
+    });
+    const coinsOut = -(sold._sum.quantity ?? 0);
+
+    if (coinsOut > 0) {
+      await tx.coinMovement.create({
+        data: {
+          branchId,
+          type: 'KOREKSI_AUDIT',
+          quantity: coinsOut,
+          orderId,
+          actorId: decidedBy,
+          note: `Voided order ${orderCode} — coin sale reversed`,
+        },
+      });
+    }
   }
 }
 

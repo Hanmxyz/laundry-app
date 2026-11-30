@@ -81,6 +81,7 @@ model Branch {
   voidRequests     VoidRequest[]
   expenses         Expense[]
   shiftClosures    ShiftClosure[]
+  coinMovements    CoinMovement[]
 
   @@map("branches")
 }
@@ -155,6 +156,7 @@ model User {
   decidedVoidRequests   VoidRequest[] @relation("DecidedVoidRequests")
   expenses              Expense[]
   shiftClosures         ShiftClosure[]
+  coinMovements         CoinMovement[]
 
   @@index([branchId])
   @@map("users")
@@ -201,6 +203,8 @@ model Service {
   /// TRUE for a stock-tracked ITEM (soap/softener): branch availability comes
   /// from the stock ledger rather than from "always available".
   tracksStock Boolean         @default(false) @map("tracks_stock")
+  /// Reorder threshold for a stock-tracked ITEM; 0 disables the MENIPIS hint.
+  minStock    Int             @default(0) @map("min_stock")
   /// Coins the machine returns per unit sold (self-service coin laundry).
   coinOut     Int             @default(0) @map("coin_out")
   /// Expected processing duration in minutes (Android: durasiMenit).
@@ -211,36 +215,13 @@ model Service {
   createdAt   DateTime        @default(now()) @map("created_at")
   updatedAt   DateTime        @updatedAt @map("updated_at")
 
-  orderItems OrderItem[] @relation("ServiceOrderItems")
+  orderItems     OrderItem[]     @relation("ServiceOrderItems")
+  branchStocks   BranchStock[]
+  stockMovements StockMovement[]
 
   @@index([category])
   @@index([isActive])
   @@map("services")
-}
-
-/// Accessory catalogue (sabun, downy, kresek). `stock` is the CENTRAL counter
-/// only; per-branch stock arrives in a later phase (branch_stock). `minStock` is
-/// a THRESHOLD that drives a reorder warning, never a counter. The counter may
-/// only move through the stock ledger, so no write payload here may carry it.
-model Product {
-  id        Int      @id @default(autoincrement()) @map("id")
-  code      String   @unique @map("code") // ACC-SABUN
-  name      String   @map("name")
-  unit      String   @map("unit") // pcs, botol, ...
-  price     Decimal  @map("price") @db.Decimal(14, 2) // SELLING price
-  cost      Decimal? @map("cost") @db.Decimal(14, 2) // purchase price
-  stock     Int      @default(0) @map("stock") // central counter
-  minStock  Int      @default(0) @map("min_stock") // reorder threshold
-  status    Status   @default(ACTIVE) @map("status")
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
-
-  branchStocks     BranchStock[]
-  stockMovements   StockMovement[]
-  orderItems       OrderItem[]       @relation("ProductOrderItems")
-
-  @@index([status])
-  @@map("products")
 }
 
 /// A laundry shop CUSTOMER, owned by exactly ONE branch.
@@ -314,7 +295,8 @@ model Employee {
   @@map("employees")
 }
 
-/// The stock a SINGLE BRANCH physically holds for ONE product.
+/// The stock a SINGLE BRANCH physically holds for ONE stock-tracked service
+/// (a category-ITEM service such as soap/softener).
 ///
 /// This is the operational truth for selling: the accessories counter
 /// (Sabun / Downy / Kresek) that the shift sheet records as
@@ -331,27 +313,30 @@ model Employee {
 model BranchStock {
   id        Int      @id @default(autoincrement()) @map("id")
   branchId  Int      @map("branch_id")
-  productId Int      @map("product_id")
+  serviceId Int      @map("service_id")
   quantity  Int      @default(0) @map("quantity")
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
   branch  Branch  @relation(fields: [branchId], references: [id], onDelete: Restrict)
-  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  service Service @relation(fields: [serviceId], references: [id], onDelete: Restrict)
 
-  @@unique([branchId, productId])
+  @@unique([branchId, serviceId])
   @@index([branchId])
-  @@index([productId])
+  @@index([serviceId])
   @@map("branch_stocks")
 }
 
 /// Why a branch counter moved. Wave 1 writes OPENING, ADJUSTMENT and SALE;
+/// Wave 5 adds RESTORE — an approved void of a stock-tracked order puts the
+/// pieces back with a type that says WHY, distinct from a human's ADJUSTMENT.
 /// TRANSFER_IN / TRANSFER_OUT exist so a future central warehouse needs no
 /// schema change.
 enum StockMovementType {
   OPENING
   ADJUSTMENT
   SALE
+  RESTORE
   TRANSFER_IN
   TRANSFER_OUT
 }
@@ -367,7 +352,7 @@ enum StockMovementType {
 model StockMovement {
   id             Int               @id @default(autoincrement()) @map("id")
   branchId       Int               @map("branch_id")
-  productId      Int               @map("product_id")
+  serviceId      Int               @map("service_id")
   type           StockMovementType @map("type")
   quantity       Int               @map("quantity")
   quantityBefore Int               @map("quantity_before")
@@ -377,10 +362,10 @@ model StockMovement {
   createdAt      DateTime          @default(now()) @map("created_at")
 
   branch  Branch  @relation(fields: [branchId], references: [id], onDelete: Restrict)
-  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  service Service @relation(fields: [serviceId], references: [id], onDelete: Restrict)
 
   @@index([branchId, createdAt])
-  @@index([branchId, productId, createdAt])
+  @@index([branchId, serviceId, createdAt])
   @@map("stock_movements")
 }
 
@@ -493,6 +478,7 @@ model Order {
   payments Payment[]
   voidRequests VoidRequest[] @relation("OrderVoidRequests")
   approvedByVoid VoidRequest? @relation("ApprovedVoid", fields: [voidRequestId], references: [id], onDelete: Restrict)
+  coinMovements CoinMovement[]
 
   @@unique([branchId, code])
   @@unique([branchId, businessDate, dailySeq])
@@ -503,12 +489,8 @@ model Order {
   @@map("orders")
 }
 
-/// One line on a nota. It is EITHER a service (cucian, priced per kg/piece) OR
-/// a product (an accessory sale that also moves the branch shelf).
-///
-/// Exactly one of `serviceId` / `productId` is set — the migration enforces it
-/// with a CHECK constraint, because a line that is both would double-count and
-/// a line that is neither would print an empty row.
+/// One line on a nota — ALWAYS a service row (Wave 5: an ITEM-category,
+/// stock-tracked service IS the accessory sale; the products table is gone).
 ///
 /// `name` and `unitPrice` are SNAPSHOTS taken when the nota is written. The
 /// catalogue may be repriced or renamed tomorrow; a receipt printed today must
@@ -520,8 +502,7 @@ model OrderItem {
   id        Int      @id @default(autoincrement()) @map("id")
   branchId  Int      @map("branch_id")
   orderId   Int      @map("order_id")
-  serviceId Int?     @map("service_id")
-  productId Int?     @map("product_id")
+  serviceId Int      @map("service_id")
   /// Snapshot of the catalogue name at order time.
   name      String   @map("name") @db.VarChar(150)
   /// KG for a weight service, pieces for an item service or an accessory.
@@ -535,13 +516,11 @@ model OrderItem {
 
   branch  Branch   @relation("BranchOrderItems", fields: [branchId], references: [id], onDelete: Restrict)
   order   Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  service Service? @relation("ServiceOrderItems", fields: [serviceId], references: [id], onDelete: Restrict)
-  product Product? @relation("ProductOrderItems", fields: [productId], references: [id], onDelete: Restrict)
+  service Service  @relation("ServiceOrderItems", fields: [serviceId], references: [id], onDelete: Restrict)
 
   @@index([branchId])
   @@index([orderId])
   @@index([serviceId])
-  @@index([productId])
   @@map("order_items")
 }
 
@@ -700,4 +679,47 @@ model ShiftClosure {
   @@index([branchId, businessDate])
   @@index([shiftTemplateId])
   @@map("shift_closures")
+}
+
+/// Why the machine-drawer coin stock moved (Android: MutasiKoin).
+///
+/// JUAL is SYSTEM-GENERATED only: written by the order module as
+/// `-(services.coin_out × qty)` when a nota is saved, and reversed on an
+/// approved void by a positive KOREKSI_AUDIT. The manual types are recorded
+/// through POST /api/coin-movements.
+enum CoinMovementType {
+  JUAL
+  PANEN_COIN_BOX
+  KOMPENSASI_MESIN_RUSAK
+  BELI_SUPPLIER
+  KOREKSI_AUDIT
+}
+
+/// Signed coin ledger per branch (Android: MutasiKoin).
+///
+/// `quantity` is a SIGNED delta against the machine-drawer coin stock:
+/// BELI_SUPPLIER adds (positive); JUAL / PANEN_COIN_BOX /
+/// KOMPENSASI_MESIN_RUSAK remove (negative); KOREKSI_AUDIT is free-signed.
+/// The current balance is `SUM(quantity)` over the branch — see
+/// GET /api/coin-movements/balance. Rows are append-only: no update, no delete.
+///
+/// TENANT-SCOPED: `branch_id` NOT NULL + FK ON DELETE RESTRICT.
+model CoinMovement {
+  id        Int              @id @default(autoincrement()) @map("id")
+  branchId  Int              @map("branch_id")
+  type      CoinMovementType @map("type")
+  /// Signed delta — never zero (enforced by a CHECK in the migration).
+  quantity  Int              @map("quantity")
+  /// The nota a system JUAL (or its void reversal) belongs to.
+  orderId   Int?             @map("order_id")
+  actorId   Int?             @map("actor_id")
+  note      String?          @map("note") @db.VarChar(255)
+  createdAt DateTime         @default(now()) @map("created_at")
+
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  order  Order? @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  actor  User?  @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([branchId, createdAt])
+  @@map("coin_movements")
 }

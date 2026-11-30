@@ -18,7 +18,7 @@
  *   * shift-template CRUD rejects overlapping windows and accepts a window that
  *     crosses midnight.
  *
- * Fixtures are private roles/branches/products/services/tokens and are removed in
+ * Fixtures are private roles/branches/item-services/services/tokens and are removed in
  * `afterAll`, children before parents (every FK here is ON DELETE RESTRICT).
  */
 import request from 'supertest';
@@ -173,25 +173,29 @@ beforeAll(async () => {
   fx.serviceItem = item.id;
   fx.serviceInactive = inactive.id;
 
-  const soap = await prisma.product.create({
+  const soap = await prisma.service.create({
     data: {
       code: `P6-SABUN-${RUNU}`,
       name: `Phase6 Sabun ${RUN}`,
-      unit: 'pcs',
+      unitType: 'SASET',
+      category: 'ITEM',
       price: '1000.00',
+      tracksStock: true,
       minStock: 5,
-      status: 'ACTIVE',
+      isActive: true,
     },
   });
 
-  const bag = await prisma.product.create({
+  const bag = await prisma.service.create({
     data: {
       code: `P6-KRESEK-${RUNU}`,
       name: `Phase6 Kresek ${RUN}`,
-      unit: 'pcs',
+      unitType: 'SASET',
+      category: 'ITEM',
       price: '2000.00',
+      tracksStock: true,
       minStock: 5,
-      status: 'ACTIVE',
+      isActive: true,
     },
   });
 
@@ -199,10 +203,10 @@ beforeAll(async () => {
   fx.bag = bag.id;
 
   await prisma.branchStock.create({
-    data: { branchId: branchA.id, productId: soap.id, quantity: 149 },
+    data: { branchId: branchA.id, serviceId: soap.id, quantity: 149 },
   });
   await prisma.branchStock.create({
-    data: { branchId: branchA.id, productId: bag.id, quantity: 8 },
+    data: { branchId: branchA.id, serviceId: bag.id, quantity: 8 },
   });
 }, 60_000);
 
@@ -217,7 +221,6 @@ afterAll(async () => {
   await prisma.shiftTemplate.deleteMany({ where: { branchId: { in: branchIds } } });
   await prisma.branchStock.deleteMany({ where: { branchId: { in: branchIds } } });
 
-  await prisma.product.deleteMany({ where: { code: { contains: RUNU } } });
   await prisma.service.deleteMany({ where: { code: { contains: RUNU } } });
 
   await prisma.user.deleteMany({ where: { email: { contains: RUN } } });
@@ -265,7 +268,7 @@ describe('POST /api/orders', () => {
       customerName: 'Bu Rina',
       items: [
         { serviceId: fx.serviceKg, qty: '2.5' },
-        { productId: fx.soap, qty: '2' },
+        { serviceId: fx.soap, qty: '2' },
       ],
     });
 
@@ -280,16 +283,14 @@ describe('POST /api/orders', () => {
     expect(order.shiftId).toBe(fx.templateA);
 
     const kgLine = order.items.find((i: any) => i.serviceId === fx.serviceKg);
-    const soapLine = order.items.find((i: any) => i.productId === fx.soap);
+    const soapLine = order.items.find((i: any) => i.serviceId === fx.soap);
 
     // 2.5 kg x 7,000 = 17,500 — exact, not 17500.000000000002.
     expect(kgLine.unitPrice).toBe('7000');
     expect(kgLine.subtotal).toBe('17500');
-    expect(kgLine.kind).toBe('SERVICE');
 
     // 2 x 1,000 = 2,000.
     expect(soapLine.subtotal).toBe('2000');
-    expect(soapLine.kind).toBe('PRODUCT');
 
     expect(order.subtotal).toBe('19500');
     expect(order.discount).toBe('0');
@@ -396,14 +397,14 @@ describe('POST /api/orders', () => {
 describe('accessory lines and branch stock', () => {
   it('deducts the shelf and files a SALE movement', async () => {
     const stock = await prisma.branchStock.findUnique({
-      where: { branchId_productId: { branchId: fx.branchA as number, productId: fx.soap as number } },
+      where: { branchId_serviceId: { branchId: fx.branchA as number, serviceId: fx.soap as number } },
     });
 
     // 149 at seed, 2 sold on the first nota.
     expect(stock?.quantity).toBe(147);
 
     const movement = await prisma.stockMovement.findFirst({
-      where: { branchId: fx.branchA, productId: fx.soap, type: 'SALE' },
+      where: { branchId: fx.branchA, serviceId: fx.soap, type: 'SALE' },
       orderBy: { id: 'desc' },
     });
 
@@ -420,7 +421,7 @@ describe('accessory lines and branch stock', () => {
 
     const res = await createSimpleOrder(token, {
       customerName: 'Mister Kresek',
-      items: [{ productId: fx.bag, qty: '99' }],
+      items: [{ serviceId: fx.bag, qty: '99' }],
     });
 
     expect(res.status).toBe(400);
@@ -430,7 +431,7 @@ describe('accessory lines and branch stock', () => {
     expect(after).toBe(before);
 
     const stock = await prisma.branchStock.findUnique({
-      where: { branchId_productId: { branchId: fx.branchA as number, productId: fx.bag as number } },
+      where: { branchId_serviceId: { branchId: fx.branchA as number, serviceId: fx.bag as number } },
     });
     expect(stock?.quantity).toBe(8);
   }, 30_000);
@@ -587,13 +588,13 @@ describe('PATCH /api/orders/:id/status', () => {
 
     const created = await createSimpleOrder(token, {
       customerName: 'Batal Kresek',
-      items: [{ productId: fx.bag, qty: '2' }],
+      items: [{ serviceId: fx.bag, qty: '2' }],
     });
     expect(created.status).toBe(201);
     state.order3 = created.body.data.id as number;
 
     const afterSale = await prisma.branchStock.findUnique({
-      where: { branchId_productId: { branchId: fx.branchA as number, productId: fx.bag as number } },
+      where: { branchId_serviceId: { branchId: fx.branchA as number, serviceId: fx.bag as number } },
     });
     expect(afterSale?.quantity).toBe(6);
 
@@ -606,12 +607,12 @@ describe('PATCH /api/orders/:id/status', () => {
     expect(res.body.data.status).toBe('CANCELLED');
 
     const restored = await prisma.branchStock.findUnique({
-      where: { branchId_productId: { branchId: fx.branchA as number, productId: fx.bag as number } },
+      where: { branchId_serviceId: { branchId: fx.branchA as number, serviceId: fx.bag as number } },
     });
     expect(restored?.quantity).toBe(8);
 
     const movement = await prisma.stockMovement.findFirst({
-      where: { branchId: fx.branchA, productId: fx.bag, type: 'ADJUSTMENT' },
+      where: { branchId: fx.branchA, serviceId: fx.bag, type: 'ADJUSTMENT' },
       orderBy: { id: 'desc' },
     });
     expect(movement?.quantity).toBe(2);

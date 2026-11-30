@@ -12,7 +12,6 @@ import roleRouter from './presentasion/routers/roles/roleRouter';
 import unitsRouter from './presentasion/routers/units/unitsRouter';
 import categoriesRouter from './presentasion/routers/categories/categoriesRouter';
 import servicesRouter from './presentasion/routers/services/servicesRouter';
-import productsRouter from './presentasion/routers/products/productsRouter';
 import customersRouter from './presentasion/routers/customers/customersRouter';
 import employeesRouter from './presentasion/routers/employees/employeesRouter';
 import branchStockRouter from './presentasion/routers/branchStock/branchStockRouter';
@@ -23,6 +22,7 @@ import voidRequestRouter from './presentasion/routers/voidRequests/voidRequestRo
 import expenseRouter from './presentasion/routers/expenses/expenseRouter';
 import reportRouter from './presentasion/routers/reports/reportRouter';
 import shiftClosureRouter from './presentasion/routers/shiftClosures/shiftClosureRouter';
+import coinMovementRouter from './presentasion/routers/coinMovements/coinMovementRouter';
 
 const app = express();
 
@@ -63,13 +63,13 @@ app.use('/api/users', userRouter);
 app.use('/api/roles', roleRouter);
 
 // ── Phase 3A — global catalogue master data ─────────────────────────────────
-// All four families are GLOBAL tables (no branch_id): reads are open to any role
+// The catalogue families are GLOBAL tables (no branch_id): reads are open to any role
 // holding the grant, writes carry `superAdminOnly` because the central office
 // owns prices and the catalogue. No `resolveScope` is mounted on these routes.
+// Wave 5 retired /api/products: accessories are category-ITEM services.
 app.use('/api/units', unitsRouter);
 app.use('/api/categories', categoriesRouter);
 app.use('/api/services', servicesRouter);
-app.use('/api/products', productsRouter);
 
 // ── Phase 3B — tenant-scoped master data ────────────────────────────────────
 // Customers and employees BELONG to a branch (non-nullable branch_id), so these
@@ -109,6 +109,10 @@ app.use('/api/expenses', expenseRouter);
 // office reads them with `X-Branch-Id`. Closures are immutable (no PUT/DELETE).
 app.use('/api/reports', reportRouter);
 app.use('/api/shift-closures', shiftClosureRouter);
+
+// Coin movements (Android MutasiKoin) — Wave 5. Same tenancy rule as orders:
+// branch-owned, append-only; the central office reads with `X-Branch-Id`.
+app.use('/api/coin-movements', coinMovementRouter);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

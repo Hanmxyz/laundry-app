@@ -1,5 +1,5 @@
 /**
- * Types for per-branch stock (Phase 4).
+ * Types for per-branch stock (Phase 4; re-pointed at SERVICES in Wave 5).
  *
  * THE DESIGN DECISION THIS FILE ENCODES (hanz, 2026-11-27): the branch counts
  * its own shelf. `quantity` is entered MANUALLY — there is no central warehouse
@@ -7,9 +7,11 @@
  * unrecorded: every write also appends a `StockMovement` carrying the signed
  * delta plus the before/after counters.
  *
- * A missing `branch_stocks` row means "never counted", which the API presents
- * as 0. The matrix endpoint materialises those pairs instead of omitting them,
- * so an operator never has to distinguish "absent" from "unknown".
+ * WAVE 5: the shelf rows are stock-tracked SERVICES (category ITEM), not a
+ * separate product catalogue — the `products` table is retired. A missing
+ * `branch_stocks` row means "never counted", which the API presents as 0. The
+ * matrix endpoint materialises those pairs instead of omitting them, so an
+ * operator never has to distinguish "absent" from "unknown".
  */
 
 /** Sortable columns for the stock matrix. Anything else is clamped away. */
@@ -18,37 +20,49 @@ export const BRANCH_STOCK_SORT_FIELDS = ['code', 'name', 'quantity'] as const;
 /** Sortable columns for the movement history. */
 export const MOVEMENT_SORT_FIELDS = ['id', 'createdAt'] as const;
 
+/** Shelf status derived from quantity against the service's reorder threshold. */
+export type StockStatus = 'HABIS' | 'MENIPIS' | 'AMAN';
+
+/** qty 0 -> HABIS; qty <= minStock -> MENIPIS; otherwise AMAN. */
+export function deriveStockStatus(quantity: number, minStock: number): StockStatus {
+  if (quantity <= 0) return 'HABIS';
+  if (quantity <= minStock) return 'MENIPIS';
+  return 'AMAN';
+}
+
 /**
- * One cell of the matrix: a product the branch could sell, and how many it says
- * it holds.
+ * One cell of the matrix: a stock-tracked service the branch could sell, and
+ * how many it says it holds.
  *
  * `hasCount` distinguishes "counted, and the count is 0" from "never counted".
  * Both read as `quantity: 0` for arithmetic, but the UI can prompt for a first
  * count only where it is genuinely missing.
  */
 export interface BranchStockView {
-  productId: number;
+  serviceId: number;
   code: string;
   name: string;
-  unit: string;
+  unitType: string;
   /** Selling price as a STRING — it is a DECIMAL column. */
   price: string;
   quantity: number;
   minStock: number;
+  /** Derived: HABIS (0) / MENIPIS (<= minStock) / AMAN. */
+  status: StockStatus;
   /** `quantity <= minStock` — the reorder hint, not a hard block. */
   belowMinStock: boolean;
   hasCount: boolean;
   updatedAt: string | null;
 }
 
-/** Append-only ledger row, presented with the product it concerns. */
+/** Append-only ledger row, presented with the service it concerns. */
 export interface StockMovementRecord {
   id: number;
   branchId: number;
-  productId: number;
-  productCode: string;
-  productName: string;
-  type: 'OPENING' | 'ADJUSTMENT' | 'SALE' | 'TRANSFER_IN' | 'TRANSFER_OUT';
+  serviceId: number;
+  serviceCode: string;
+  serviceName: string;
+  type: 'OPENING' | 'ADJUSTMENT' | 'SALE' | 'RESTORE' | 'TRANSFER_IN' | 'TRANSFER_OUT';
   /** Signed delta: positive counted in, negative counted out. */
   quantity: number;
   quantityBefore: number;

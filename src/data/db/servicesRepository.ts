@@ -24,6 +24,11 @@ interface ServiceRow {
   category: string;
   price: { toString(): string };
   isActive: boolean;
+  tracksStock: boolean;
+  minStock: number;
+  coinOut: number;
+  durationMin: number;
+  sortOrder: number;
   description: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -43,6 +48,11 @@ function toRecord(row: ServiceRow): ServiceRecord {
     category: row.category,
     price: row.price.toString(),
     isActive: row.isActive,
+    tracksStock: row.tracksStock,
+    minStock: row.minStock,
+    coinOut: row.coinOut,
+    durationMin: row.durationMin,
+    sortOrder: row.sortOrder,
     description: row.description,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -100,6 +110,11 @@ export class PrismaServiceRepository implements ServiceRepository {
         price: input.price.toFixed(2),
         description: input.description ?? null,
         isActive: true,
+        tracksStock: input.tracksStock ?? false,
+        minStock: input.minStock ?? 0,
+        coinOut: input.coinOut ?? 0,
+        durationMin: input.durationMin ?? 0,
+        sortOrder: input.sortOrder ?? 0,
       },
     });
     return toRecord(row as ServiceRow);
@@ -115,6 +130,11 @@ export class PrismaServiceRepository implements ServiceRepository {
         ...(input.category !== undefined ? { category: input.category } : {}),
         ...(input.price !== undefined ? { price: input.price.toFixed(2) } : {}),
         ...(input.description !== undefined ? { description: input.description } : {}),
+        ...(input.tracksStock !== undefined ? { tracksStock: input.tracksStock } : {}),
+        ...(input.minStock !== undefined ? { minStock: input.minStock } : {}),
+        ...(input.coinOut !== undefined ? { coinOut: input.coinOut } : {}),
+        ...(input.durationMin !== undefined ? { durationMin: input.durationMin } : {}),
+        ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}),
       },
     });
     return toRecord(row as ServiceRow);

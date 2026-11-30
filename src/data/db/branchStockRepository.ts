@@ -3,6 +3,7 @@ import { prisma } from '../../config/database';
 import { NotFoundError } from '../../config/errors';
 import {
   BranchStockView,
+  deriveStockStatus,
   SetStockResult,
   StockMovementListResult,
   StockMovementRecord,
@@ -10,24 +11,21 @@ import {
 import { BranchStockRepository, SetQuantityInput } from '../../domain/branchStock/repository';
 import { PaginationParams } from '../../utils/pagination';
 
-/** Shape of a movement row with its product joined in. */
-type MovementWithProduct = Prisma.StockMovementGetPayload<{
-  include: { product: { select: { code: true; name: true } } };
+/** Shape of a movement row with its service joined in. */
+type MovementWithService = Prisma.StockMovementGetPayload<{
+  include: { service: { select: { code: true; name: true } } };
 }>;
 
 /**
  * Map a persisted row to the API shape.
- *
- * `price` is a DECIMAL column, so it is serialised as a STRING — never as a
- * float, which would silently round money.
  */
-function toMovementRecord(row: MovementWithProduct): StockMovementRecord {
+function toMovementRecord(row: MovementWithService): StockMovementRecord {
   return {
     id: row.id,
     branchId: row.branchId,
-    productId: row.productId,
-    productCode: row.product.code,
-    productName: row.product.name,
+    serviceId: row.serviceId,
+    serviceCode: row.service.code,
+    serviceName: row.service.name,
     type: row.type,
     quantity: row.quantity,
     quantityBefore: row.quantityBefore,
@@ -38,60 +36,55 @@ function toMovementRecord(row: MovementWithProduct): StockMovementRecord {
   };
 }
 
+type ServiceWithStocks = Prisma.ServiceGetPayload<{
+  include: { branchStocks: true };
+}>;
+
+function toView(service: ServiceWithStocks, branchId: number): BranchStockView {
+  const counter = service.branchStocks.find((stock) => stock.branchId === branchId);
+  const quantity = counter?.quantity ?? 0;
+
+  return {
+    serviceId: service.id,
+    code: service.code,
+    name: service.name,
+    unitType: service.unitType,
+    // A DECIMAL column is serialised as a STRING — never as a float, which
+    // would silently round money.
+    price: String(service.price),
+    quantity,
+    minStock: service.minStock,
+    status: deriveStockStatus(quantity, service.minStock),
+    belowMinStock: quantity <= service.minStock,
+    hasCount: counter !== undefined,
+    updatedAt: counter ? counter.updatedAt.toISOString() : null,
+  };
+}
+
 export class PrismaBranchStockRepository implements BranchStockRepository {
   async listMatrix(branchId: number): Promise<BranchStockView[]> {
-    // A LEFT JOIN in effect: every ACTIVE product is returned, and the branch's
-    // counter comes along where it exists. Products never counted are NOT
-    // omitted — they arrive with quantity 0 and hasCount false, so "none on the
-    // shelf" and "nobody has counted this yet" stay distinguishable.
-    const products = await prisma.product.findMany({
-      where: { status: 'ACTIVE' },
+    // A LEFT JOIN in effect: every ACTIVE stock-tracked service is returned,
+    // and the branch's counter comes along where it exists. Services never
+    // counted are NOT omitted — they arrive with quantity 0 and hasCount
+    // false, so "none on the shelf" and "nobody has counted this yet" stay
+    // distinguishable.
+    const services = await prisma.service.findMany({
+      where: { isActive: true, tracksStock: true },
       include: { branchStocks: { where: { branchId } } },
-      orderBy: { name: 'asc' },
+      orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
     });
 
-    return products.map((product) => {
-      const counter = product.branchStocks[0];
-      const quantity = counter?.quantity ?? 0;
-
-      return {
-        productId: product.id,
-        code: product.code,
-        name: product.name,
-        unit: product.unit,
-        price: String(product.price),
-        quantity,
-        minStock: product.minStock,
-        belowMinStock: quantity <= product.minStock,
-        hasCount: counter !== undefined,
-        updatedAt: counter ? counter.updatedAt.toISOString() : null,
-      };
-    });
+    return services.map((service) => toView(service, branchId));
   }
 
-  async findView(branchId: number, productId: number): Promise<BranchStockView | null> {
-    const product = await prisma.product.findUnique({
-      where: { id: productId },
+  async findView(branchId: number, serviceId: number): Promise<BranchStockView | null> {
+    const service = await prisma.service.findUnique({
+      where: { id: serviceId },
       include: { branchStocks: { where: { branchId } } },
     });
 
-    if (!product) return null;
-
-    const counter = product.branchStocks[0];
-    const quantity = counter?.quantity ?? 0;
-
-    return {
-      productId: product.id,
-      code: product.code,
-      name: product.name,
-      unit: product.unit,
-      price: String(product.price),
-      quantity,
-      minStock: product.minStock,
-      belowMinStock: quantity <= product.minStock,
-      hasCount: counter !== undefined,
-      updatedAt: counter ? counter.updatedAt.toISOString() : null,
-    };
+    if (!service) return null;
+    return toView(service, branchId);
   }
 
   /**
@@ -106,7 +99,7 @@ export class PrismaBranchStockRepository implements BranchStockRepository {
     return prisma.$transaction(async (tx) => {
       const existing = await tx.branchStock.findUnique({
         where: {
-          branchId_productId: { branchId: input.branchId, productId: input.productId },
+          branchId_serviceId: { branchId: input.branchId, serviceId: input.serviceId },
         },
       });
 
@@ -116,27 +109,15 @@ export class PrismaBranchStockRepository implements BranchStockRepository {
       // Re-submitting the number already on file: a legitimate success. No
       // movement row, because a zero delta would claim the shelf moved.
       if (quantityBefore === quantityAfter) {
-        const unchanged = await tx.product.findUnique({
-          where: { id: input.productId },
+        const unchanged = await tx.service.findUnique({
+          where: { id: input.serviceId },
           include: { branchStocks: { where: { branchId: input.branchId } } },
         });
-        if (!unchanged) throw new NotFoundError('Product');
+        if (!unchanged) throw new NotFoundError('Service');
 
-        const counter = unchanged.branchStocks[0];
         return {
           changed: false,
-          stock: {
-            productId: unchanged.id,
-            code: unchanged.code,
-            name: unchanged.name,
-            unit: unchanged.unit,
-            price: String(unchanged.price),
-            quantity: counter?.quantity ?? 0,
-            minStock: unchanged.minStock,
-            belowMinStock: (counter?.quantity ?? 0) <= unchanged.minStock,
-            hasCount: counter !== undefined,
-            updatedAt: counter ? counter.updatedAt.toISOString() : null,
-          },
+          stock: toView(unchanged, input.branchId),
           movement: null,
         };
       }
@@ -152,7 +133,7 @@ export class PrismaBranchStockRepository implements BranchStockRepository {
         await tx.branchStock.create({
           data: {
             branchId: input.branchId,
-            productId: input.productId,
+            serviceId: input.serviceId,
             quantity: quantityAfter,
           },
         });
@@ -163,7 +144,7 @@ export class PrismaBranchStockRepository implements BranchStockRepository {
       const movement = await tx.stockMovement.create({
         data: {
           branchId: input.branchId,
-          productId: input.productId,
+          serviceId: input.serviceId,
           type: existing ? 'ADJUSTMENT' : 'OPENING',
           quantity: delta,
           quantityBefore,
@@ -171,26 +152,20 @@ export class PrismaBranchStockRepository implements BranchStockRepository {
           note: input.note ?? null,
           createdById: input.createdById ?? null,
         },
-        include: { product: { select: { code: true, name: true } } },
+        include: { service: { select: { code: true, name: true } } },
       });
 
-      const product = await tx.product.findUnique({ where: { id: input.productId } });
-      if (!product) throw new NotFoundError('Product');
+      const service = await tx.service.findUnique({
+        where: { id: input.serviceId },
+        include: { branchStocks: { where: { branchId: input.branchId } } },
+      });
+      if (!service) throw new NotFoundError('Service');
+
+      const view = toView(service, input.branchId);
 
       return {
         changed: true,
-        stock: {
-          productId: product.id,
-          code: product.code,
-          name: product.name,
-          unit: product.unit,
-          price: String(product.price),
-          quantity: quantityAfter,
-          minStock: product.minStock,
-          belowMinStock: quantityAfter <= product.minStock,
-          hasCount: true,
-          updatedAt: movement.createdAt.toISOString(),
-        },
+        stock: { ...view, quantity: quantityAfter, hasCount: true, updatedAt: movement.createdAt.toISOString() },
         movement: toMovementRecord(movement),
       };
     });
@@ -199,19 +174,19 @@ export class PrismaBranchStockRepository implements BranchStockRepository {
   async listMovements(
     params: PaginationParams,
     scope: Record<string, unknown>,
-    productId?: number
+    serviceId?: number
   ): Promise<StockMovementListResult> {
     const where: Prisma.StockMovementWhereInput = {};
 
     // `req.baseWhere = { branchId }` mapped onto this table's own column. A
     // cross-tenant id simply matches nothing.
     if (typeof scope.branchId === 'number') where.branchId = scope.branchId;
-    if (productId !== undefined) where.productId = productId;
+    if (serviceId !== undefined) where.serviceId = serviceId;
 
     const [rows, total] = await Promise.all([
       prisma.stockMovement.findMany({
         where,
-        include: { product: { select: { code: true, name: true } } },
+        include: { service: { select: { code: true, name: true } } },
         orderBy: { id: 'desc' },
         skip: params.skip,
         take: params.take,
@@ -222,10 +197,10 @@ export class PrismaBranchStockRepository implements BranchStockRepository {
     return { items: rows.map(toMovementRecord), total };
   }
 
-  async findActiveProduct(productId: number): Promise<{ id: number; status: string } | null> {
-    const row = await prisma.product.findUnique({
-      where: { id: productId },
-      select: { id: true, status: true },
+  async findStockTrackedService(serviceId: number): Promise<{ id: number; isActive: boolean } | null> {
+    const row = await prisma.service.findFirst({
+      where: { id: serviceId, tracksStock: true },
+      select: { id: true, isActive: true },
     });
     return row ?? null;
   }

@@ -28,8 +28,39 @@ const servicePrice = z.coerce
   .positive('Service price must be greater than 0')
   .max(999_999_999_999.99, 'Service price is out of range');
 
-const serviceUnitType = z.enum(['KG', 'ITEM', 'COIN']);
-const serviceCategory = z.enum(['SELF_SERVICE', 'FULL_SERVICE', 'EXPRESS']);
+const serviceUnitType = z.enum(['KG', 'ITEM', 'COIN', 'SASET']);
+const serviceCategory = z.enum(['SELF_SERVICE', 'FULL_SERVICE', 'EXPRESS', 'ITEM']);
+
+const nonNegativeInt = (label: string) =>
+  z.coerce.number().int(`${label} must be a whole number`).min(0, `${label} cannot be negative`);
+
+/**
+ * Wave 5 rule: only a category-ITEM service (soap/softener) may track stock.
+ * Stock tracking on a KG wash or a COIN sale would be a shelf count of
+ * something that has no shelf.
+ */
+function assertTracksStockIsItemOnly(
+  value: { tracksStock?: boolean; category?: string; minStock?: number | null },
+  ctx: z.RefinementCtx
+): void {
+  if (value.tracksStock === true && value.category !== 'ITEM') {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['tracksStock'],
+      message:
+        'tracksStock is only allowed for category ITEM (soap/softener and other shelf goods). ' +
+        'A KG/COIN service has no shelf to count.',
+    });
+  }
+  const minStock = value.minStock;
+  if (typeof minStock === 'number' && minStock > 0 && value.tracksStock !== true) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['minStock'],
+      message: 'minStock is only meaningful when tracksStock is true.',
+    });
+  }
+}
 
 export const createServiceSchema = z.object({
   code: serviceCode,
@@ -37,8 +68,13 @@ export const createServiceSchema = z.object({
   unitType: serviceUnitType,
   category: serviceCategory,
   price: servicePrice,
+  tracksStock: z.boolean().optional(),
+  minStock: nonNegativeInt('minStock').optional(),
+  coinOut: nonNegativeInt('coinOut').optional(),
+  durationMin: nonNegativeInt('durationMin').optional(),
+  sortOrder: nonNegativeInt('sortOrder').optional(),
   description: serviceDescription,
-});
+}).superRefine(assertTracksStockIsItemOnly);
 
 /** Update payload: every field optional, at least one key required. */
 export const updateServiceSchema = z
@@ -48,11 +84,17 @@ export const updateServiceSchema = z
     unitType: serviceUnitType.optional(),
     category: serviceCategory.optional(),
     price: servicePrice.optional(),
+    tracksStock: z.boolean().optional(),
+    minStock: nonNegativeInt('minStock').optional(),
+    coinOut: nonNegativeInt('coinOut').optional(),
+    durationMin: nonNegativeInt('durationMin').optional(),
+    sortOrder: nonNegativeInt('sortOrder').optional(),
     description: serviceDescription,
   })
   .refine((value) => Object.keys(value).length > 0, {
     message: 'At least one field must be supplied',
-  });
+  })
+  .superRefine(assertTracksStockIsItemOnly);
 
 /**
  * The body of PATCH /:id/status. It mirrors the other catalogue families so the

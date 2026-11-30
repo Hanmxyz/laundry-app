@@ -17,19 +17,22 @@ const router = Router();
  * office reads and corrects the same numbers by selecting a branch with
  * `X-Branch-Id`.
  *
+ * Wave 5: the shelf rows are stock-tracked SERVICES (category ITEM), keyed by
+ * service id — the `products` table is retired.
+ *
  * Two different permission keys are used on purpose:
  *   * `branchStock`  — the numbers on the shelf (read + correct),
  *   * `stockMovements` — the history of why they changed (read).
  * In the seeded matrix GUDANG holds both, ADMIN_CABANG holds both, and KASIR
- * holds neither: a cashier sells accessories through an order, which writes its
- * own SALE movement, rather than editing the shelf count directly.
+ * reads the shelf: a cashier sells accessories through an order, which writes
+ * its own SALE movement, rather than editing the shelf count directly.
  */
 
 /**
  * GET /api/branch-stocks/movements — history.
  *
- * MUST be declared BEFORE `/:productId`. Express matches in declaration order,
- * so the reverse order would treat "movements" as a product id.
+ * MUST be declared BEFORE `/:serviceId`. Express matches in declaration order,
+ * so the reverse order would treat "movements" as a service id.
  */
 router.get(
   '/movements',
@@ -38,12 +41,12 @@ router.get(
   listStockMovements
 );
 
-/** GET /api/branch-stocks — every active product against this branch's counter. */
+/** GET /api/branch-stocks — every active stock-tracked service against this branch's counter. */
 router.get('/', ...checkPermission('branchStock', 'canRead'), ...resolveScope, listBranchStocks);
 
-/** PUT /api/branch-stocks/:productId — record a manual count (absolute quantity). */
+/** PUT /api/branch-stocks/:serviceId — record a manual count (absolute quantity). */
 router.put(
-  '/:productId',
+  '/:serviceId',
   ...checkPermission('branchStock', 'canUpdate'),
   ...resolveScope,
   validateBody(setBranchStockSchema),

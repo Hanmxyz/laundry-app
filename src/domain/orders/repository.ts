@@ -14,8 +14,7 @@ import { PaginationParams } from '../../utils/pagination';
 import { OrderListResult, OrderStatus, OrderView, PaymentMethod, ReceiptView } from './entity';
 
 export interface CreateOrderItemInput {
-  serviceId?: number;
-  productId?: number;
+  serviceId: number;
   /** Decimal string, already shape-checked by the validation layer. */
   qty: string;
   /** Optional; when present it must match the catalogue price. */
@@ -81,8 +80,9 @@ export interface OrderRepository {
 
   /**
    * Write the nota in ONE transaction: allocate the daily sequence, snapshot the
-   * catalogue prices, deduct accessory stock with a SALE movement per product,
-   * and apply any money taken at the counter.
+   * catalogue prices, deduct stock-tracked ITEM lines with a SALE movement per
+   * service, append the auto-JUAL coin movement for coin-dispensing lines, and
+   * apply any money taken at the counter.
    *
    * The transaction is the point. A nota that exists while its accessory sale
    * never left the shelf would make the next opname blame the cashier for stock

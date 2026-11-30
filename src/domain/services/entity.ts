@@ -10,13 +10,23 @@ export interface ServiceRecord {
   id: number;
   code: string;
   name: string;
-  /** 'KG' | 'ITEM' | 'COIN' — kept as a string at the boundary. */
+  /** 'KG' | 'ITEM' | 'COIN' | 'SASET' — kept as a string at the boundary. */
   unitType: string;
-  /** 'SELF_SERVICE' | 'FULL_SERVICE' | 'EXPRESS'. */
+  /** 'SELF_SERVICE' | 'FULL_SERVICE' | 'EXPRESS' | 'ITEM'. */
   category: string;
   /** DECIMAL(14,2) serialized as a STRING — never a JS float. */
   price: string;
   isActive: boolean;
+  /** TRUE for a stock-tracked ITEM (soap/softener): the shelf count lives in branch_stocks. */
+  tracksStock: boolean;
+  /** Reorder threshold for a stock-tracked ITEM; 0 disables the MENIPIS hint. */
+  minStock: number;
+  /** Coins the machine returns per unit sold (self-service coin laundry). */
+  coinOut: number;
+  /** Expected processing duration in minutes (Android: durasiMenit). */
+  durationMin: number;
+  /** Row order in the POS picker (Android: urutan). */
+  sortOrder: number;
   description: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -48,11 +58,11 @@ export const SERVICE_SORT_FIELDS = [
 ] as const;
 
 /** The measurement basis of a service — mirrors the `UnitType` Prisma enum. */
-export const SERVICE_UNIT_TYPES = ['KG', 'ITEM', 'COIN'] as const;
+export const SERVICE_UNIT_TYPES = ['KG', 'ITEM', 'COIN', 'SASET'] as const;
 export type ServiceUnitType = (typeof SERVICE_UNIT_TYPES)[number];
 
 /** The commercial bucket — mirrors the `ServiceCategory` Prisma enum. */
-export const SERVICE_CATEGORIES = ['SELF_SERVICE', 'FULL_SERVICE', 'EXPRESS'] as const;
+export const SERVICE_CATEGORIES = ['SELF_SERVICE', 'FULL_SERVICE', 'EXPRESS', 'ITEM'] as const;
 export type ServiceCategoryValue = (typeof SERVICE_CATEGORIES)[number];
 
 export interface ServiceListResult {
@@ -69,6 +79,11 @@ export interface CreateServiceInput {
   unitType: ServiceUnitType;
   category: ServiceCategoryValue;
   price: number;
+  tracksStock?: boolean;
+  minStock?: number;
+  coinOut?: number;
+  durationMin?: number;
+  sortOrder?: number;
   description?: string | null;
 }
 
@@ -79,5 +94,10 @@ export interface UpdateServiceInput {
   unitType?: ServiceUnitType;
   category?: ServiceCategoryValue;
   price?: number;
+  tracksStock?: boolean;
+  minStock?: number;
+  coinOut?: number;
+  durationMin?: number;
+  sortOrder?: number;
   description?: string | null;
 }

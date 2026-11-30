@@ -50,13 +50,15 @@ const WITH_RELATIONS = { items: true, payments: true } as const;
 
 /** A line the repository resolved against the catalogue, ready to persist. */
 interface ResolvedLine {
-  serviceId: number | null;
-  productId: number | null;
+  serviceId: number;
   name: string;
   qty: string;
   unitPrice: string;
   subtotal: string;
   notes: string | null;
+  /** tracksStock services move the shelf; coinOut > 0 moves the coin drawer. */
+  tracksStock: boolean;
+  coinOut: number;
 }
 
 /**
@@ -71,11 +73,7 @@ function toDateString(value: Date): string {
 function toItemView(row: Prisma.OrderItemGetPayload<object>): OrderItemView {
   return {
     id: row.id,
-    // The database guarantees exactly one of the two is set, so this ternary is
-    // a read of that constraint rather than a guess.
-    kind: row.serviceId === null ? 'PRODUCT' : 'SERVICE',
     serviceId: row.serviceId,
-    productId: row.productId,
     name: row.name,
     qty: String(row.qty),
     unitPrice: String(row.unitPrice),
@@ -389,7 +387,6 @@ export class PrismaOrderRepository implements OrderRepository {
             create: lines.map((line) => ({
               branchId: input.branchId,
               serviceId: line.serviceId,
-              productId: line.productId,
               name: line.name,
               qty: line.qty,
               unitPrice: line.unitPrice,
@@ -401,6 +398,7 @@ export class PrismaOrderRepository implements OrderRepository {
       });
 
       await this.deductAccessoryStock(tx, input, lines, code);
+      await this.recordCoinSale(tx, input, lines, order.id, code);
 
       for (const payment of input.payments) {
         await tx.payment.create({
@@ -441,101 +439,63 @@ export class PrismaOrderRepository implements OrderRepository {
     tx: Prisma.TransactionClient,
     input: CreateOrderInput
   ): Promise<ResolvedLine[]> {
-    const serviceIds = [
-      ...new Set(input.items.map((item) => item.serviceId).filter((id): id is number => id !== undefined)),
-    ];
-    const productIds = [
-      ...new Set(input.items.map((item) => item.productId).filter((id): id is number => id !== undefined)),
-    ];
+    const serviceIds = [...new Set(input.items.map((item) => item.serviceId))];
 
-    const [services, products] = await Promise.all([
-      tx.service.findMany({
-        where: { id: { in: serviceIds } },
-        select: { id: true, name: true, price: true, unitType: true, isActive: true },
-      }),
-      tx.product.findMany({
-        where: { id: { in: productIds } },
-        select: { id: true, name: true, price: true, status: true },
-      }),
-    ]);
+    const services = await tx.service.findMany({
+      where: { id: { in: serviceIds } },
+      select: {
+        id: true,
+        name: true,
+        price: true,
+        unitType: true,
+        isActive: true,
+        tracksStock: true,
+        coinOut: true,
+      },
+    });
 
     const serviceById = new Map(services.map((service) => [service.id, service]));
-    const productById = new Map(products.map((product) => [product.id, product]));
 
     const lines: ResolvedLine[] = [];
 
     for (const item of input.items) {
-      if (item.serviceId !== undefined) {
-        const service = serviceById.get(item.serviceId);
-        if (!service) {
-          throw new ValidationError(
-            `Service ${item.serviceId} does not exist. Refresh the price list.`
-          );
-        }
-        if (!service.isActive) {
-          throw new ValidationError(
-            `Service "${service.name}" is INACTIVE and cannot be sold on a new nota.`
-          );
-        }
-
-        const unitPrice = String(service.price);
-        this.assertPriceMatches(item.unitPrice, unitPrice, service.name);
-
-        // KG is sold by weight; ITEM and COIN are counted, so a fraction is a typo.
-        if (service.unitType !== 'KG' && !/^\d+$/.test(item.qty)) {
-          throw new ValidationError(
-            `"${service.name}" is sold per ${service.unitType === 'COIN' ? 'coin' : 'piece'}, ` +
-              `so qty must be a whole number (got ${item.qty}).`
-          );
-        }
-
-        lines.push({
-          serviceId: service.id,
-          productId: null,
-          name: service.name,
-          qty: item.qty,
-          unitPrice,
-          subtotal: lineSubtotal(item.qty, unitPrice),
-          notes: item.notes ?? null,
-        });
-        continue;
-      }
-
-      const product = productById.get(item.productId as number);
-      if (!product) {
+      const service = serviceById.get(item.serviceId);
+      if (!service) {
         throw new ValidationError(
-          `Product ${item.productId} does not exist. Refresh the price list.`
+          `Service ${item.serviceId} does not exist. Refresh the price list.`
         );
       }
-      if (product.status !== 'ACTIVE') {
+      if (!service.isActive) {
         throw new ValidationError(
-          `Product "${product.name}" is ${product.status} and cannot be sold.`
-        );
-      }
-      if (!/^\d+$/.test(item.qty)) {
-        throw new ValidationError(
-          `"${product.name}" is an accessory sold in whole units, so qty must be a whole number ` +
-            `(got ${item.qty}).`
+          `Service "${service.name}" is INACTIVE and cannot be sold on a new nota.`
         );
       }
 
-      const unitPrice = String(product.price);
-      this.assertPriceMatches(item.unitPrice, unitPrice, product.name);
+      const unitPrice = String(service.price);
+      this.assertPriceMatches(item.unitPrice, unitPrice, service.name);
+
+      // KG is sold by weight; ITEM/COIN/SASET are counted, so a fraction is a typo.
+      if (service.unitType !== 'KG' && !/^\d+$/.test(item.qty)) {
+        throw new ValidationError(
+          `"${service.name}" is sold per ${service.unitType === 'COIN' ? 'coin' : 'piece'}, ` +
+            `so qty must be a whole number (got ${item.qty}).`
+        );
+      }
 
       lines.push({
-        serviceId: null,
-        productId: product.id,
-        name: product.name,
+        serviceId: service.id,
+        name: service.name,
         qty: item.qty,
         unitPrice,
         subtotal: lineSubtotal(item.qty, unitPrice),
         notes: item.notes ?? null,
+        tracksStock: service.tracksStock,
+        coinOut: service.coinOut,
       });
     }
 
     return lines;
   }
-
   private assertPriceMatches(declared: string | undefined, actual: string, name: string): void {
     if (declared === undefined) return;
 
@@ -547,7 +507,7 @@ export class PrismaOrderRepository implements OrderRepository {
   }
 
   /**
-   * Take the sold accessories off the shelf and record each movement.
+   * Take the sold stock-tracked ITEMs off the shelf and record each movement.
    *
    * Availability is read inside the transaction, so two cashiers selling the last
    * bar of soap at the same instant cannot both succeed on a count that was
@@ -563,27 +523,27 @@ export class PrismaOrderRepository implements OrderRepository {
     const names = new Map<number, string>();
 
     for (const line of lines) {
-      if (line.productId === null) continue;
-      needed.set(line.productId, (needed.get(line.productId) ?? 0) + Number(line.qty));
-      names.set(line.productId, line.name);
+      if (!line.tracksStock) continue;
+      needed.set(line.serviceId, (needed.get(line.serviceId) ?? 0) + Number(line.qty));
+      names.set(line.serviceId, line.name);
     }
 
     if (needed.size === 0) return;
 
-    const productIds = [...needed.keys()];
+    const serviceIds = [...needed.keys()];
     const stocks = await tx.branchStock.findMany({
-      where: { branchId: input.branchId, productId: { in: productIds } },
+      where: { branchId: input.branchId, serviceId: { in: serviceIds } },
     });
-    const stockByProduct = new Map(stocks.map((stock) => [stock.productId, stock]));
+    const stockByService = new Map(stocks.map((stock) => [stock.serviceId, stock]));
 
-    for (const productId of productIds) {
-      const quantity = needed.get(productId) ?? 0;
-      const stock = stockByProduct.get(productId);
+    for (const serviceId of serviceIds) {
+      const quantity = needed.get(serviceId) ?? 0;
+      const stock = stockByService.get(serviceId);
       const before = stock?.quantity ?? 0;
 
       if (quantity > before) {
         throw new ValidationError(
-          `Not enough "${names.get(productId)}" on this branch's shelf: ${before} left, ` +
+          `Not enough "${names.get(serviceId)}" on this branch's shelf: ${before} left, ` +
             `${quantity} requested.`
         );
       }
@@ -591,15 +551,15 @@ export class PrismaOrderRepository implements OrderRepository {
       const after = before - quantity;
 
       await tx.branchStock.upsert({
-        where: { branchId_productId: { branchId: input.branchId, productId } },
+        where: { branchId_serviceId: { branchId: input.branchId, serviceId } },
         update: { quantity: after },
-        create: { branchId: input.branchId, productId, quantity: after },
+        create: { branchId: input.branchId, serviceId, quantity: after },
       });
 
       await tx.stockMovement.create({
         data: {
           branchId: input.branchId,
-          productId,
+          serviceId,
           type: 'SALE',
           quantity: -quantity,
           quantityBefore: before,
@@ -609,6 +569,40 @@ export class PrismaOrderRepository implements OrderRepository {
         },
       });
     }
+  }
+
+  /**
+   * Append ONE auto-JUAL coin movement for the nota: the sum over its lines of
+   * `services.coin_out × qty` for coin-dispensing services. JUAL is
+   * system-generated — a client can never file one through the API. The
+   * movement is written in the same transaction as the nota, so coins can
+   * never leave the drawer without a nota that explains them.
+   */
+  private async recordCoinSale(
+    tx: Prisma.TransactionClient,
+    input: CreateOrderInput,
+    lines: ResolvedLine[],
+    orderId: number,
+    code: string
+  ): Promise<void> {
+    let coins = 0;
+    for (const line of lines) {
+      if (line.coinOut <= 0) continue;
+      coins += line.coinOut * Number(line.qty);
+    }
+
+    if (coins === 0) return;
+
+    await tx.coinMovement.create({
+      data: {
+        branchId: input.branchId,
+        type: 'JUAL',
+        quantity: -coins,
+        orderId,
+        actorId: input.createdById,
+        note: `Order ${code}`,
+      },
+    });
   }
 
   /**
@@ -703,13 +697,20 @@ export class PrismaOrderRepository implements OrderRepository {
           );
         }
 
+        const stockServiceIds = order.items.map((item) => item.serviceId);
+        const tracked = await tx.service.findMany({
+          where: { id: { in: stockServiceIds }, tracksStock: true },
+          select: { id: true },
+        });
+        const trackedIds = new Set(tracked.map((service) => service.id));
+
         for (const item of order.items) {
-          if (item.productId === null) continue;
+          if (!trackedIds.has(item.serviceId)) continue;
 
           const quantity = Number(item.qty);
           const stock = await tx.branchStock.findUnique({
             where: {
-              branchId_productId: { branchId: input.branchId, productId: item.productId },
+              branchId_serviceId: { branchId: input.branchId, serviceId: item.serviceId },
             },
           });
           const before = stock?.quantity ?? 0;
@@ -717,16 +718,16 @@ export class PrismaOrderRepository implements OrderRepository {
 
           await tx.branchStock.upsert({
             where: {
-              branchId_productId: { branchId: input.branchId, productId: item.productId },
+              branchId_serviceId: { branchId: input.branchId, serviceId: item.serviceId },
             },
             update: { quantity: after },
-            create: { branchId: input.branchId, productId: item.productId, quantity: after },
+            create: { branchId: input.branchId, serviceId: item.serviceId, quantity: after },
           });
 
           await tx.stockMovement.create({
             data: {
               branchId: input.branchId,
-              productId: item.productId,
+              serviceId: item.serviceId,
               type: 'ADJUSTMENT',
               quantity,
               quantityBefore: before,

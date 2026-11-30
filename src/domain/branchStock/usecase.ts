@@ -7,8 +7,9 @@
  *     branch, so an ALL-scoped caller that has not selected one gets a 400, not
  *     a consolidated number that would be the sum of things that are not the
  *     same thing.
- *  2. A product id from the URL must name a real, ACTIVE product. A retired
- *     product cannot be counted — stock that nobody can sell is a phantom.
+ *  2. A service id from the URL must name a real, ACTIVE, stock-tracked
+ *     service. A retired service cannot be counted, and a service that does not
+ *     track stock has no shelf to count.
  *  3. Re-submitting the quantity already on file is a SUCCESS with
  *     `changed: false`, and writes no movement row. It is not an error (the
  *     operator did nothing wrong) and not a zero-delta ledger row (which would
@@ -58,12 +59,12 @@ export class ListBranchStocksUsecase {
   }
 }
 
-/** Record a manual count for one product in one branch. */
+/** Record a manual count for one stock-tracked service in one branch. */
 export class SetBranchStockUsecase {
   constructor(private readonly repository: BranchStockRepository) {}
 
   async execute(
-    productId: number,
+    serviceId: number,
     payload: SetBranchStockPayload,
     scope: WriteScope,
     createdById?: number | null
@@ -71,14 +72,14 @@ export class SetBranchStockUsecase {
     // The branch comes from the session — never from the payload or the URL.
     const branchId = requireWriteBranchId(scope, 'recording a stock count');
 
-    const product = await this.repository.findActiveProduct(productId);
-    if (!product || product.status !== 'ACTIVE') {
-      throw new NotFoundError('Product');
+    const service = await this.repository.findStockTrackedService(serviceId);
+    if (!service || !service.isActive) {
+      throw new NotFoundError('Service');
     }
 
     const result = await this.repository.setQuantity({
       branchId,
-      productId,
+      serviceId,
       quantity: payload.quantity,
       note: payload.note,
       createdById: createdById ?? null,
@@ -95,9 +96,9 @@ export class ListStockMovementsUsecase {
   async execute(
     params: PaginationParams,
     scope: Record<string, unknown>,
-    productId?: number
+    serviceId?: number
   ): Promise<StockMovementListResult> {
     requireReadBranchId(scope);
-    return this.repository.listMovements(params, scope, productId);
+    return this.repository.listMovements(params, scope, serviceId);
   }
 }

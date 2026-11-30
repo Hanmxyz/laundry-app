@@ -113,7 +113,6 @@ export class CreateOrderUsecase {
       notes: payload.notes ?? null,
       items: payload.items.map((item) => ({
         serviceId: item.serviceId,
-        productId: item.productId,
         qty: item.qty,
         unitPrice: item.unitPrice,
         notes: item.notes,

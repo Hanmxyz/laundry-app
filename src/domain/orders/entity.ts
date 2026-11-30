@@ -15,13 +15,10 @@ export type OrderStatus = 'RECEIVED' | 'PROCESSING' | 'DONE' | 'PICKED_UP' | 'CA
 
 export type PaymentMethod = 'CASH' | 'QRIS';
 
-/** One line on a nota: a service (cucian) or a product (accessory sale). */
+/** One line on a nota — always a service (Wave 5: an ITEM-category service IS the accessory sale). */
 export interface OrderItemView {
   id: number;
-  /** Which catalogue the line came from. Derived, never sent by the client. */
-  kind: 'SERVICE' | 'PRODUCT';
-  serviceId: number | null;
-  productId: number | null;
+  serviceId: number;
   /** Snapshot of the catalogue name at order time. */
   name: string;
   qty: string;

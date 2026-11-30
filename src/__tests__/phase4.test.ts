@@ -14,7 +14,7 @@
  *   2. the counter cannot leak — a branch only ever reads and writes its own
  *      rows, and a stock matrix without a branch is refused outright.
  *
- * Fixtures are a private ROLE + two BRANCHES + two test PRODUCTS, all suffixed
+ * Fixtures are a private ROLE + two BRANCHES + two test ITEM SERVICES, all suffixed
  * with a per-run token and deleted again in `afterAll`, so the suite neither
  * depends on nor pollutes the seeded data.
  */
@@ -39,8 +39,8 @@ interface Fixtures {
   userA: number;
   userB: number;
   userTill: number;
-  product1: number;
-  product2: number;
+  service1: number;
+  service2: number;
 }
 
 const fx: Partial<Fixtures> = {};
@@ -61,7 +61,7 @@ beforeAll(async () => {
   });
   fx.roleStock = roleStock.id;
 
-  for (const menu of ['branchStock', 'stockMovements', 'products'] as const) {
+  for (const menu of ['branchStock', 'stockMovements'] as const) {
     await prisma.roleMenuGrant.create({
       data: {
         roleId: roleStock.id,
@@ -109,41 +109,45 @@ beforeAll(async () => {
   fx.userB = (await mkUser('stockb', roleStock.id, branchB.id)).id;
   fx.userTill = (await mkUser('till', roleTill.id, branchA.id)).id;
 
-  // ── products ─────────────────────────────────────────────────────────────
-  // Test products, not the seeded accessories: the suite must be able to count
-  // without touching rows a human may have counted by hand.
-  const p1 = await prisma.product.create({
+  // ── item services ─────────────────────────────────────────────────────────
+  // Test stock-tracked services, not the seeded accessories: the suite must be
+  // able to count without touching rows a human may have counted by hand.
+  const p1 = await prisma.service.create({
     data: {
       code: `P4-P1-${RUNU}`,
       name: `Phase4 Sabun ${RUN}`,
-      unit: 'pcs',
+      unitType: 'SASET',
+      category: 'ITEM',
       price: '1000.00',
+      tracksStock: true,
       minStock: 5,
-      status: 'ACTIVE',
+      isActive: true,
     },
   });
-  const p2 = await prisma.product.create({
+  const p2 = await prisma.service.create({
     data: {
       code: `P4-P2-${RUNU}`,
       name: `Phase4 Downy ${RUN}`,
-      unit: 'pcs',
+      unitType: 'SASET',
+      category: 'ITEM',
       price: '1500.00',
+      tracksStock: true,
       minStock: 5,
-      status: 'ACTIVE',
+      isActive: true,
     },
   });
-  fx.product1 = p1.id;
-  fx.product2 = p2.id;
+  fx.service1 = p1.id;
+  fx.service2 = p2.id;
 }, 60_000);
 
 afterAll(async () => {
-  const productIds = [fx.product1, fx.product2].filter((id): id is number => typeof id === 'number');
+  const serviceIds = [fx.service1, fx.service2].filter((id): id is number => typeof id === 'number');
 
-  // Children before parents: both stock tables reference the product with
+  // Children before parents: both stock tables reference the service with
   // ON DELETE RESTRICT, which is exactly the guard we want in production.
-  await prisma.stockMovement.deleteMany({ where: { productId: { in: productIds } } });
-  await prisma.branchStock.deleteMany({ where: { productId: { in: productIds } } });
-  await prisma.product.deleteMany({ where: { code: { contains: RUNU } } });
+  await prisma.stockMovement.deleteMany({ where: { serviceId: { in: serviceIds } } });
+  await prisma.branchStock.deleteMany({ where: { serviceId: { in: serviceIds } } });
+  await prisma.service.deleteMany({ where: { code: { contains: RUNU } } });
 
   await prisma.user.deleteMany({ where: { email: { contains: RUN } } });
 
@@ -159,7 +163,7 @@ afterAll(async () => {
 // 1. The matrix
 // ────────────────────────────────────────────────────────────────────────────
 describe('GET /api/branch-stocks', () => {
-  it('lists EVERY active product, with uncounted ones present as quantity 0', async () => {
+  it('lists EVERY active stock-tracked service, with uncounted ones present as quantity 0', async () => {
     const token = await loginToken(email('stocka'));
 
     const res = await request(app)
@@ -168,14 +172,14 @@ describe('GET /api/branch-stocks', () => {
 
     expect(res.status).toBe(200);
 
-    const rows = res.body.data as { productId: number; quantity: number; hasCount: boolean }[];
-    const activeProducts = await prisma.product.count({ where: { status: 'ACTIVE' } });
+    const rows = res.body.data as { serviceId: number; quantity: number; hasCount: boolean }[];
+    const activeItems = await prisma.service.count({ where: { isActive: true, tracksStock: true } });
 
     // The pair is materialised, not omitted: a branch must be able to tell
     // "we hold none" from "nobody counted this yet".
-    expect(rows.length).toBe(activeProducts);
+    expect(rows.length).toBe(activeItems);
 
-    const p1 = rows.find((r) => r.productId === fx.product1);
+    const p1 = rows.find((r) => r.serviceId === fx.service1);
     expect(p1).toBeDefined();
     expect(p1?.quantity).toBe(0);
     expect(p1?.hasCount).toBe(false);
@@ -188,8 +192,8 @@ describe('GET /api/branch-stocks', () => {
       .get('/api/branch-stocks')
       .set('Authorization', `Bearer ${token}`);
 
-    const p1 = (res.body.data as { productId: number; price: unknown }[]).find(
-      (r) => r.productId === fx.product1
+    const p1 = (res.body.data as { serviceId: number; price: unknown }[]).find(
+      (r) => r.serviceId === fx.service1
     );
     expect(typeof p1?.price).toBe('string');
   }, 30_000);
@@ -220,12 +224,12 @@ describe('GET /api/branch-stocks', () => {
 // ────────────────────────────────────────────────────────────────────────────
 // 2. Recording a count
 // ────────────────────────────────────────────────────────────────────────────
-describe('PUT /api/branch-stocks/:productId', () => {
+describe('PUT /api/branch-stocks/:serviceId', () => {
   it('records a first count as an OPENING movement', async () => {
     const token = await loginToken(email('stocka'));
 
     const res = await request(app)
-      .put(`/api/branch-stocks/${fx.product1}`)
+      .put(`/api/branch-stocks/${fx.service1}`)
       .set('Authorization', `Bearer ${token}`)
       .send({ quantity: 149, note: 'Opening count, shift 1' });
 
@@ -245,7 +249,7 @@ describe('PUT /api/branch-stocks/:productId', () => {
     const token = await loginToken(email('stocka'));
 
     const res = await request(app)
-      .put(`/api/branch-stocks/${fx.product1}`)
+      .put(`/api/branch-stocks/${fx.service1}`)
       .set('Authorization', `Bearer ${token}`)
       .send({ quantity: 129, note: '20 sold, recounted' });
 
@@ -264,11 +268,11 @@ describe('PUT /api/branch-stocks/:productId', () => {
     const token = await loginToken(email('stocka'));
 
     const before = await prisma.stockMovement.count({
-      where: { branchId: fx.branchA, productId: fx.product1 },
+      where: { branchId: fx.branchA, serviceId: fx.service1 },
     });
 
     const res = await request(app)
-      .put(`/api/branch-stocks/${fx.product1}`)
+      .put(`/api/branch-stocks/${fx.service1}`)
       .set('Authorization', `Bearer ${token}`)
       .send({ quantity: 129 });
 
@@ -279,7 +283,7 @@ describe('PUT /api/branch-stocks/:productId', () => {
     // The decisive assertion: no zero-delta row. A movement claiming 0 change
     // would be a lie about the shelf.
     const after = await prisma.stockMovement.count({
-      where: { branchId: fx.branchA, productId: fx.product1 },
+      where: { branchId: fx.branchA, serviceId: fx.service1 },
     });
     expect(after).toBe(before);
   }, 30_000);
@@ -288,7 +292,7 @@ describe('PUT /api/branch-stocks/:productId', () => {
     const token = await loginToken(email('stocka'));
 
     const res = await request(app)
-      .put(`/api/branch-stocks/${fx.product1}`)
+      .put(`/api/branch-stocks/${fx.service1}`)
       .set('Authorization', `Bearer ${token}`)
       .send({ quantity: -5 });
 
@@ -299,7 +303,7 @@ describe('PUT /api/branch-stocks/:productId', () => {
     const token = await loginToken(email('stocka'));
 
     const res = await request(app)
-      .put(`/api/branch-stocks/${fx.product1}`)
+      .put(`/api/branch-stocks/${fx.service1}`)
       .set('Authorization', `Bearer ${token}`)
       .send({ quantity: 10, branchId: fx.branchB });
 
@@ -308,12 +312,12 @@ describe('PUT /api/branch-stocks/:productId', () => {
 
     // Nothing landed in the other branch.
     const foreign = await prisma.branchStock.findUnique({
-      where: { branchId_productId: { branchId: fx.branchB as number, productId: fx.product1 as number } },
+      where: { branchId_serviceId: { branchId: fx.branchB as number, serviceId: fx.service1 as number } },
     });
     expect(foreign).toBeNull();
   }, 30_000);
 
-  it('returns 404 for a product that does not exist', async () => {
+  it('returns 404 for a service that does not exist', async () => {
     const token = await loginToken(email('stocka'));
 
     const res = await request(app)
@@ -328,7 +332,7 @@ describe('PUT /api/branch-stocks/:productId', () => {
     const token = await loginToken(email('till'));
 
     const res = await request(app)
-      .put(`/api/branch-stocks/${fx.product2}`)
+      .put(`/api/branch-stocks/${fx.service2}`)
       .set('Authorization', `Bearer ${token}`)
       .send({ quantity: 50 });
 
@@ -351,7 +355,7 @@ describe('PUT /api/branch-stocks/:productId', () => {
 // 3. Tenant isolation
 // ────────────────────────────────────────────────────────────────────────────
 describe('stock is branch-isolated', () => {
-  it('keeps branch B counters at 0 for products branch A has counted', async () => {
+  it('keeps branch B counters at 0 for services branch A has counted', async () => {
     const token = await loginToken(email('stockb'));
 
     const res = await request(app)
@@ -360,8 +364,8 @@ describe('stock is branch-isolated', () => {
 
     expect(res.status).toBe(200);
 
-    const p1 = (res.body.data as { productId: number; quantity: number; hasCount: boolean }[]).find(
-      (r) => r.productId === fx.product1
+    const p1 = (res.body.data as { serviceId: number; quantity: number; hasCount: boolean }[]).find(
+      (r) => r.serviceId === fx.service1
     );
     expect(p1?.quantity).toBe(0);
     expect(p1?.hasCount).toBe(false);
@@ -373,7 +377,7 @@ describe('stock is branch-isolated', () => {
 
     // Give branch B one movement of its own so an empty list cannot pass by luck.
     await request(app)
-      .put(`/api/branch-stocks/${fx.product2}`)
+      .put(`/api/branch-stocks/${fx.service2}`)
       .set('Authorization', `Bearer ${tokenB}`)
       .send({ quantity: 7 });
 
@@ -395,9 +399,9 @@ describe('stock is branch-isolated', () => {
     for (const id of branchIdsB) expect(id).toBe(fx.branchB);
 
     expect(branchIdsB.size).toBeGreaterThan(0);
-    // Branch B's history must not contain branch A's OPENING row for product 1.
-    const leaked = (resB.body.data as { productId: number }[]).some(
-      (r) => r.productId === fx.product1
+    // Branch B's history must not contain branch A's OPENING row for service 1.
+    const leaked = (resB.body.data as { serviceId: number }[]).some(
+      (r) => r.serviceId === fx.service1
     );
     expect(leaked).toBe(false);
   }, 30_000);
@@ -424,11 +428,11 @@ describe('the ledger arithmetic holds for every row', () => {
 
   it('reconciles the counter against its own history', async () => {
     const counter = await prisma.branchStock.findUnique({
-      where: { branchId_productId: { branchId: fx.branchA as number, productId: fx.product1 as number } },
+      where: { branchId_serviceId: { branchId: fx.branchA as number, serviceId: fx.service1 as number } },
     });
 
     const movement = await prisma.stockMovement.findFirst({
-      where: { branchId: fx.branchA, productId: fx.product1 },
+      where: { branchId: fx.branchA, serviceId: fx.service1 },
       orderBy: { id: 'desc' },
     });
 

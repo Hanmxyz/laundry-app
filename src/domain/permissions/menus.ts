@@ -43,7 +43,6 @@ export const MENU_KEYS = [
   // Master data
   'customers',
   'services',
-  'products',
   'employees',
   'units',
   'categories',
@@ -57,6 +56,7 @@ export const MENU_KEYS = [
   'expenses',
   'voidRequests',
   'shiftClosures',
+  'coinMovements',
   // Central office monitoring
   'reports',
   'monitor',

@@ -88,33 +88,20 @@ const isoDateTime = z
   .refine((value) => !Number.isNaN(Date.parse(value)), 'must be an ISO-8601 date-time');
 
 /**
- * One line. EITHER `serviceId` (cucian) OR `productId` (accessory), never both
- * and never neither — the same rule the database enforces.
+ * One line: ALWAYS a service (Wave 5: an ITEM-category service IS the accessory
+ * sale — the products table is gone).
  *
  * `unitPrice` is optional and, when present, must MATCH the catalogue. It exists
  * so a stale price list on the device is caught instead of silently overridden.
  */
 const orderItemInput = z
   .object({
-    serviceId: z.number().int().positive().optional(),
-    productId: z.number().int().positive().optional(),
+    serviceId: z.number().int().positive(),
     qty: quantity,
     unitPrice: money.optional(),
     notes: z.string().trim().max(255).optional(),
   })
-  .strict()
-  .superRefine((item, ctx) => {
-    const hasService = item.serviceId !== undefined;
-    const hasProduct = item.productId !== undefined;
-
-    if (hasService === hasProduct) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['serviceId'],
-        message: 'send exactly one of serviceId (cucian) or productId (accessory), not both and not neither',
-      });
-    }
-  });
+  .strict();
 
 /**
  * One payment as it arrives with the nota, or later on its own.

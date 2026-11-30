@@ -1,6 +1,6 @@
 /**
  * Seeder — roles, branches, users and the Phase 3A global catalogue
- * (units, categories, services, products). Idempotent.
+ * (units, categories, services incl. stock-tracked ITEM services). Idempotent.
  *
  * Run:   npm run db:seed      (tsx src/seed.ts)
  *
@@ -153,7 +153,7 @@ async function ensureUser(params: {
 
 
 // ── Phase 3A — global catalogue master data ─────────────────────────────────
-// Units, categories, services and products are GLOBAL tables (no branch_id) and
+// Units, categories and services are GLOBAL tables (no branch_id) and
 // every price is set by the central office. Each block upserts on `code`, so a
 // re-run reconciles drifted values instead of duplicating rows.
 
@@ -260,30 +260,41 @@ const SERVICES: SeedService[] = [
   },
 ];
 
-interface SeedProduct {
+interface SeedItemService {
   code: string;
   name: string;
-  unit: string;
   price: string;
-  cost: string;
   minStock: number;
+  description: string;
 }
 
 /**
- * The central accessory catalogue. `stock` is NOT seeded as a writable value:
- * every product starts at the column default (0), because the counter may only
- * move through the stock ledger (Phase 4).
+ * The counter accessories (soap/softener/plastic bags). Wave 5: these are no
+ * longer a separate product catalogue — they are SERVICES with category ITEM
+ * and `tracksStock: true`, so a sale moves stock through the order module and
+ * the branch's shelf count lives in `branch_stocks` keyed by service id.
  */
-const PRODUCTS: SeedProduct[] = [
-  { code: 'ACC-SABUN', name: 'Sabun', unit: 'pcs', price: '1000.00', cost: '800.00', minStock: 10 },
-  { code: 'ACC-DOWNY', name: 'Downy', unit: 'pcs', price: '1000.00', cost: '800.00', minStock: 10 },
+const ITEM_SERVICES: SeedItemService[] = [
+  {
+    code: 'ACC-SABUN',
+    name: 'Sabun',
+    price: '1000.00',
+    minStock: 10,
+    description: 'Laundry soap sachet, sold at the counter',
+  },
+  {
+    code: 'ACC-DOWNY',
+    name: 'Downy',
+    price: '1000.00',
+    minStock: 10,
+    description: 'Fabric softener sachet, sold at the counter',
+  },
   {
     code: 'ACC-KRESEK',
     name: 'Kresek',
-    unit: 'pcs',
     price: '2000.00',
-    cost: '1500.00',
     minStock: 20,
+    description: 'Plastic bag, sold at the counter',
   },
 ];
 
@@ -354,38 +365,40 @@ async function seedServices(): Promise<number> {
   return SERVICES.length;
 }
 
-async function seedProducts(): Promise<number> {
-  console.log('\n-- Products (central catalogue, stock 0) --');
-  for (const product of PRODUCTS) {
-    await prisma.product.upsert({
-      where: { code: product.code },
-      // NO `stock` on update: the counter is owned by the stock ledger, and a
-      // re-run must never reset it.
+async function seedItemServices(): Promise<number> {
+  console.log('\n-- Item services (stock-tracked accessories) --');
+  for (const item of ITEM_SERVICES) {
+    await prisma.service.upsert({
+      where: { code: item.code },
+      // Prices and thresholds are reconciled on re-run: the central office owns
+      // them. `tracksStock` is a design flag and is also reconciled.
       update: {
-        name: product.name,
-        unit: product.unit,
-        price: product.price,
-        cost: product.cost,
-        minStock: product.minStock,
+        name: item.name,
+        unitType: 'SASET',
+        category: 'ITEM',
+        price: item.price,
+        tracksStock: true,
+        minStock: item.minStock,
+        description: item.description,
       },
       create: {
-        code: product.code,
-        name: product.name,
-        unit: product.unit,
-        price: product.price,
-        cost: product.cost,
-        stock: 0,
-        minStock: product.minStock,
-        status: 'ACTIVE',
+        code: item.code,
+        name: item.name,
+        unitType: 'SASET',
+        category: 'ITEM',
+        price: item.price,
+        tracksStock: true,
+        minStock: item.minStock,
+        description: item.description,
+        isActive: true,
       },
     });
     console.log(
-      `  product ${product.code.padEnd(12)} ${product.name.padEnd(10)} ` +
-        `${product.unit.padEnd(5)} price=${product.price} cost=${product.cost} minStock=${product.minStock}`
+      `  item ${item.code.padEnd(12)} ${item.name.padEnd(10)} price=${item.price} minStock=${item.minStock}`
     );
   }
-  console.log(`  products: ${PRODUCTS.length} (all start at stock 0)`);
-  return PRODUCTS.length;
+  console.log(`  item services: ${ITEM_SERVICES.length} (category ITEM, tracksStock=true)`);
+  return ITEM_SERVICES.length;
 }
 
 // ── Phase 3B — branch-owned master data ─────────────────────────────────────
@@ -549,7 +562,7 @@ async function seedEmployees(branchIds: Map<string, number>): Promise<number> {
 }
 
 /**
- * Opening shelf counts per branch, keyed by product code.
+ * Opening shelf counts per branch, keyed by service code.
  *
  * Taken from the handwritten shift sheet's `Stok` column. Istiqomah uses the
  * sheet's real figures; Paiton gets a plausible first count so both branches have
@@ -582,16 +595,16 @@ async function seedBranchStocks(branchIds: Map<string, number>): Promise<number>
 
     const shown: string[] = [];
 
-    for (const [productCode, quantity] of Object.entries(counts)) {
-      const product = await prisma.product.findUnique({ where: { code: productCode } });
-      if (!product) throw new Error(`Product ${productCode} was not seeded`);
+    for (const [serviceCode, quantity] of Object.entries(counts)) {
+      const service = await prisma.service.findUnique({ where: { code: serviceCode } });
+      if (!service) throw new Error(`Service ${serviceCode} was not seeded`);
 
       const existing = await prisma.branchStock.findUnique({
-        where: { branchId_productId: { branchId, productId: product.id } },
+        where: { branchId_serviceId: { branchId, serviceId: service.id } },
       });
 
       if (existing) {
-        shown.push(`${productCode}=${existing.quantity} (kept)`);
+        shown.push(`${serviceCode}=${existing.quantity} (kept)`);
         continue;
       }
 
@@ -599,14 +612,14 @@ async function seedBranchStocks(branchIds: Map<string, number>): Promise<number>
       // exactly the kind of number nobody can audit.
       await prisma.$transaction(async (tx) => {
         await tx.branchStock.create({
-          data: { branchId, productId: product.id, quantity },
+          data: { branchId, serviceId: service.id, quantity },
         });
 
         if (quantity > 0) {
           await tx.stockMovement.create({
             data: {
               branchId,
-              productId: product.id,
+              serviceId: service.id,
               type: 'OPENING',
               quantity,
               quantityBefore: 0,
@@ -618,7 +631,7 @@ async function seedBranchStocks(branchIds: Map<string, number>): Promise<number>
       });
 
       created += 1;
-      shown.push(`${productCode}=${quantity}`);
+      shown.push(`${serviceCode}=${quantity}`);
     }
 
     console.log(`  ${branchCode.padEnd(14)} ${shown.join(', ')}`);
@@ -639,7 +652,7 @@ async function main(): Promise<void> {
   await seedUnits();
   await seedCategories();
   await seedServices();
-  await seedProducts();
+  await seedItemServices();
 
   // Phase 3B: branch-owned master data. Seeded AFTER branches exist (they need
   // real branch ids) and only for the operating shops.

@@ -13,7 +13,7 @@ import {
 
 export interface SetQuantityInput {
   branchId: number;
-  productId: number;
+  serviceId: number;
   /** ABSOLUTE quantity on the shelf, never a delta. */
   quantity: number;
   note?: string;
@@ -23,9 +23,9 @@ export interface SetQuantityInput {
 
 export interface BranchStockRepository {
   /**
-   * Every ACTIVE product against one branch's counter.
+   * Every ACTIVE stock-tracked service against one branch's counter.
    *
-   * Products with no `branch_stocks` row are returned with `quantity: 0` and
+   * Services with no `branch_stocks` row are returned with `quantity: 0` and
    * `hasCount: false` — the pair is never omitted, otherwise a branch could not
    * tell "we hold none" from "nobody has ever counted this".
    */
@@ -42,15 +42,19 @@ export interface BranchStockRepository {
   setQuantity(input: SetQuantityInput): Promise<SetStockResult>;
 
   /** One cell, for the response after a write. */
-  findView(branchId: number, productId: number): Promise<BranchStockView | null>;
+  findView(branchId: number, serviceId: number): Promise<BranchStockView | null>;
 
   /** Scoped movement history, newest first. */
   listMovements(
     params: PaginationParams,
     scope: Record<string, unknown>,
-    productId?: number
+    serviceId?: number
   ): Promise<StockMovementListResult>;
 
-  /** A product id from the URL must be a real, ACTIVE product — checked before writing. */
-  findActiveProduct(productId: number): Promise<{ id: number; status: string } | null>;
+  /**
+   * A service id from the URL must be a real, ACTIVE, stock-tracked service —
+   * checked before writing. A non-stock service cannot be counted: its shelf
+   * presence is "always available", so a count would describe nothing.
+   */
+  findStockTrackedService(serviceId: number): Promise<{ id: number; isActive: boolean } | null>;
 }
