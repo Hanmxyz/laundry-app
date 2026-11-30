@@ -11,9 +11,10 @@
  */
 import { NotFoundError, ValidationError, ConflictError } from '../../config/errors';
 import { PaginationParams } from '../../utils/pagination';
+import { jakartaBusinessDate, jakartaMinutesOfDay } from '../shared/jakarta';
 import { compareMoney, sumMoney, subtractMoney } from '../shared/money';
 import { requireWriteBranchId, WriteScope } from '../shared/tenant';
-import { jakartaBusinessDate } from '../shifts/usecase';
+import { shiftTemplateRepository } from '../../data/db/shiftTemplateRepository';
 import { OrderListResult, OrderStatus, OrderView, ReceiptView } from './entity';
 import {
   ApplyPaymentInput,
@@ -89,6 +90,20 @@ export class CreateOrderUsecase {
       );
     }
 
+    // Resolve the shift template server-side: the ACTIVE template whose
+    // [start_time, end_time) window contains the current Jakarta wall-clock
+    // time. Overlap between ACTIVE templates is forbidden by the CRUD layer,
+    // so at most one row matches.
+    const minutes = jakartaMinutesOfDay(now);
+    const covering = await shiftTemplateRepository.findActiveCovering(branchId, minutes);
+    if (covering.length === 0) {
+      throw new ConflictError(
+        'No shift covers the current time in this branch. Define a shift template whose window ' +
+          'includes now, or activate an existing one.'
+      );
+    }
+    const shiftId = covering[0].id;
+
     const input: CreateOrderInput = {
       branchId,
       customerId: payload.customerId ?? null,
@@ -110,6 +125,7 @@ export class CreateOrderUsecase {
         reference: payment.reference,
       })),
       businessDate: jakartaBusinessDate(now),
+      shiftId,
       createdById: actorId,
     };
 
@@ -128,6 +144,17 @@ export class ApplyPaymentUsecase {
   ): Promise<OrderView> {
     const branchId = requireWriteBranchId(scope, 'recording a payment');
 
+    // A payment is stamped with the shift template whose window contains now,
+    // exactly like order creation.
+    const minutes = jakartaMinutesOfDay(new Date());
+    const covering = await shiftTemplateRepository.findActiveCovering(branchId, minutes);
+    if (covering.length === 0) {
+      throw new ConflictError(
+        'No shift covers the current time in this branch. A payment cannot be recorded outside ' +
+          'every shift window.'
+      );
+    }
+
     const input: ApplyPaymentInput = {
       branchId,
       orderId,
@@ -135,6 +162,7 @@ export class ApplyPaymentUsecase {
       amount: payload.amount,
       tenderedAmount: payload.tenderedAmount,
       reference: payload.reference,
+      shiftId: covering[0].id,
       receivedById: actorId,
     };
 

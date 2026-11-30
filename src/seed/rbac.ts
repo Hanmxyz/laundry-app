@@ -109,7 +109,7 @@ export const RBAC_MATRIX: readonly RoleGrantMatrix[] = [
       orders: { canCreate: true, canUpdate: true },
       payments: { canCreate: true },
       receivables: { canCreate: true, canUpdate: true },
-      shifts: { canCreate: true, canUpdate: true },
+      shiftTemplates: { canCreate: true, canUpdate: true },
       expenses: { canCreate: true, canUpdate: true },
       stockMovements: { canCreate: true },
       // The branch counts its own shelf: manual stock is a branch action. Every
@@ -125,7 +125,7 @@ export const RBAC_MATRIX: readonly RoleGrantMatrix[] = [
       ['products', { canRead: true }],
       ['orders', { canRead: true, canCreate: true, canUpdate: true }],
       ['payments', { canRead: true, canCreate: true }],
-      ['shifts', { canRead: true, canCreate: true, canUpdate: true }],
+      ['shiftTemplates', { canRead: true }],
       ['receivables', { canRead: true }],
       // Reads the shelf so it knows whether an accessory can still be sold; a
       // sale moves stock through the order module, never by editing the count.

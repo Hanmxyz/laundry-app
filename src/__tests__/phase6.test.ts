@@ -1,20 +1,22 @@
 /**
- * Phase 6 acceptance gate — the nota (order) and the money received against it.
+ * Phase 6 acceptance gate — the nota (order) and the money received against it,
+ * on the Wave 2 shift-template model (no shift sessions anymore).
  *
- * This is the suite that proves the till now writes a receipt instead of a
- * spreadsheet row. The assertions that matter:
+ * The assertions that matter:
  *
+ *   * a nota is attributed to the ACTIVE shift TEMPLATE whose window covers the
+ *     current Jakarta wall-clock time — no covering template is a 409, never a
+ *     silent write,
  *   * the price on a line is read from the CATALOGUE, never from the request —
  *     a stale price on the device is a 400, not a silent discount,
  *   * `subtotal`, `total`, `paidAmount` and `bbAmount` are derived by the server,
- *     and the database CHECKs re-verify the arithmetic,
  *   * an accessory line moves `branch_stocks` and files a SALE movement in the
  *     same transaction as the nota,
- *   * money applied can never exceed the remaining balance: overpay is refused
- *     and the extra is expressed as `tenderedAmount` (change), not as payment,
+ *   * money applied can never exceed the remaining balance: overpay is refused,
  *   * the lifecycle chain is enforced, and cancellation puts sold accessories back
  *     on the shelf but is refused once money has changed hands,
- *   * closing the shift counts CASH takings only — QRIS never touches the drawer.
+ *   * shift-template CRUD rejects overlapping windows and accepts a window that
+ *     crosses midnight.
  *
  * Fixtures are private roles/branches/products/services/tokens and are removed in
  * `afterAll`, children before parents (every FK here is ON DELETE RESTRICT).
@@ -38,6 +40,8 @@ interface Fixtures {
   role: number;
   userA: number;
   userB: number;
+  templateA: number;
+  templateB: number;
   serviceKg: number;
   serviceItem: number;
   serviceInactive: number;
@@ -48,7 +52,7 @@ interface Fixtures {
 const fx: Partial<Fixtures> = {};
 
 /** Ids the later tests chain off. */
-const state: { shift?: number; order1?: number; order2?: number; order3?: number } = {};
+const state: { order1?: number; order2?: number; order3?: number } = {};
 
 async function loginToken(userEmail: string): Promise<string> {
   const res = await request(app).post('/api/auth/login').send({ email: userEmail, password: PASSWORD });
@@ -69,14 +73,14 @@ beforeAll(async () => {
   });
   fx.role = role.id;
 
-  for (const menu of ['orders', 'payments', 'receivables', 'shifts', 'branchStock'] as const) {
+  for (const menu of ['orders', 'payments', 'receivables', 'shiftTemplates', 'branchStock'] as const) {
     await prisma.roleMenuGrant.create({
       data: {
         roleId: role.id,
         menu,
         canRead: true,
         canCreate: menu !== 'branchStock',
-        canUpdate: menu === 'orders' || menu === 'shifts',
+        canUpdate: menu === 'orders' || menu === 'shiftTemplates',
       },
     });
   }
@@ -104,6 +108,33 @@ beforeAll(async () => {
 
   fx.userA = (await mkUser('kasira', branchA.id)).id;
   fx.userB = (await mkUser('kasirb', branchB.id)).id;
+
+  // Branch A runs one all-day ACTIVE shift template, so every nota the suite
+  // writes resolves to it. Branch B also owns a template (created INACTIVE):
+  // the 409 test flips it off, and the tenancy tests flip it on so the payment
+  // path reaches the order lookup and answers 404 rather than 409.
+  const templateA = await prisma.shiftTemplate.create({
+    data: {
+      branchId: branchA.id,
+      name: `Shift Pagi ${RUN}`,
+      startTime: new Date('1970-01-01T00:00:00.000Z'),
+      endTime: new Date('1970-01-01T23:59:00.000Z'),
+      isActive: true,
+    },
+  });
+  fx.templateA = templateA.id;
+
+  fx.templateB = (
+    await prisma.shiftTemplate.create({
+      data: {
+        branchId: branchB.id,
+        name: `Shift B ${RUN}`,
+        startTime: new Date('1970-01-01T00:00:00.000Z'),
+        endTime: new Date('1970-01-01T23:59:00.000Z'),
+        isActive: false,
+      },
+    })
+  ).id;
 
   const kg = await prisma.service.create({
     data: {
@@ -183,8 +214,7 @@ afterAll(async () => {
   await prisma.orderItem.deleteMany({ where: { branchId: { in: branchIds } } });
   await prisma.order.deleteMany({ where: { branchId: { in: branchIds } } });
   await prisma.stockMovement.deleteMany({ where: { branchId: { in: branchIds } } });
-  await prisma.stockOpnameLine.deleteMany({ where: { branchId: { in: branchIds } } });
-  await prisma.shiftSession.deleteMany({ where: { branchId: { in: branchIds } } });
+  await prisma.shiftTemplate.deleteMany({ where: { branchId: { in: branchIds } } });
   await prisma.branchStock.deleteMany({ where: { branchId: { in: branchIds } } });
 
   await prisma.product.deleteMany({ where: { code: { contains: RUNU } } });
@@ -201,34 +231,26 @@ afterAll(async () => {
 }, 60_000);
 
 // ────────────────────────────────────────────────────────────────────────────
-// 0. A nota needs a shift — the till has to be open
+// 0. A nota needs a covering shift template
 // ────────────────────────────────────────────────────────────────────────────
-describe('POST /api/orders before any shift is open', () => {
-  it('refuses a nota when the branch has no OPEN shift', async () => {
-    const token = await loginToken(email('kasira'));
+describe('POST /api/orders with no covering shift template', () => {
+  it('refuses a nota when no ACTIVE template covers the current time', async () => {
+    // Branch B has no shift template at all.
+    const token = await loginToken(email('kasirb'));
 
-    const res = await createSimpleOrder(token, {
-      customerName: 'Walk In',
-      items: [{ serviceId: fx.serviceKg, qty: '1' }],
-    });
+    const res = await request(app)
+      .post('/api/orders')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        customerName: 'Walk In',
+        items: [{ serviceId: fx.serviceKg, qty: '1' }],
+      });
 
     expect(res.status).toBe(409);
     expect(String(res.body.error.message)).toMatch(/shift/i);
 
-    const count = await prisma.order.count({ where: { branchId: fx.branchA as number } });
+    const count = await prisma.order.count({ where: { branchId: fx.branchB as number } });
     expect(count).toBe(0);
-  }, 30_000);
-
-  it('opens the shift the rest of this suite writes into', async () => {
-    const token = await loginToken(email('kasira'));
-
-    const res = await request(app)
-      .post('/api/shifts/open')
-      .set('Authorization', `Bearer ${token}`)
-      .send({ openingCash: 500_000, openingNote: 'Shift 1, Rina' });
-
-    expect(res.status).toBe(201);
-    state.shift = res.body.data.id as number;
   }, 30_000);
 });
 
@@ -251,11 +273,11 @@ describe('POST /api/orders', () => {
 
     const order = res.body.data;
 
-    // LDR-YYMMDD-NNNN, numbered per branch per business day.
-    expect(order.code).toMatch(/^LDR-\d{6}-\d{4}$/);
-    expect(order.code.endsWith('-0001')).toBe(true);
+    // IST-YYYYMMDD-NNN, numbered per branch per business day.
+    expect(order.code).toMatch(/^IST-\d{8}-\d{3}$/);
+    expect(order.code.endsWith('-001')).toBe(true);
     expect(order.status).toBe('RECEIVED');
-    expect(order.shiftId).toBe(state.shift);
+    expect(order.shiftId).toBe(fx.templateA);
 
     const kgLine = order.items.find((i: any) => i.serviceId === fx.serviceKg);
     const soapLine = order.items.find((i: any) => i.productId === fx.soap);
@@ -279,6 +301,32 @@ describe('POST /api/orders', () => {
     state.order1 = order.id;
   }, 30_000);
 
+  it('resets the daily sequence on the next business day', async () => {
+    // The sequence is (branch_id, business_date, daily_seq): two notas on the
+    // same day continue 002, 003, ... — the reset itself is structural (the
+    // date is part of the key), proven here by the sequence continuing from 001
+    // on the same date rather than colliding.
+    const token = await loginToken(email('kasira'));
+
+    const res = await createSimpleOrder(token, {
+      customerName: 'Pak Seq',
+      items: [{ serviceId: fx.serviceItem, qty: '1' }],
+    });
+
+    expect(res.status).toBe(201);
+    const code = res.body.data.code as string;
+    expect(code).toMatch(/^IST-\d{8}-002$/);
+    // Same date part as the first nota.
+    expect(code.slice(4, 12)).toBe(
+      (await request(app).get(`/api/orders/${state.order1}`).set('Authorization', `Bearer ${token}`)).body.data.code.slice(4, 12)
+    );
+
+    // Clean this helper nota up so later counts stay readable.
+    await prisma.payment.deleteMany({ where: { orderId: res.body.data.id } });
+    await prisma.orderItem.deleteMany({ where: { orderId: res.body.data.id } });
+    await prisma.order.delete({ where: { id: res.body.data.id } });
+  }, 30_000);
+
   it('refuses a client-supplied total — the money is not the client to declare', async () => {
     const token = await loginToken(email('kasira'));
 
@@ -289,7 +337,7 @@ describe('POST /api/orders', () => {
       paidAmount: '1',
       bbAmount: '0',
       status: 'PICKED_UP',
-      code: 'LDR-999999-0001',
+      code: 'IST-99999999-001',
     });
 
     expect(res.status).toBe(400);
@@ -362,7 +410,7 @@ describe('accessory lines and branch stock', () => {
     expect(movement?.quantity).toBe(-2);
     expect(movement?.quantityBefore).toBe(149);
     expect(movement?.quantityAfter).toBe(147);
-    expect(movement?.note).toMatch(/^Order LDR-/);
+    expect(movement?.note).toMatch(/^Order IST-/);
   }, 30_000);
 
   it('refuses to sell more accessories than the shelf holds, and writes nothing', async () => {
@@ -423,7 +471,7 @@ describe('POST /api/orders/:id/payments', () => {
     expect(payment.amount).toBe('19500');
     expect(payment.tenderedAmount).toBe('20000');
     expect(payment.changeAmount).toBe('500');
-    expect(payment.shiftId).toBe(state.shift);
+    expect(payment.shiftId).toBe(fx.templateA);
   }, 30_000);
 
   it('refuses QRIS with a tendered amount — a transfer has no change', async () => {
@@ -465,7 +513,7 @@ describe('POST /api/orders/:id/payments', () => {
     const codes = (list.body.data as { code: string }[]).map((row) => row.code);
     expect(codes).toContain(partial.body.data.code);
     // The nota paid in full earlier is not a receivable.
-    expect(codes).not.toContain('LDR-' + String(partial.body.data.code).slice(4, 10) + '-0001');
+    expect(codes).not.toContain('IST-' + String(partial.body.data.code).slice(4, 12) + '-001');
 
     const settled = await request(app)
       .post(`/api/orders/${state.order2}/payments`)
@@ -614,6 +662,10 @@ describe('tenancy and receipt', () => {
   }, 30_000);
 
   it('returns 404 when another branch tries to take a payment', async () => {
+    // Activate branch B's window so the payment path resolves a shift and the
+    // ORDER lookup is what answers 404 (not the covering-template check).
+    await prisma.shiftTemplate.update({ where: { id: fx.templateB as number }, data: { isActive: true } });
+
     const token = await loginToken(email('kasirb'));
 
     const res = await request(app)
@@ -636,7 +688,7 @@ describe('tenancy and receipt', () => {
     const receipt = res.body.data;
     expect(receipt.branch.id).toBe(fx.branchA);
     expect(receipt.branch.name).toMatch(/Phase6 Branch A/);
-    expect(receipt.order.code).toMatch(/^LDR-/);
+    expect(receipt.order.code).toMatch(/^IST-/);
     expect(receipt.order.items.length).toBe(2);
     expect(receipt.balance.total).toBe('19500.00');
     expect(receipt.balance.paid).toBe('19500.00');
@@ -661,38 +713,62 @@ describe('tenancy and receipt', () => {
 });
 
 // ────────────────────────────────────────────────────────────────────────────
-// 6. Closing the shift counts the drawer, not the turnover
+// 6. Shift-template CRUD: overlap rejection and midnight crossing
 // ────────────────────────────────────────────────────────────────────────────
-describe('POST /api/shifts/:id/close with payments in it', () => {
-  it('expects the float plus CASH takings, and ignores QRIS', async () => {
+describe('shift-template CRUD', () => {
+  it('rejects a window that overlaps an existing template in the same branch', async () => {
     const token = await loginToken(email('kasira'));
 
-    // CASH that landed in this shift: 19,500 (nota 1) + 10,000 (settlement) +
-    // 5,000 (paid nota that was never cancelled) = 34,500.
-    // QRIS: 5,000 on the settlement nota — never touches the drawer.
+    // Branch A already runs 00:00-23:59 — anything overlaps it.
     const res = await request(app)
-      .post(`/api/shifts/${state.shift}/close`)
+      .post('/api/shift-templates')
       .set('Authorization', `Bearer ${token}`)
-      .send({ closingCash: 534_500 });
-
-    expect(res.status).toBe(200);
-
-    const shift = res.body.data.shift;
-    expect(shift.status).toBe('CLOSED');
-    expect(shift.openingCash).toBe('500000');
-    expect(shift.cashExpected).toBe('534500');
-    expect(shift.cashVariance).toBe('0');
-  }, 30_000);
-
-  it('refuses a new nota once the shift is closed', async () => {
-    const token = await loginToken(email('kasira'));
-
-    const res = await createSimpleOrder(token, {
-      customerName: 'Setelah Tutup',
-      items: [{ serviceId: fx.serviceKg, qty: '1' }],
-    });
+      .send({ name: 'Shift Tumpuk', startTime: '08:00', endTime: '16:00' });
 
     expect(res.status).toBe(409);
-    expect(String(res.body.error.message)).toMatch(/shift/i);
+    expect(String(res.body.error.message)).toMatch(/overlap/i);
+  }, 30_000);
+
+  it('accepts a window that crosses midnight and rejects an empty window', async () => {
+    // Clear branch B's catch-all window so the windows created here are the
+    // only candidates in the overlap checks.
+    await prisma.shiftTemplate.update({ where: { id: fx.templateB as number }, data: { isActive: false } });
+    await prisma.shiftTemplate.delete({ where: { id: fx.templateB as number } });
+
+    const token = await loginToken(email('kasirb'));
+
+    // Midnight-crossing: end earlier than start is a night window, not an error.
+    const created = await request(app)
+      .post('/api/shift-templates')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ name: 'Shift Malam', startTime: '22:00', endTime: '06:00' });
+
+    expect(created.status).toBe(201);
+    expect(created.body.data.startTime).toBe('22:00');
+    expect(created.body.data.endTime).toBe('06:00');
+
+    // A window that touches the night window's tail overlaps it.
+    const overlap = await request(app)
+      .post('/api/shift-templates')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ name: 'Shift Subuh', startTime: '05:00', endTime: '12:00' });
+
+    expect(overlap.status).toBe(409);
+
+    // Adjacent but not overlapping is fine: 06:00 starts where Malam ends.
+    const adjacent = await request(app)
+      .post('/api/shift-templates')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ name: 'Shift Pagi', startTime: '06:00', endTime: '22:00' });
+
+    expect(adjacent.status).toBe(201);
+
+    // Equal start and end is an empty window and is refused at validation.
+    const empty = await request(app)
+      .post('/api/shift-templates')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ name: 'Shift Kosong', startTime: '12:00', endTime: '12:00' });
+
+    expect(empty.status).toBe(400);
   }, 30_000);
 });

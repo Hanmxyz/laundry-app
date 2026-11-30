@@ -51,7 +51,7 @@ export const MENU_KEYS = [
   'orders',
   'payments',
   'receivables',
-  'shifts',
+  'shiftTemplates',
   'branchStock',
   'stockMovements',
   'expenses',

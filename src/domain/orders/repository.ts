@@ -46,6 +46,8 @@ export interface CreateOrderInput {
   payments: CreateOrderPaymentInput[];
   /** `YYYY-MM-DD` in Asia/Jakarta, computed by the usecase. */
   businessDate: string;
+  /** The shift TEMPLATE the server resolved for the write time. */
+  shiftId: number;
   createdById: number | null;
 }
 
@@ -56,6 +58,8 @@ export interface ApplyPaymentInput {
   amount: string;
   tenderedAmount?: string;
   reference?: string;
+  /** The shift TEMPLATE the server resolved for the payment time. */
+  shiftId: number;
   receivedById: number | null;
 }
 
@@ -89,8 +93,9 @@ export interface OrderRepository {
   /**
    * Apply money to an existing nota.
    *
-   * Refuses (400) when the amount exceeds the remaining balance and (409) when no
-   * shift is open — cash must land in a drawer somebody will count.
+   * Refuses (400) when the amount exceeds the remaining balance and (409) when
+   * no shift template covers the current time — the payment must be attributable
+   * to a shift window.
    */
   applyPayment(input: ApplyPaymentInput): Promise<OrderView>;
 

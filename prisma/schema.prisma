@@ -30,18 +30,21 @@ enum Status {
 }
 
 /// How a service is measured and priced. KG = by weight, ITEM = per piece,
-/// COIN = a self-service coin/token purchase.
+/// COIN = a self-service coin/token purchase, SASET = a sachet pack (Android app).
 enum UnitType {
   KG
   ITEM
   COIN
+  SASET
 }
 
 /// The commercial bucket a service belongs to. Used by the POS service picker.
+/// ITEM = a stock-tracked item such as soap/softener (Android app).
 enum ServiceCategory {
   SELF_SERVICE
   FULL_SERVICE
   EXPRESS
+  ITEM
 }
 
 /// RBAC data scope. ALL = no filtering, BRANCH = filter by users.branch_id.
@@ -60,6 +63,9 @@ model Branch {
   phone     String?  @map("phone")
   isCentral Boolean  @default(false) @map("is_central") // exactly one row = the central office
   status    Status   @default(ACTIVE) @map("status")
+  /// Opening/closing hours, display only (the Android app shows jamBukaMulai/Tutup).
+  openTime  DateTime? @map("open_time") @db.Time(0)
+  closeTime DateTime? @map("close_time") @db.Time(0)
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
@@ -68,8 +74,7 @@ model Branch {
   employees        Employee[]        @relation("BranchEmployees")
   stocks           BranchStock[]
   stockMovements   StockMovement[]
-  shiftSessions    ShiftSession[]
-  stockOpnameLines StockOpnameLine[]
+  shiftTemplates   ShiftTemplate[]
   orders           Order[]           @relation("BranchOrders")
   orderItems       OrderItem[]       @relation("BranchOrderItems")
   payments         Payment[]         @relation("BranchPayments")
@@ -185,6 +190,15 @@ model Service {
   category    ServiceCategory @map("category")
   price       Decimal         @map("price") @db.Decimal(14, 2)
   isActive    Boolean         @default(true) @map("is_active")
+  /// TRUE for a stock-tracked ITEM (soap/softener): branch availability comes
+  /// from the stock ledger rather than from "always available".
+  tracksStock Boolean         @default(false) @map("tracks_stock")
+  /// Coins the machine returns per unit sold (self-service coin laundry).
+  coinOut     Int             @default(0) @map("coin_out")
+  /// Expected processing duration in minutes (Android: durasiMenit).
+  durationMin Int             @default(0) @map("duration_min")
+  /// Row order in the POS picker (Android: urutan).
+  sortOrder   Int             @default(0) @map("sort_order")
   description String?         @map("description") @db.Text
   createdAt   DateTime        @default(now()) @map("created_at")
   updatedAt   DateTime        @updatedAt @map("updated_at")
@@ -215,7 +229,6 @@ model Product {
 
   branchStocks     BranchStock[]
   stockMovements   StockMovement[]
-  stockOpnameLines StockOpnameLine[]
   orderItems       OrderItem[]       @relation("ProductOrderItems")
 
   @@index([status])
@@ -363,89 +376,31 @@ model StockMovement {
   @@map("stock_movements")
 }
 
-/// A cashier's shift: the unit the paper sheet is written in.
+/// A named shift TIME WINDOW per branch (Android: Shift — nama, jamMulai,
+/// jamSelesai). A template is never opened or closed: when an order is written
+/// the server resolves which ACTIVE template's window contains the current
+/// Jakarta wall-clock time and stamps the nota with it. Midnight-crossing
+/// windows are allowed (endTime < startTime), so there is deliberately no
+/// ordering constraint.
 ///
-/// One OPEN shift per branch, enforced by a DB-level generated column +
-/// unique index (see the migration) rather than by application logic alone.
-///
-/// The sheet's accessory columns map onto this and its opname lines:
-///   `Stok`  -> StockOpnameLine.openingQty  (snapshot taken at open)
-///   `Sisa`  -> the shelf at close          (branch_stocks.quantity)
-///   `Jual`  -> openingQty - Sisa           (derived at close)
-///   counted -> StockOpnameLine.closingQty  (what the hand actually found)
-///   selisih -> closingQty - Sisa
-///
-/// `openingQty` is ALWAYS server-derived. A client-supplied value is refused,
-/// because a shift whose starting point the client can choose is not a count.
-enum ShiftStatus {
-  OPEN
-  CLOSED
-}
+/// TENANT-SCOPED: `branch_id` NOT NULL + FK ON DELETE RESTRICT.
+model ShiftTemplate {
+  id        Int      @id @default(autoincrement()) @map("id")
+  branchId  Int      @map("branch_id")
+  name      String   @map("name") @db.VarChar(100)
+  startTime DateTime @map("start_time") @db.Time(0)
+  endTime   DateTime @map("end_time") @db.Time(0)
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
 
-model ShiftSession {
-  id           Int         @id @default(autoincrement()) @map("id")
-  branchId     Int         @map("branch_id")
-  /// 1, 2, 3 ... within the branch's business date. Assigned by the server.
-  shiftNo      Int         @map("shift_no")
-  businessDate DateTime    @map("business_date") @db.Date
-  status       ShiftStatus @default(OPEN) @map("status")
-  /// Cash in the drawer when the shift started (the float).
-  openingCash  Decimal     @default(0) @map("opening_cash") @db.Decimal(14, 2)
-  closingCash  Decimal?    @map("closing_cash") @db.Decimal(14, 2)
-  /// openingCash + CASH takings. Wave 1 has no payment ledger yet, so it equals
-  /// the float; the field and the variance arithmetic do not change later.
-  cashExpected Decimal?    @map("cash_expected") @db.Decimal(14, 2)
-  cashVariance Decimal?    @map("cash_variance") @db.Decimal(14, 2)
-  openingNote  String?     @map("opening_note") @db.VarChar(255)
-  closingNote  String?     @map("closing_note") @db.VarChar(255)
-  openedById   Int?        @map("opened_by_id")
-  closedById   Int?        @map("closed_by_id")
-  openedAt     DateTime    @default(now()) @map("opened_at")
-  closedAt     DateTime?   @map("closed_at")
-  createdAt    DateTime    @default(now()) @map("created_at")
-  updatedAt    DateTime    @updatedAt @map("updated_at")
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  orders Order[]  @relation("ShiftOrders")
+  payments Payment[] @relation("ShiftPayments")
 
-  branch   Branch            @relation(fields: [branchId], references: [id], onDelete: Restrict)
-  lines    StockOpnameLine[]
-  orders   Order[]           @relation("ShiftOrders")
-  payments Payment[]         @relation("ShiftPayments")
-
-  @@unique([branchId, businessDate, shiftNo])
-  @@index([branchId, status])
-  @@index([branchId, businessDate])
-  @@map("shift_sessions")
-}
-
-/// One product's row in an opname: what the shelf held, what was sold, and what
-/// the hand found when counting.
-///
-/// TENANT-SCOPED: `branch_id` is denormalised alongside `shift_id` so the
-/// tenant audit can verify isolation without joining through the shift.
-model StockOpnameLine {
-  id         Int      @id @default(autoincrement()) @map("id")
-  branchId   Int      @map("branch_id")
-  shiftId    Int      @map("shift_id")
-  productId  Int      @map("product_id")
-  /// Snapshot of branch_stocks.quantity when the shift opened.
-  openingQty Int      @map("opening_qty")
-  /// Derived at close: openingQty - the shelf at close.
-  soldQty    Int?     @map("sold_qty")
-  /// What the operator counted. NULL until a count is entered.
-  closingQty Int?     @map("closing_qty")
-  /// closingQty - the shelf at close. Non-zero means stock went missing or the
-  /// count is wrong; either way it must be visible.
-  difference Int?     @map("difference")
-  createdAt  DateTime @default(now()) @map("created_at")
-  updatedAt  DateTime @updatedAt @map("updated_at")
-
-  branch  Branch       @relation(fields: [branchId], references: [id], onDelete: Restrict)
-  shift   ShiftSession @relation(fields: [shiftId], references: [id], onDelete: Restrict)
-  product Product      @relation(fields: [productId], references: [id], onDelete: Restrict)
-
-  @@unique([shiftId, productId])
+  @@unique([branchId, name])
   @@index([branchId])
-  @@index([shiftId])
-  @@map("stock_opname_lines")
+  @@map("shift_templates")
 }
 
 /// Where an order stands. The chain is RECEIVED -> PROCESSING -> DONE ->
@@ -473,8 +428,8 @@ enum PaymentMethod {
 /// TENANT-SCOPED: `branch_id` NOT NULL + FK ON DELETE RESTRICT. A nota belongs
 /// to exactly one shop, and a shop cannot be deleted while it still holds one.
 ///
-/// `code` is `LDR-YYMMDD-NNNN` and unique PER BRANCH: each shop numbers its own
-/// receipts from 0001 every day, exactly as the paper form does. The central
+/// `code` is `IST-YYYYMMDD-NNN` and unique PER BRANCH: each shop numbers its own
+/// receipts from 001 every day, exactly as the paper form does. The central
 /// office never sees two branches' notat merged (locked decision: profile
 /// switching, not a merged list), so per-branch numbering cannot collide in any
 /// view a human reads.
@@ -486,13 +441,13 @@ enum PaymentMethod {
 model Order {
   id           Int         @id @default(autoincrement()) @map("id")
   branchId     Int         @map("branch_id")
-  /// LDR-YYMMDD-NNNN, unique inside the branch.
-  code         String      @map("code") @db.VarChar(20)
-  /// The NNNN part, stored so the daily sequence is a fact rather than a parse.
+  /// IST-YYYYMMDD-NNN, unique inside the branch.
+  code         String      @map("code") @db.VarChar(32)
+  /// The NNN part, stored so the daily sequence is a fact rather than a parse.
   dailySeq     Int         @map("daily_seq")
   businessDate DateTime    @map("business_date") @db.Date
-  /// The shift the nota was written in. Required: an order outside a shift
-  /// would be cash nobody reconciles.
+  /// The shift TEMPLATE whose window covered the write time. Required: an order
+  /// outside every template's window is refused (409).
   shiftId      Int         @map("shift_id")
   customerId   Int?        @map("customer_id")
   /// Denormalised so a walk-in (no customer row) still prints a name.
@@ -513,8 +468,8 @@ model Order {
   createdAt    DateTime    @default(now()) @map("created_at")
   updatedAt    DateTime    @updatedAt @map("updated_at")
 
-  branch   Branch       @relation("BranchOrders", fields: [branchId], references: [id], onDelete: Restrict)
-  shift    ShiftSession @relation("ShiftOrders", fields: [shiftId], references: [id], onDelete: Restrict)
+  branch   Branch        @relation("BranchOrders", fields: [branchId], references: [id], onDelete: Restrict)
+  shift    ShiftTemplate @relation("ShiftOrders", fields: [shiftId], references: [id], onDelete: Restrict)
   customer Customer?    @relation("CustomerOrders", fields: [customerId], references: [id], onDelete: Restrict)
   items    OrderItem[]
   payments Payment[]
@@ -552,6 +507,8 @@ model OrderItem {
   qty       Decimal  @map("qty") @db.Decimal(10, 3)
   unitPrice Decimal  @map("unit_price") @db.Decimal(14, 2)
   subtotal  Decimal  @map("subtotal") @db.Decimal(14, 2)
+  /// Row order on the printed nota (Android: urutan).
+  sortOrder Int      @default(0) @map("sort_order")
   notes     String?  @map("notes") @db.Text
   createdAt DateTime @default(now()) @map("created_at")
 
@@ -596,9 +553,9 @@ model Payment {
   receivedById   Int?          @map("received_by_id")
   paidAt         DateTime      @default(now()) @map("paid_at")
 
-  branch Branch       @relation("BranchPayments", fields: [branchId], references: [id], onDelete: Restrict)
-  order  Order        @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  shift  ShiftSession @relation("ShiftPayments", fields: [shiftId], references: [id], onDelete: Restrict)
+  branch Branch        @relation("BranchPayments", fields: [branchId], references: [id], onDelete: Restrict)
+  order  Order         @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  shift  ShiftTemplate @relation("ShiftPayments", fields: [shiftId], references: [id], onDelete: Restrict)
 
   @@index([branchId, paidAt])
   @@index([orderId])

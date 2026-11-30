@@ -134,10 +134,10 @@ function isSequenceCollision(error: unknown): boolean {
   return target.includes('daily_seq') || target.includes('orders_branch_id_code_key');
 }
 
-/** `LDR-YYMMDD-NNNN`, numbered per branch per business day. */
+/** `IST-YYYYMMDD-NNN`, numbered per branch per business day. */
 function buildOrderCode(businessDate: string, dailySeq: number): string {
-  const compact = businessDate.replace(/-/g, '').slice(2);
-  return `LDR-${compact}-${String(dailySeq).padStart(4, '0')}`;
+  const compact = businessDate.replace(/-/g, '');
+  return `IST-${compact}-${String(dailySeq).padStart(3, '0')}`;
 }
 
 /**
@@ -313,19 +313,8 @@ export class PrismaOrderRepository implements OrderRepository {
     const dateOnly = new Date(`${input.businessDate}T00:00:00.000Z`);
 
     return prisma.$transaction(async (tx) => {
-      // A nota written outside a shift is cash nobody will ever reconcile.
-      const shift = await tx.shiftSession.findFirst({
-        where: { branchId: input.branchId, status: 'OPEN' },
-        select: { id: true, shiftNo: true },
-      });
-
-      if (!shift) {
-        throw new ConflictError(
-          'No shift is open in this branch. Open a shift before writing a nota — an order outside ' +
-            'a shift is cash nobody reconciles.'
-        );
-      }
-
+      // The covering shift template was resolved by the usecase (input.shiftId);
+      // the repository writes it verbatim.
       let customerName = input.customerName;
 
       if (input.customerId !== null) {
@@ -384,7 +373,7 @@ export class PrismaOrderRepository implements OrderRepository {
           code,
           dailySeq,
           businessDate: dateOnly,
-          shiftId: shift.id,
+          shiftId: input.shiftId,
           customerId: input.customerId,
           customerName,
           status: 'RECEIVED',
@@ -418,7 +407,7 @@ export class PrismaOrderRepository implements OrderRepository {
           data: {
             branchId: input.branchId,
             orderId: order.id,
-            shiftId: shift.id,
+            shiftId: input.shiftId,
             method: payment.method,
             amount: payment.amount,
             // CASH always records what was handed over: an omitted value means
@@ -647,18 +636,6 @@ export class PrismaOrderRepository implements OrderRepository {
         );
       }
 
-      const shift = await tx.shiftSession.findFirst({
-        where: { branchId: input.branchId, status: 'OPEN' },
-        select: { id: true },
-      });
-
-      if (!shift) {
-        throw new ConflictError(
-          'No shift is open in this branch. Cash must land in a drawer somebody will count — ' +
-            'open a shift first.'
-        );
-      }
-
       const total = String(order.total);
       const remaining = subtractMoney(total, String(order.paidAmount));
 
@@ -675,7 +652,7 @@ export class PrismaOrderRepository implements OrderRepository {
         data: {
           branchId: input.branchId,
           orderId: order.id,
-          shiftId: shift.id,
+          shiftId: input.shiftId,
           method: input.method,
           amount: input.amount,
           tenderedAmount: tenderedAmountOf(input.method, input.amount, input.tenderedAmount),
