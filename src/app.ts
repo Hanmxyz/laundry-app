@@ -19,6 +19,8 @@ import branchStockRouter from './presentasion/routers/branchStock/branchStockRou
 import shiftTemplatesRouter from './presentasion/routers/shiftTemplates/shiftTemplatesRouter';
 import orderRouter from './presentasion/routers/orders/orderRouter';
 import receivableRouter from './presentasion/routers/receivables/receivableRouter';
+import voidRequestRouter from './presentasion/routers/voidRequests/voidRequestRouter';
+import expenseRouter from './presentasion/routers/expenses/expenseRouter';
 
 const app = express();
 
@@ -93,6 +95,12 @@ app.use('/api/shift-templates', shiftTemplatesRouter);
 // because it has its own menu key.
 app.use('/api/orders', orderRouter);
 app.use('/api/receivables', receivableRouter);
+
+// Void requests and expenses (Wave 3, Android PermintaanVoid / Pengeluaran).
+// Same tenancy rule as orders: branch-owned rows, no `superAdminOnly`; the
+// central office reads them with `X-Branch-Id`.
+app.use('/api/void-requests', voidRequestRouter);
+app.use('/api/expenses', expenseRouter);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

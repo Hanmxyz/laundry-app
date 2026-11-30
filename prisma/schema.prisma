@@ -78,6 +78,8 @@ model Branch {
   orders           Order[]           @relation("BranchOrders")
   orderItems       OrderItem[]       @relation("BranchOrderItems")
   payments         Payment[]         @relation("BranchPayments")
+  voidRequests     VoidRequest[]
+  expenses         Expense[]
 
   @@map("branches")
 }
@@ -147,6 +149,10 @@ model User {
 
   branch  Branch? @relation(fields: [branchId], references: [id])
   roleRef Role?   @relation(fields: [roleId], references: [id])
+
+  requestedVoidRequests VoidRequest[] @relation("RequestedVoidRequests")
+  decidedVoidRequests   VoidRequest[] @relation("DecidedVoidRequests")
+  expenses              Expense[]
 
   @@index([branchId])
   @@map("users")
@@ -465,6 +471,15 @@ model Order {
   bbAmount     Decimal     @default(0) @map("bb_amount") @db.Decimal(14, 2)
   notes        String?     @map("notes") @db.Text
   createdById  Int?        @map("created_by_id")
+  /// Stamped when a void request for this order is APPROVED: the moment the
+  /// nota was voided. Wave 4's shift cash rekap excludes the payments of an
+  /// order whose voided_at is set — the money left the drawer when the void
+  /// was granted, so it must not be counted as takings.
+  voidedAt     DateTime?   @map("voided_at")
+  /// The approved request that voided this order (NULL when voided directly
+  /// through the status chain, which Wave 3 keeps possible only pre-payment).
+  /// Unique: one order is voided by at most one approved request.
+  voidRequestId Int?       @unique @map("void_request_id")
   createdAt    DateTime    @default(now()) @map("created_at")
   updatedAt    DateTime    @updatedAt @map("updated_at")
 
@@ -473,12 +488,15 @@ model Order {
   customer Customer?    @relation("CustomerOrders", fields: [customerId], references: [id], onDelete: Restrict)
   items    OrderItem[]
   payments Payment[]
+  voidRequests VoidRequest[] @relation("OrderVoidRequests")
+  approvedByVoid VoidRequest? @relation("ApprovedVoid", fields: [voidRequestId], references: [id], onDelete: Restrict)
 
   @@unique([branchId, code])
   @@unique([branchId, businessDate, dailySeq])
   @@index([branchId, status])
   @@index([branchId, receivedAt])
   @@index([branchId, customerId])
+  @@index([voidRequestId])
   @@map("orders")
 }
 
@@ -561,4 +579,79 @@ model Payment {
   @@index([orderId])
   @@index([shiftId, method])
   @@map("payments")
+}
+
+/// Where a void request stands. Only one request per order may be PENDING at
+/// any time (enforced in the repository — MySQL has no partial unique index).
+enum VoidDecision {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+/// A cashier's request to void a nota (Android: PermintaanVoid).
+///
+/// The void decision is NOT part of the OrderStatus chain: the chain stays
+/// RECEIVED/PROCESSING/DONE/PICKED_UP/CANCELLED. An APPROVED decision flips
+/// the order to CANCELLED (only from RECEIVED/PROCESSING) and stamps
+/// orders.voided_at / orders.void_request_id so the shift cash rekap can
+/// exclude the nota's payments.
+///
+/// TENANT-SCOPED: `branch_id` NOT NULL + FK ON DELETE RESTRICT.
+model VoidRequest {
+  id          Int          @id @default(autoincrement()) @map("id")
+  branchId    Int          @map("branch_id")
+  orderId     Int          @map("order_id")
+  reason      String       @map("reason") @db.VarChar(255)
+  requestedBy Int?         @map("requested_by")
+  decision    VoidDecision @default(PENDING) @map("decision")
+  decidedBy   Int?         @map("decided_by")
+  decidedAt   DateTime?    @map("decided_at")
+  createdAt   DateTime     @default(now()) @map("created_at")
+  updatedAt   DateTime     @updatedAt @map("updated_at")
+
+  branch      Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  order       Order  @relation("OrderVoidRequests", fields: [orderId], references: [id], onDelete: Restrict)
+  requester   User?  @relation("RequestedVoidRequests", fields: [requestedBy], references: [id], onDelete: SetNull)
+  decider     User?  @relation("DecidedVoidRequests", fields: [decidedBy], references: [id], onDelete: SetNull)
+  approvedOrder Order? @relation("ApprovedVoid")
+
+  @@index([branchId])
+  @@index([orderId])
+  @@index([branchId, decision])
+  @@map("void_requests")
+}
+
+/// Money OUT of the branch (Android: Pengeluaran). The category is free text
+/// as the app types it (LISTRIK/AIR/GAS/GAJI/LAINNYA) — no lookup table, so a
+/// branch can record any kind of cost without a catalogue change.
+///
+/// Soft delete is `status = INACTIVE`: a voided expense stays on the books as
+/// an audited row rather than vanishing. There is no DELETE route.
+///
+/// TENANT-SCOPED: `branch_id` NOT NULL + FK ON DELETE RESTRICT, indexed with
+/// recorded_at (the report reads one branch's period).
+model Expense {
+  id         Int      @id @default(autoincrement()) @map("id")
+  branchId   Int      @map("branch_id")
+  category   String   @map("category") @db.VarChar(50)
+  amount     Decimal  @map("amount") @db.Decimal(14, 2)
+  note       String?  @map("note") @db.VarChar(255)
+  recordedBy Int?     @map("recorded_by")
+  recordedAt DateTime @default(now()) @map("recorded_at")
+  status     ExpenseStatus @default(ACTIVE) @map("status")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  branch   Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  recorder User?  @relation(fields: [recordedBy], references: [id], onDelete: SetNull)
+
+  @@index([branchId, recordedAt])
+  @@map("expenses")
+}
+
+/// Expenses are voided, never deleted.
+enum ExpenseStatus {
+  ACTIVE
+  INACTIVE
 }

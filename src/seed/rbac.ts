@@ -111,6 +111,8 @@ export const RBAC_MATRIX: readonly RoleGrantMatrix[] = [
       receivables: { canCreate: true, canUpdate: true },
       shiftTemplates: { canCreate: true, canUpdate: true },
       expenses: { canCreate: true, canUpdate: true },
+      // Decides (approve/reject) void requests; a requester cannot decide own.
+      voidRequests: { canCreate: true, canUpdate: true },
       stockMovements: { canCreate: true },
       // The branch counts its own shelf: manual stock is a branch action. Every
       // write still lands as a movement row, so "manual" stays auditable.
@@ -127,6 +129,10 @@ export const RBAC_MATRIX: readonly RoleGrantMatrix[] = [
       ['payments', { canRead: true, canCreate: true }],
       ['shiftTemplates', { canRead: true }],
       ['receivables', { canRead: true }],
+      // The till writes money-out lines and files void requests; it never
+      // approves one (canUpdate stays off — a cashier cannot void own work).
+      ['expenses', { canRead: true, canCreate: true }],
+      ['voidRequests', { canRead: true, canCreate: true }],
       // Reads the shelf so it knows whether an accessory can still be sold; a
       // sale moves stock through the order module, never by editing the count.
       ['branchStock', { canRead: true }],

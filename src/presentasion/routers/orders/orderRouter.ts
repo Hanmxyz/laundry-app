@@ -7,6 +7,7 @@ import {
   createPaymentSchema,
   orderStatusSchema,
 } from '../../../domain/orders/validation';
+import { createVoidRequestSchema } from '../../../domain/voidRequests/validation';
 import {
   createOrder,
   createPayment,
@@ -15,6 +16,7 @@ import {
   listOrders,
   updateOrderStatus,
 } from '../../http/orderHandler';
+import { createVoidRequest } from '../../http/voidRequestHandler';
 
 const router = Router();
 
@@ -54,6 +56,16 @@ router.post(
   ...resolveScope,
   validateBody(createPaymentSchema),
   createPayment
+);
+
+/** POST /api/orders/:id/void-requests — the cashier asks to void this nota.
+ *  Guarded by the voidRequests menu (a requester needs canCreate there). */
+router.post(
+  '/:id/void-requests',
+  ...checkPermission('voidRequests', 'canCreate'),
+  ...resolveScope,
+  validateBody(createVoidRequestSchema),
+  createVoidRequest
 );
 
 /** PATCH /api/orders/:id/status — chain transitions and cancellation. */

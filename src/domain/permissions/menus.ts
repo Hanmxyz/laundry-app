@@ -55,6 +55,7 @@ export const MENU_KEYS = [
   'branchStock',
   'stockMovements',
   'expenses',
+  'voidRequests',
   // Central office monitoring
   'reports',
   'monitor',

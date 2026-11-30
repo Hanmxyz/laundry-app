@@ -112,6 +112,13 @@ Multi-branch laundry POS backend API — Express 5 + TypeScript 5 + Prisma 7 (`@
 - `receivables` is a VIEW over orders (`bbAmount > 0`, not cancelled), mounted separately at `/api/receivables` with its own menu key so the owner can see who owes what without being granted the ability to write notas.
 - Grants: `orders` RCU for KASIR/ADMIN_CABANG, `payments` RC, `receivables` R. `PUSAT_AUDITOR` reads.
 
+## Void requests + expenses (Wave 3)
+- `POST /api/orders/:id/void-requests` — the cashier asks to void a nota (RECEIVED/PROCESSING only; one PENDING per order, enforced by locking the order row in the transaction — MySQL has no partial unique index). `GET /api/void-requests?status=`, `POST /api/void-requests/:id/decide`. Migration `20261130150000_void_expenses` (`scripts/migrations/apply-20261130150000-void-expenses.sh`).
+- The void decision is NOT part of the OrderStatus chain. APPROVED flips the order to CANCELLED and stamps `orders.voided_at` + `orders.void_request_id` (UNIQUE, FK RESTRICT) in the same transaction — Wave 4's shift cash rekap excludes a voided order's payments. REJECTED leaves the order untouched and frees the one-PENDING slot.
+- **A requester can NEVER decide their own request** (403), even with `canUpdate` on `voidRequests` — separation of duties lives in the usecase, not the grant matrix.
+- `GET|POST /api/expenses`, `PATCH /api/expenses/:id/status` — Android Pengeluaran. Free-text category (LISTRIK/AIR/GAS/GAJI/LAINNYA, no lookup table), `amount DECIMAL(14,2) > 0` re-checked by a CHECK constraint, soft delete is `status=INACTIVE` — NO PUT, NO DELETE. Default list hides INACTIVE rows.
+- Grants: `voidRequests` CRU for ADMIN_CABANG, CR for KASIR, R for PUSAT_AUDITOR; `expenses` CRU for ADMIN_CABANG, CR for KASIR, R for PUSAT_AUDITOR.
+
 ## Provisioning + user management (Phase 2A)
 - **Provisioning is central-office only.** Every branch write carries `superAdminOnly` ON TOP of `checkPermission('branches', …)`, so a `canCreate` grant handed out through the RBAC screen still cannot mint tenants. Same rule for branch status changes.
 - **A branch admin can never grant a super role.** `CreateUserUsecase` refuses (403) any role whose `is_super` is true for a BRANCH-scoped caller — otherwise the user form becomes a one-click escalation to the central office. A BRANCH-scoped caller also cannot create a `branchId: null` (central-office) account, nor touch a user in another branch.
