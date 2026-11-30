@@ -1,0 +1,80 @@
+/**
+ * HTTP layer for /api/shift-closures (Android: TutupKasir).
+ */
+import { Request, Response, NextFunction } from 'express';
+import { shiftClosureRepository } from '../../data/db/shiftClosureRepository';
+import { shiftRecapRepository } from '../../data/db/shiftRecapRepository';
+import {
+  CreateShiftClosureUsecase,
+  GetShiftClosureUsecase,
+  ListShiftClosuresUsecase,
+} from '../../domain/shiftClosures/usecase';
+import type { CreateShiftClosurePayload } from '../../domain/shiftClosures/validation';
+import { toWriteScope, WriteScope } from '../../domain/shared/tenant';
+import { UnauthorizedError } from '../../config/errors';
+import { getPaginationMeta, parsePagination, PaginationQuery } from '../../utils/pagination';
+import { parseIdParam } from '../../utils/params';
+import { createdResponse, paginatedResponse, successResponse } from '../../utils/response';
+
+const listUsecase = new ListShiftClosuresUsecase(shiftClosureRepository);
+const getUsecase = new GetShiftClosureUsecase(shiftClosureRepository);
+const createUsecase = new CreateShiftClosureUsecase(shiftClosureRepository, shiftRecapRepository);
+
+function writeScope(req: Request): WriteScope {
+  if (!req.user) throw new UnauthorizedError();
+  return toWriteScope(
+    { scopeType: req.user.scopeType, branchId: req.user.branchId },
+    req.effectiveBranchId ?? null
+  );
+}
+
+function actorId(req: Request): number | null {
+  return req.user?.id ?? null;
+}
+
+/** GET /api/shift-closures — scoped, paginated. `?from=` / `?to=` narrow by business date. */
+export const listShiftClosures = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const params = parsePagination(req.query as PaginationQuery, [], 'id', 'desc', ['from', 'to']);
+    const { items, total } = await listUsecase.execute(params, req.baseWhere ?? {});
+    return void paginatedResponse(res, items, getPaginationMeta(params, total));
+  } catch (error) {
+    next(error);
+  }
+};
+
+/** GET /api/shift-closures/:id — detail; 404 outside scope. */
+export const getShiftClosure = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const row = await getUsecase.execute(parseIdParam(req.params.id), req.baseWhere ?? {});
+    return void successResponse(res, row);
+  } catch (error) {
+    next(error);
+  }
+};
+
+/** POST /api/shift-closures — close the shift: recompute the recap, freeze it. */
+export const createShiftClosure = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const row = await createUsecase.execute(
+      req.body as CreateShiftClosurePayload,
+      writeScope(req),
+      actorId(req)
+    );
+    return void createdResponse(res, row);
+  } catch (error) {
+    next(error);
+  }
+};

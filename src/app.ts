@@ -21,6 +21,8 @@ import orderRouter from './presentasion/routers/orders/orderRouter';
 import receivableRouter from './presentasion/routers/receivables/receivableRouter';
 import voidRequestRouter from './presentasion/routers/voidRequests/voidRequestRouter';
 import expenseRouter from './presentasion/routers/expenses/expenseRouter';
+import reportRouter from './presentasion/routers/reports/reportRouter';
+import shiftClosureRouter from './presentasion/routers/shiftClosures/shiftClosureRouter';
 
 const app = express();
 
@@ -101,6 +103,12 @@ app.use('/api/receivables', receivableRouter);
 // central office reads them with `X-Branch-Id`.
 app.use('/api/void-requests', voidRequestRouter);
 app.use('/api/expenses', expenseRouter);
+
+// Shift recap (Android RekapShift) + shift closures (TutupKasir) — Wave 4.
+// Same tenancy rule: branch-owned rows, no `superAdminOnly`; the central
+// office reads them with `X-Branch-Id`. Closures are immutable (no PUT/DELETE).
+app.use('/api/reports', reportRouter);
+app.use('/api/shift-closures', shiftClosureRouter);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

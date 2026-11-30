@@ -80,6 +80,7 @@ model Branch {
   payments         Payment[]         @relation("BranchPayments")
   voidRequests     VoidRequest[]
   expenses         Expense[]
+  shiftClosures    ShiftClosure[]
 
   @@map("branches")
 }
@@ -153,6 +154,7 @@ model User {
   requestedVoidRequests VoidRequest[] @relation("RequestedVoidRequests")
   decidedVoidRequests   VoidRequest[] @relation("DecidedVoidRequests")
   expenses              Expense[]
+  shiftClosures         ShiftClosure[]
 
   @@index([branchId])
   @@map("users")
@@ -403,6 +405,7 @@ model ShiftTemplate {
   branch Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
   orders Order[]  @relation("ShiftOrders")
   payments Payment[] @relation("ShiftPayments")
+  closures ShiftClosure[]
 
   @@unique([branchId, name])
   @@index([branchId])
@@ -654,4 +657,47 @@ model Expense {
 enum ExpenseStatus {
   ACTIVE
   INACTIVE
+}
+
+/// A shift-close SNAPSHOT (Android: TutupKasir) — the rekap frozen at the
+/// moment the cashier/owner closes the shift.
+///
+/// The server RECOMPUTES the recap at close time from orders/payments/
+/// expenses and stores the result here; client-supplied takings are never
+/// trusted. `physicalCash` (uangFisik) is the only number the client may send;
+/// `variance = physicalCash - cash` is computed server-side.
+///
+/// One row per (branch, business_date, shift_template) — closing the same
+/// shift twice is a 409. Rows are IMMUTABLE history: no update, no delete.
+///
+/// TENANT-SCOPED: `branch_id` NOT NULL + FK ON DELETE RESTRICT.
+model ShiftClosure {
+  id              Int      @id @default(autoincrement()) @map("id")
+  branchId        Int      @map("branch_id")
+  businessDate    DateTime @map("business_date") @db.Date
+  shiftTemplateId Int      @map("shift_template_id")
+  cash            Decimal  @map("cash") @db.Decimal(14, 2)
+  qris            Decimal  @map("qris") @db.Decimal(14, 2)
+  receivable      Decimal  @map("receivable") @db.Decimal(14, 2)
+  expenses        Decimal  @map("expenses") @db.Decimal(14, 2)
+  orderCount      Int      @map("order_count")
+  /// Uang fisik counted by the operator. NULL = the app did not send it.
+  physicalCash    Decimal? @map("physical_cash") @db.Decimal(14, 2)
+  /// physical_cash - cash. NULL when physical_cash was not supplied.
+  variance        Decimal? @map("variance") @db.Decimal(14, 2)
+  /// The full rekap (incl. per-cashier breakdown) frozen at close time.
+  snapshot        Json     @map("snapshot")
+  closedBy        Int?     @map("closed_by")
+  closedAt        DateTime @default(now()) @map("closed_at")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  branch        Branch        @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  shiftTemplate ShiftTemplate @relation(fields: [shiftTemplateId], references: [id], onDelete: Restrict)
+  closer        User?         @relation(fields: [closedBy], references: [id], onDelete: SetNull)
+
+  @@unique([branchId, businessDate, shiftTemplateId])
+  @@index([branchId, businessDate])
+  @@index([shiftTemplateId])
+  @@map("shift_closures")
 }
