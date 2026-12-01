@@ -1,8 +1,6 @@
 # laundry-api (BE) — Claude Code entry point
 
 > Mirrors AGENTS.md. If the two ever disagree, AGENTS.md wins.
-
-## Overview
 Multi-branch laundry POS backend API — Express 5 + TypeScript 5 + Prisma 7 (`@prisma/adapter-mariadb`) + MySQL 8.4, managed with npm — serving an Android client. The central office provisions branch accounts, each branch runs its own shifts/orders/payments/stock, and the central office monitors every branch by switching a branch "profile" (`X-Branch-Id`). Clean Architecture in three layers: domain (entity + zod validation + repository INTERFACE + usecase) → data (Prisma repository implementations in `src/data/db/`) → presentasion (Express handlers + routers).
 
 ## Commands
@@ -174,6 +172,7 @@ Multi-branch laundry POS backend API — Express 5 + TypeScript 5 + Prisma 7 (`@
 - `403 This action is restricted to central administrators` → the route carries `superAdminOnly`: branch provisioning and branch updates are central-office only, no matter which grants the role holds.
 - `403 Permission key is unknown: x` → add the key to `MENU_KEYS` in `src/domain/permissions/menus.ts`; the guard refuses an unregistered key on purpose.
 - A branch user sees another branch's rows → that is a BUG, never a config: run `npm test` (the scoping cases are in `src/__tests__/phase1.test.ts`).
+- A test file fails once and passes on re-run with no code change → two `vitest` processes were hitting the same `laundry_db` at once (a previous run still in flight, or a second terminal). The suites share the real database, so fixtures collide. Never run `npm test` twice concurrently; wait for the first run to exit.
 - `Invalid branchId ... must be a positive integer` / `Unknown branchId ...` → `X-Branch-Id` is only honoured for a `scope_type = ALL` user, and it must name a real branch.
 - `This session is no longer valid` → `logout` (or a password reset) bumped `token_version`; sign in again.
 - `ERROR 1215 Cannot add foreign key constraint` while creating a table with a STORED generated column → that column's base column cannot use `ON UPDATE CASCADE`. Use `ON UPDATE RESTRICT`. (Historical: `shift_sessions` was retired in Wave 2, but the rule still applies to any generated column.)
