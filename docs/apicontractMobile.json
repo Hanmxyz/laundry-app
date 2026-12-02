@@ -1,0 +1,819 @@
+{
+  "API CONTRACT FOR MOBILE": {
+    "_conventions": {
+      "base_url": "http://localhost:3100/api",
+      "auth": "Authorization: Bearer <token> on every endpoint except login/refresh",
+      "token_source": "POST /api/auth/login -> data.token (in the JSON BODY, not a cookie)",
+      "branch_profile": "ALL-scope users (owner) send header X-Branch-Id: <id> to pick a branch; branch users are scoped automatically",
+      "envelope_success": {
+        "success": true,
+        "message": "string",
+        "data": "object|list",
+        "meta": "optional {page,limit,total,totalPages}"
+      },
+      "envelope_error": {
+        "success": false,
+        "error": {
+          "code": "VALIDATION_ERROR|UNAUTHORIZED|FORBIDDEN|NOT_FOUND|CONFLICT",
+          "message": "human readable"
+        }
+      },
+      "money": "decimal string, e.g. \"8000\" or \"6000.5\" — never a JS float",
+      "qty": "KG may be fractional (\"2.5\"); ITEM/COIN/SASET must be whole numbers",
+      "status_codes": {
+        "400": "validation",
+        "401": "auth",
+        "403": "permission",
+        "404": "not found or cross-branch",
+        "409": "conflict"
+      }
+    },
+    "login": {
+      "url": "http://localhost:3100/api/auth/login",
+      "method": "POST",
+      "request": {
+        "body": {
+          "email": "<email>",
+          "password": "<password>"
+        }
+      },
+      "response": {
+        "success": true,
+        "message": "Login successful",
+        "data": {
+          "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9....",
+          "refreshToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9....",
+          "user": {
+            "id": 1,
+            "name": "Super Admin",
+            "email": "<email>",
+            "branchId": null,
+            "branch": null,
+            "roleId": 1,
+            "role": {
+              "id": 1,
+              "name": "SUPER_ADMIN",
+              "isSuper": true,
+              "scopeType": "ALL"
+            },
+            "isSuper": true,
+            "scopeType": "ALL"
+          },
+          "branches": [
+            {
+              "id": 1,
+              "code": "BR-CENTRAL",
+              "name": "Central Office"
+            }
+          ]
+        }
+      }
+    },
+    "me": {
+      "url": "http://localhost:3100/api/auth/me",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>"
+        }
+      },
+      "response": {
+        "success": true,
+        "message": "Session profile",
+        "data": {
+          "user": {
+            "id": 1,
+            "name": "Super Admin",
+            "email": "<email>",
+            "branchId": null,
+            "branch": null,
+            "roleId": 1,
+            "role": {
+              "id": 1,
+              "name": "SUPER_ADMIN",
+              "isSuper": true,
+              "scopeType": "ALL"
+            },
+            "isSuper": true,
+            "scopeType": "ALL"
+          },
+          "branches": [
+            {
+              "id": 1,
+              "code": "BR-CENTRAL",
+              "name": "Central Office"
+            }
+          ]
+        }
+      }
+    },
+    "roles": {
+      "url": "http://localhost:3100/api/roles",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>"
+        }
+      },
+      "response": {
+        "success": true,
+        "data": [
+          {
+            "id": 1,
+            "name": "SUPER_ADMIN",
+            "isSuper": true,
+            "scopeType": "ALL"
+          }
+        ]
+      }
+    },
+    "branches": {
+      "url": "http://localhost:3100/api/branches",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>"
+        }
+      },
+      "response": {
+        "success": true,
+        "data": [
+          {
+            "id": 1,
+            "code": "BR-CENTRAL",
+            "name": "Central Office",
+            "address": "Central office",
+            "phone": null,
+            "isCentral": true,
+            "status": "ACTIVE",
+            "openTime": null,
+            "closeTime": null,
+            "createdAt": "2026-11-23T08:55:32.371Z",
+            "updatedAt": "2026-11-27T13:55:14.671Z"
+          }
+        ],
+        "meta": {
+          "page": 1,
+          "limit": 10,
+          "total": 11,
+          "totalPages": 2
+        }
+      }
+    },
+    "categories": {
+      "url": "http://localhost:3100/api/categories",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>"
+        }
+      },
+      "response": {
+        "success": true,
+        "data": [
+          {
+            "id": 2,
+            "code": "AKSESORIS",
+            "name": "Aksesoris",
+            "description": "Accessories and consumables sold at t...",
+            "status": "ACTIVE",
+            "createdAt": "2026-11-26T07:03:24.874Z",
+            "updatedAt": "2026-11-27T13:55:14.718Z"
+          }
+        ],
+        "meta": {
+          "page": 1,
+          "limit": 10,
+          "total": 2,
+          "totalPages": 1
+        }
+      }
+    },
+    "units": {
+      "url": "http://localhost:3100/api/units",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>"
+        }
+      },
+      "response": {
+        "success": true,
+        "data": [
+          {
+            "id": 1,
+            "code": "KG",
+            "name": "Kilogram",
+            "status": "ACTIVE",
+            "createdAt": "2026-11-26T07:03:24.852Z",
+            "updatedAt": "2026-11-27T13:55:14.697Z"
+          }
+        ],
+        "meta": {
+          "page": 1,
+          "limit": 10,
+          "total": 3,
+          "totalPages": 1
+        }
+      }
+    },
+    "services": {
+      "url": "http://localhost:3100/api/services",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>"
+        }
+      },
+      "response": {
+        "success": true,
+        "data": [
+          {
+            "id": 5,
+            "code": "BEDCOVER",
+            "name": "Bed Cover",
+            "unitType": "ITEM",
+            "category": "FULL_SERVICE",
+            "price": "25000",
+            "isActive": true,
+            "tracksStock": false,
+            "minStock": 0,
+            "coinOut": 0,
+            "durationMin": 0,
+            "sortOrder": 0,
+            "description": "Per piece",
+            "createdAt": "2026-11-26T07:03:24.908Z",
+            "updatedAt": "2026-11-27T13:55:14.751Z"
+          }
+        ],
+        "meta": {
+          "page": 1,
+          "limit": 10,
+          "total": 14,
+          "totalPages": 2
+        }
+      }
+    },
+    "hargaOutlet_resolved": {
+      "url": "http://localhost:3100/api/services/prices/resolved",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        }
+      },
+      "response": {
+        "success": true,
+        "message": "Resolved prices fetched",
+        "data": [
+          {
+            "serviceId": 5,
+            "code": "BEDCOVER",
+            "name": "Bed Cover",
+            "unitType": "ITEM",
+            "category": "FULL_SERVICE",
+            "price": "25000",
+            "basePrice": "25000",
+            "overridden": false
+          }
+        ]
+      }
+    },
+    "hargaOutlet_override_list": {
+      "url": "http://localhost:3100/api/services/prices",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        }
+      },
+      "response": {
+        "success": true,
+        "message": "Branch prices fetched",
+        "data": []
+      }
+    },
+    "hargaOutlet_override_set": {
+      "url": "http://localhost:3100/api/services/prices",
+      "method": "PUT",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        },
+        "body": {
+          "serviceId": 1,
+          "price": "7500"
+        }
+      },
+      "notes": "Upserts THIS branch override. Same price = no price_histories row. Branch admin only (kasir 403)."
+    },
+    "priceHistories": {
+      "url": "http://localhost:3100/api/price-histories?serviceId=&page=1&limit=20",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        }
+      },
+      "response": {
+        "success": true,
+        "data": [],
+        "meta": {
+          "page": 1,
+          "limit": 10,
+          "total": 0,
+          "totalPages": 0
+        }
+      }
+    },
+    "promos": {
+      "url": "http://localhost:3100/api/promos",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        }
+      },
+      "response": {
+        "success": true,
+        "data": [
+          {
+            "id": 55,
+            "name": "W6-DISKON-KG-MX37JWAJ2I85",
+            "type": "PERSENTASE",
+            "value": "10",
+            "targetType": "LAYANAN",
+            "targetRef": "W6-KG-MX37JWAJ2I85",
+            "days": [],
+            "timeStart": "00:00",
+            "timeEnd": "23:59",
+            "dateStart": null,
+            "dateEnd": null,
+            "isActive": true
+          }
+        ],
+        "meta": {
+          "page": 1,
+          "limit": 10,
+          "total": 2,
+          "totalPages": 1
+        }
+      }
+    },
+    "shiftTemplates": {
+      "url": "http://localhost:3100/api/shift-templates",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        }
+      },
+      "response": {
+        "success": true,
+        "data": [],
+        "meta": {
+          "page": 1,
+          "limit": 10,
+          "total": 0,
+          "totalPages": 0
+        }
+      }
+    },
+    "createNota": {
+      "url": "http://localhost:3100/api/orders",
+      "method": "POST",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        },
+        "body": {
+          "items": [
+            {
+              "serviceId": 1,
+              "qty": "2.5",
+              "notes": "cabutan"
+            }
+          ],
+          "payments": [
+            {
+              "method": "CASH",
+              "amount": "10000"
+            }
+          ],
+          "customerId": null,
+          "useFree": false
+        }
+      },
+      "notes": "totals (subtotal/total/paidAmount/bbAmount) are NEVER sent — server computes them; unitPrice is validated against the effective price (override+promo); stale device price = 400; useFree=true (admin only): full-free nota, requires customerId, payments must be empty, consumes a loyalty slot; statusBayar: LUNAS | BAYAR_BELAKANG; statusProduksi chain: RECEIVED->PROCESSING->DONE->PICKED_UP"
+    },
+    "notaList": {
+      "url": "http://localhost:3100/api/orders?page=1&limit=20",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        }
+      },
+      "response": {
+        "success": true,
+        "data": [],
+        "meta": {
+          "page": 1,
+          "limit": 10,
+          "total": 0,
+          "totalPages": 0
+        }
+      }
+    },
+    "notaDetail": {
+      "url": "http://localhost:3100/api/orders/:id",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        }
+      },
+      "response": {
+        "note": "no seeded order — see request body ex..."
+      }
+    },
+    "notaPayment": {
+      "url": "http://localhost:3100/api/orders/:id/payments",
+      "method": "POST",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        },
+        "body": {
+          "method": "CASH",
+          "amount": "20000",
+          "tenderedAmount": "50000"
+        }
+      },
+      "notes": "amount = money APPLIED; tenderedAmount = cash handed over (change computed). QRIS sends no tenderedAmount."
+    },
+    "notaStatus": {
+      "url": "http://localhost:3100/api/orders/:id/status",
+      "method": "PATCH",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        },
+        "body": {
+          "status": "DONE"
+        }
+      },
+      "notes": "Lifecycle enforced; skipping steps = 409. PICKED_UP and CANCELLED are terminal (CANCELLED only via void approval)."
+    },
+    "piutang": {
+      "url": "http://localhost:3100/api/receivables",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        }
+      },
+      "response": {
+        "success": true,
+        "data": [],
+        "meta": {
+          "page": 1,
+          "limit": 10,
+          "total": 0,
+          "totalPages": 0
+        }
+      }
+    },
+    "pengajuanBatal_create": {
+      "url": "http://localhost:3100/api/orders/:id/void-requests",
+      "method": "POST",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        },
+        "body": {
+          "reason": "salah input"
+        }
+      },
+      "notes": "Kasir asks; only RECEIVED/PROCESSING orders; one PENDING per order (409)."
+    },
+    "pengajuanBatal_list": {
+      "url": "http://localhost:3100/api/void-requests?status=PENDING",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        }
+      },
+      "response": {
+        "success": true,
+        "data": [],
+        "meta": {
+          "page": 1,
+          "limit": 10,
+          "total": 0,
+          "totalPages": 0
+        }
+      }
+    },
+    "pengajuanBatal_decide": {
+      "url": "http://localhost:3100/api/void-requests/:id/decide",
+      "method": "POST",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        },
+        "body": {
+          "decision": "APPROVED"
+        }
+      },
+      "notes": "Owner decides. APPROVED -> order CANCELLED + stock/coins restored + loyalty slot returned. Requester cannot decide their own (403)."
+    },
+    "pengeluaran": {
+      "url": "http://localhost:3100/api/expenses?from=2026-12-01&to=2026-12-31",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        }
+      },
+      "response": {
+        "success": true,
+        "data": [],
+        "meta": {
+          "page": 1,
+          "limit": 10,
+          "total": 0,
+          "totalPages": 0
+        }
+      }
+    },
+    "pengeluaran_create": {
+      "url": "http://localhost:3100/api/expenses",
+      "method": "POST",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        },
+        "body": {
+          "category": "LISTRIK",
+          "amount": "50000",
+          "note": "token listrik"
+        }
+      },
+      "notes": "Free-text category (LISTRIK/AIR/GAS/GAJI/LAINNYA). Soft-delete = PATCH /api/expenses/:id/status {status:\"INACTIVE\"}."
+    },
+    "rekapShift": {
+      "url": "http://localhost:3100/api/reports/shift-recap?date=2026-12-02&shiftTemplateId=1",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        }
+      },
+      "response": {
+        "success": false,
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "message": "date must be a YYYY-MM-DD string"
+        }
+      }
+    },
+    "tutupKasir": {
+      "url": "http://localhost:3100/api/shift-closures",
+      "method": "POST",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        },
+        "body": {
+          "businessDate": "2026-12-02",
+          "shiftTemplateId": 1,
+          "physicalCash": "150000"
+        }
+      },
+      "notes": "Server RECOMPUTES the recap and freezes it. One closure per (branch,date,shift) = 409 duplicate. Immutable — no update/delete."
+    },
+    "tutupKasir_list": {
+      "url": "http://localhost:3100/api/shift-closures?from=2026-12-01&to=2026-12-31",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        }
+      },
+      "response": {
+        "success": true,
+        "data": [],
+        "meta": {
+          "page": 1,
+          "limit": 10,
+          "total": 0,
+          "totalPages": 0
+        }
+      }
+    },
+    "stok": {
+      "url": "http://localhost:3100/api/branch-stocks",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        }
+      },
+      "response": {
+        "success": true,
+        "message": "Branch stock fetched",
+        "data": []
+      }
+    },
+    "stok_opname": {
+      "url": "http://localhost:3100/api/branch-stocks/:serviceId",
+      "method": "PUT",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        },
+        "body": {
+          "quantity": 12
+        }
+      },
+      "notes": "Sets the shelf count. Status derived: HABIS/MENIPIS/AMAN. Movements ledger: GET /api/branch-stocks/movements."
+    },
+    "mutasiKoin": {
+      "url": "http://localhost:3100/api/coin-movements",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        }
+      },
+      "response": {
+        "success": true,
+        "data": [],
+        "meta": {
+          "page": 1,
+          "limit": 10,
+          "total": 0,
+          "totalPages": 0
+        }
+      }
+    },
+    "saldoKoin": {
+      "url": "http://localhost:3100/api/coin-movements/balance",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        }
+      },
+      "response": {
+        "success": true,
+        "message": "Coin balance fetched",
+        "data": {
+          "branchId": 1,
+          "balance": 0
+        }
+      }
+    },
+    "mutasiKoin_create": {
+      "url": "http://localhost:3100/api/coin-movements",
+      "method": "POST",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        },
+        "body": {
+          "type": "BELI_SUPPLIER",
+          "quantity": 100,
+          "note": "beli koin"
+        }
+      },
+      "notes": "type: PANEN_COIN_BOX|KOMPENSASI_MESIN_RUSAK|BELI_SUPPLIER|KOREKSI_AUDIT (manual) — JUAL is system-only (400 on manual POST)."
+    },
+    "pelanggan": {
+      "url": "http://localhost:3100/api/customers?search=&page=1&limit=20",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 2
+        }
+      },
+      "response": {
+        "success": true,
+        "data": [
+          {
+            "id": 2,
+            "branchId": 2,
+            "code": "CUST-002",
+            "name": "Budi Santoso",
+            "phone": "081298765432",
+            "address": "Jl. Merdeka No. 45",
+            "notes": null,
+            "status": "ACTIVE",
+            "createdAt": "2026-11-26T10:04:27.570Z",
+            "updatedAt": "2026-11-27T13:55:14.804Z"
+          }
+        ],
+        "meta": {
+          "page": 1,
+          "limit": 10,
+          "total": 3,
+          "totalPages": 1
+        }
+      }
+    },
+    "pelanggan_create": {
+      "url": "http://localhost:3100/api/customers",
+      "method": "POST",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 2
+        },
+        "body": {
+          "name": "Bu Sari",
+          "phone": "081234567890"
+        }
+      },
+      "notes": "Branch-owned. Update: PUT /api/customers/:id; deactivate: PATCH /api/customers/:id/status {isActive:false}."
+    },
+    "loyalty_settings": {
+      "url": "http://localhost:3100/api/loyalty-settings",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>"
+        }
+      },
+      "response": {
+        "success": true,
+        "data": {
+          "id": 1,
+          "freeEvery": 2,
+          "updatedAt": "2026-12-02T07:23:59.168Z",
+          "updatedBy": 1
+        }
+      }
+    },
+    "loyalty_set": {
+      "url": "http://localhost:3100/api/loyalty-settings",
+      "method": "PUT",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <superadmin token>"
+        },
+        "body": {
+          "freeEvery": 10
+        }
+      },
+      "notes": "Owner (superadmin) only. freeEvery = one free nota per N qualified member orders."
+    },
+    "loyalty_member": {
+      "url": "http://localhost:3100/api/customers/:id/loyalty",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 2
+        }
+      },
+      "response": {
+        "success": true,
+        "data": {
+          "customerId": 2,
+          "qualifiedCount": 0,
+          "freeEvery": 2,
+          "freeSlotsAvailable": 0
+        }
+      }
+    },
+    "_loyalty_rules": "qualified order = customerId set + LUNAS + PICKED_UP + not free; freeSlotsAvailable = floor(qualifiedCount / freeEvery) - consumedFreeNotas(non-cancelled); useFree=true order: ALL items priced 0, total 0, LUNAS + PICKED_UP immediately, admin/superadmin only (kasir 403); void approved on a free nota returns the slot automatically"
+  }
+}

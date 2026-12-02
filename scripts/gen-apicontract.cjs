@@ -1,0 +1,294 @@
+/* Build apicontractMobile.json for the laundry Android client.
+ * Hits the live dev server (http://localhost:3100) with seeded superadmin
+ * credentials and captures REAL request/response examples per screen.
+ * Output: docs/apicontractMobile.json (git-tracked). Run: node scripts/gen-apicontract.cjs
+ */
+const fs = require('fs');
+const path = require('path');
+require('dotenv').config();
+
+const BASE = 'http://localhost:3100';
+const CRED = {
+  email: process.env.SEED_SUPERADMIN_EMAIL,
+  password: process.env.SEED_SUPERADMIN_PASSWORD,
+};
+
+async function api(method, url, { token, body, branchId } = {}) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  if (branchId) headers['X-Branch-Id'] = String(branchId);
+  const res = await fetch(BASE + url, {
+    method,
+    headers,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const json = await res.json().catch(() => null);
+  return { status: res.status, json };
+}
+
+function trim(json, depth = 0) {
+  if (json === null || json === undefined) return json;
+  if (Array.isArray(json)) return json.length ? [trim(json[0], depth + 1)] : [];
+  if (typeof json === 'object') {
+    if (depth > 3) return '...';
+    const out = {};
+    for (const [k, v] of Object.entries(json).slice(0, 20)) out[k] = trim(v, depth + 1);
+    return out;
+  }
+  if (typeof json === 'string' && json.length > 40) return json.slice(0, 37) + '...';
+  return json;
+}
+
+function screen(url, method, request, response) {
+  const s = { url: BASE + url, method: method.toUpperCase() };
+  if (request) s.request = trim(request);
+  s.response = trim(response);
+  return s;
+}
+
+(async () => {
+  // login
+  const login = await api('POST', '/api/auth/login', { body: CRED });
+  if (!login.json?.data?.token) {
+    console.error('LOGIN FAILED:', JSON.stringify(login).slice(0, 300));
+    process.exit(1);
+  }
+  const token = login.json.data.token;
+  console.log('login ok, scope:', login.json.data.user.scopeType);
+
+  // pick the first branch for ALL-scope profile switching
+  const branches = await api('GET', '/api/branches', { token });
+  const branch = branches.json.data?.[0];
+  console.log('branch:', branch?.id, branch?.name);
+
+  // find a branch that actually HAS customers (seeded customers live in
+  // branch 2/3, not the central branch) so the loyalty screen has a sample
+  let customerBranch = branch;
+  let customers = { status: 404, json: { data: [] } };
+  for (const b of branches.json.data || []) {
+    const c = await api('GET', '/api/customers', { token, branchId: b.id });
+    if (c.json?.data?.length) { customers = c; customerBranch = b; break; }
+  }
+  console.log('customer branch:', customerBranch?.id, (customers.json?.data || []).length, 'customers');
+
+  // ---- data collection ----
+  const me = await api('GET', '/api/auth/me', { token });
+  const roles = await api('GET', '/api/roles', { token });
+  const cats = await api('GET', '/api/categories', { token });
+  const units = await api('GET', '/api/units', { token });
+  const services = await api('GET', '/api/services', { token });
+  const resolved = await api('GET', '/api/services/prices/resolved', { token, branchId: branch.id });
+  const prices = await api('GET', '/api/services/prices', { token, branchId: branch.id });
+  const promos = await api('GET', '/api/promos', { token, branchId: branch.id });
+  const loyaltySettings = await api('GET', '/api/loyalty-settings', { token });
+  const shiftTemplates = await api('GET', '/api/shift-templates', { token, branchId: branch.id });
+  const stocks = await api('GET', '/api/branch-stocks', { token, branchId: branch.id });
+  const coinBalance = await api('GET', '/api/coin-movements/balance', { token, branchId: branch.id });
+  const coinMovements = await api('GET', '/api/coin-movements', { token, branchId: branch.id });
+  const orders = await api('GET', '/api/orders', { token, branchId: branch.id });
+  const order = orders.json?.data?.[0]
+    ? await api('GET', `/api/orders/${orders.json.data[0].id}`, { token, branchId: branch.id })
+    : { status: 200, json: { note: 'no seeded order — see request body example' } };
+  const receipt = orders.json?.data?.[0]
+    ? await api('GET', `/api/orders/${orders.json.data[0].id}/receipt`, { token, branchId: branch.id })
+    : null;
+  const receivables = await api('GET', '/api/receivables', { token, branchId: branch.id });
+  const voidReqs = await api('GET', '/api/void-requests', { token, branchId: branch.id });
+  const expenses = await api('GET', '/api/expenses', { token, branchId: branch.id });
+  const recap = await api('GET', '/api/reports/shift-recap', { token, branchId: branch.id });
+  const closures = await api('GET', '/api/shift-closures', { token, branchId: branch.id });
+  const priceHistories = await api('GET', '/api/price-histories', { token, branchId: branch.id });
+  const loyalty = customers.json?.data?.[0]
+    ? await api('GET', `/api/customers/${customers.json.data[0].id}/loyalty`, { token, branchId: customerBranch.id })
+    : null;
+  const custList = customers; // captured from customerBranch above
+  const custToken = { token, branchId: customerBranch.id };
+
+  const contract = {
+    'API CONTRACT FOR MOBILE': {
+      '_conventions': {
+        base_url: BASE + '/api',
+        auth: 'Authorization: Bearer <token> on every endpoint except login/refresh',
+        token_source: 'POST /api/auth/login -> data.token (in the JSON BODY, not a cookie)',
+        branch_profile: 'ALL-scope users (owner) send header X-Branch-Id: <id> to pick a branch; branch users are scoped automatically',
+        envelope_success: { success: true, message: 'string', data: 'object|list', meta: 'optional {page,limit,total,totalPages}' },
+        envelope_error: { success: false, error: { code: 'VALIDATION_ERROR|UNAUTHORIZED|FORBIDDEN|NOT_FOUND|CONFLICT', message: 'human readable' } },
+        money: 'decimal string, e.g. "8000" or "6000.5" — never a JS float',
+        qty: 'KG may be fractional ("2.5"); ITEM/COIN/SASET must be whole numbers',
+        status_codes: { 400: 'validation', 401: 'auth', 403: 'permission', 404: 'not found or cross-branch', 409: 'conflict' },
+      },
+
+      login: screen('/api/auth/login', 'POST', { body: { email: CRED.email, password: '<password>' } }, login.json),
+
+      me: screen('/api/auth/me', 'GET', { header: { Authorization: 'Bearer <token>' } }, me.json),
+
+      roles: screen('/api/roles', 'GET', { header: { Authorization: 'Bearer <token>' } }, roles.json),
+
+      branches: screen('/api/branches', 'GET', { header: { Authorization: 'Bearer <token>' } }, branches.json),
+
+      // ---- kasir catalogue ----
+      categories: screen('/api/categories', 'GET', { header: { Authorization: 'Bearer <token>' } }, cats.json),
+      units: screen('/api/units', 'GET', { header: { Authorization: 'Bearer <token>' } }, units.json),
+
+      services: screen('/api/services', 'GET', { header: { Authorization: 'Bearer <token>' } }, services.json),
+
+      hargaOutlet_resolved: screen('/api/services/prices/resolved', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, resolved.json),
+
+      hargaOutlet_override_list: screen('/api/services/prices', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, prices.json),
+
+      hargaOutlet_override_set: {
+        url: BASE + '/api/services/prices',
+        method: 'PUT',
+        request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id }, body: { serviceId: 1, price: '7500' } },
+        notes: 'Upserts THIS branch override. Same price = no price_histories row. Branch admin only (kasir 403).',
+      },
+
+      priceHistories: screen('/api/price-histories?serviceId=&page=1&limit=20', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, priceHistories.json),
+
+      promos: screen('/api/promos', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, promos.json),
+
+      // ---- shifts ----
+      shiftTemplates: screen('/api/shift-templates', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, shiftTemplates.json),
+
+      // ---- orders (nota) ----
+      createNota: {
+        url: BASE + '/api/orders',
+        method: 'POST',
+        request: {
+          header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
+          body: {
+            items: [{ serviceId: 1, qty: '2.5', notes: 'cabutan' }],
+            payments: [{ method: 'CASH', amount: '10000' }],
+            customerId: null,
+            useFree: false,
+          },
+        },
+        notes: [
+          'totals (subtotal/total/paidAmount/bbAmount) are NEVER sent — server computes them',
+          'unitPrice is validated against the effective price (override+promo); stale device price = 400',
+          'useFree=true (admin only): full-free nota, requires customerId, payments must be empty, consumes a loyalty slot',
+          'statusBayar: LUNAS | BAYAR_BELAKANG; statusProduksi chain: RECEIVED->PROCESSING->DONE->PICKED_UP',
+        ].join('; '),
+      },
+
+      notaList: screen('/api/orders?page=1&limit=20', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, orders.json),
+
+      notaDetail: screen('/api/orders/:id', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, order.json),
+
+      notaReceipt: receipt ? screen('/api/orders/:id/receipt', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, receipt.json) : undefined,
+
+      notaPayment: {
+        url: BASE + '/api/orders/:id/payments',
+        method: 'POST',
+        request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id }, body: { method: 'CASH', amount: '20000', tenderedAmount: '50000' } },
+        notes: 'amount = money APPLIED; tenderedAmount = cash handed over (change computed). QRIS sends no tenderedAmount.',
+      },
+
+      notaStatus: {
+        url: BASE + '/api/orders/:id/status',
+        method: 'PATCH',
+        request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id }, body: { status: 'DONE' } },
+        notes: 'Lifecycle enforced; skipping steps = 409. PICKED_UP and CANCELLED are terminal (CANCELLED only via void approval).',
+      },
+
+      piutang: screen('/api/receivables', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, receivables.json),
+
+      // ---- void (pengajuan batal) ----
+      pengajuanBatal_create: {
+        url: BASE + '/api/orders/:id/void-requests',
+        method: 'POST',
+        request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id }, body: { reason: 'salah input' } },
+        notes: 'Kasir asks; only RECEIVED/PROCESSING orders; one PENDING per order (409).',
+      },
+
+      pengajuanBatal_list: screen('/api/void-requests?status=PENDING', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, voidReqs.json),
+
+      pengajuanBatal_decide: {
+        url: BASE + '/api/void-requests/:id/decide',
+        method: 'POST',
+        request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id }, body: { decision: 'APPROVED' } },
+        notes: 'Owner decides. APPROVED -> order CANCELLED + stock/coins restored + loyalty slot returned. Requester cannot decide their own (403).',
+      },
+
+      // ---- expenses ----
+      pengeluaran: screen('/api/expenses?from=2026-12-01&to=2026-12-31', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, expenses.json),
+
+      pengeluaran_create: {
+        url: BASE + '/api/expenses',
+        method: 'POST',
+        request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id }, body: { category: 'LISTRIK', amount: '50000', note: 'token listrik' } },
+        notes: 'Free-text category (LISTRIK/AIR/GAS/GAJI/LAINNYA). Soft-delete = PATCH /api/expenses/:id/status {status:"INACTIVE"}.',
+      },
+
+      // ---- reports ----
+      rekapShift: screen('/api/reports/shift-recap?date=2026-12-02&shiftTemplateId=1', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, recap.json),
+
+      tutupKasir: {
+        url: BASE + '/api/shift-closures',
+        method: 'POST',
+        request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id }, body: { businessDate: '2026-12-02', shiftTemplateId: 1, physicalCash: '150000' } },
+        notes: 'Server RECOMPUTES the recap and freezes it. One closure per (branch,date,shift) = 409 duplicate. Immutable — no update/delete.',
+      },
+
+      tutupKasir_list: screen('/api/shift-closures?from=2026-12-01&to=2026-12-31', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, closures.json),
+
+      // ---- stock & coins ----
+      stok: screen('/api/branch-stocks', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, stocks.json),
+
+      stok_opname: {
+        url: BASE + '/api/branch-stocks/:serviceId',
+        method: 'PUT',
+        request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id }, body: { quantity: 12 } },
+        notes: 'Sets the shelf count. Status derived: HABIS/MENIPIS/AMAN. Movements ledger: GET /api/branch-stocks/movements.',
+      },
+
+      mutasiKoin: screen('/api/coin-movements', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, coinMovements.json),
+
+      saldoKoin: screen('/api/coin-movements/balance', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, coinBalance.json),
+
+      mutasiKoin_create: {
+        url: BASE + '/api/coin-movements',
+        method: 'POST',
+        request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id }, body: { type: 'BELI_SUPPLIER', quantity: 100, note: 'beli koin' } },
+        notes: 'type: PANEN_COIN_BOX|KOMPENSASI_MESIN_RUSAK|BELI_SUPPLIER|KOREKSI_AUDIT (manual) — JUAL is system-only (400 on manual POST).',
+      },
+
+      // ---- customers + loyalty ----
+      pelanggan: screen('/api/customers?search=&page=1&limit=20', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': customerBranch.id } }, custList.json),
+
+      pelanggan_create: {
+        url: BASE + '/api/customers',
+        method: 'POST',
+        request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': customerBranch.id }, body: { name: 'Bu Sari', phone: '081234567890' } },
+        notes: 'Branch-owned. Update: PUT /api/customers/:id; deactivate: PATCH /api/customers/:id/status {isActive:false}.',
+      },
+
+      loyalty_settings: screen('/api/loyalty-settings', 'GET', { header: { Authorization: 'Bearer <token>' } }, loyaltySettings.json),
+
+      loyalty_set: {
+        url: BASE + '/api/loyalty-settings',
+        method: 'PUT',
+        request: { header: { Authorization: 'Bearer <superadmin token>' }, body: { freeEvery: 10 } },
+        notes: 'Owner (superadmin) only. freeEvery = one free nota per N qualified member orders.',
+      },
+
+      loyalty_member: loyalty ? screen('/api/customers/:id/loyalty', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': customerBranch.id } }, loyalty.json) : undefined,
+
+      '_loyalty_rules': [
+        'qualified order = customerId set + LUNAS + PICKED_UP + not free',
+        'freeSlotsAvailable = floor(qualifiedCount / freeEvery) - consumedFreeNotas(non-cancelled)',
+        'useFree=true order: ALL items priced 0, total 0, LUNAS + PICKED_UP immediately, admin/superadmin only (kasir 403)',
+        'void approved on a free nota returns the slot automatically',
+      ].join('; '),
+    },
+  };
+
+  // drop undefined screens (no data to sample)
+  for (const k of Object.keys(contract['API CONTRACT FOR MOBILE'])) {
+    if (contract['API CONTRACT FOR MOBILE'][k] === undefined) delete contract['API CONTRACT FOR MOBILE'][k];
+  }
+
+  const out = path.join(__dirname, '..', 'docs', 'apicontractMobile.json');
+  fs.writeFileSync(out, JSON.stringify(contract, null, 2));
+  console.log('written:', out, fs.statSync(out).size, 'bytes');
+})().catch((e) => { console.error(e); process.exit(1); });
