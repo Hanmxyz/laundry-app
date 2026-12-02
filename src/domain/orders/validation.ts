@@ -19,6 +19,7 @@
 import { z } from 'zod';
 
 import { toCents } from '../shared/money';
+import { normalizeIndonesianPhone, PHONE_MAX_DIGITS, PHONE_MIN_DIGITS } from '../shared/phone';
 
 /** The branch comes from the session; a payload copy is refused loudly. */
 const forbiddenBranchId = z
@@ -37,6 +38,25 @@ const forbiddenShiftId = z
       'currently OPEN; open a shift first.',
   })
   .optional();
+
+/**
+ * The number to WhatsApp, snapshotted on the nota.
+ *
+ * Optional, but when present it must be a plausible Indonesian number — the
+ * same rule (and the same normaliser) as the customer write side, so a number
+ * typed at the counter can never be stored in a form a WhatsApp link cannot use.
+ */
+const customerPhone = z
+  .string()
+  .trim()
+  .max(32, 'Phone must be at most 32 characters')
+  .nullable()
+  .optional()
+  .refine((value) => value == null || value === '' || normalizeIndonesianPhone(value) !== null, {
+    message:
+      'Phone must be a plausible Indonesian number: 08xx, 628xx or +628xx, ' +
+      `${PHONE_MIN_DIGITS}-${PHONE_MAX_DIGITS} digits after normalisation`,
+  });
 
 const MONEY_PATTERN = /^\d{1,12}(\.\d{1,2})?$/;
 const QTY_PATTERN = /^\d{1,7}(\.\d{1,3})?$/;
@@ -153,6 +173,8 @@ export const createOrderSchema = z
     customerId: z.number().int().positive().optional(),
     /** Required for a walk-in with no customer row; ignored when customerId is set. */
     customerName: z.string().trim().min(1).max(150).optional(),
+    /** Snapshot of the number to WhatsApp; for a walk-in it is the only place it can live. */
+    customerPhone,
     promisedAt: isoDateTime.optional(),
     discount: money.optional(),
     notes: z.string().trim().max(1000).optional(),

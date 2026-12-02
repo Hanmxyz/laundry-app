@@ -51,6 +51,8 @@ export interface OrderView {
   shiftId: number;
   customerId: number | null;
   customerName: string;
+  /** Snapshot of the number to WhatsApp: the customer's number at order time, or one typed in for a walk-in. */
+  customerPhone: string | null;
   status: OrderStatus;
   /** Wave 7: true when this nota was written as a redeemed loyalty slot. */
   isFree: boolean;

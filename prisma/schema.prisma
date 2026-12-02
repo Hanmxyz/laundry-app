@@ -459,6 +459,10 @@ model Order {
   isFree       Boolean     @default(false) @map("is_free")
   /// Denormalised so a walk-in (no customer row) still prints a name.
   customerName String      @map("customer_name") @db.VarChar(150)
+  /// Snapshot of the number to WhatsApp: `customers.phone` at order time, or a
+  /// number the cashier typed in for a walk-in (customer_id NULL). Frozen on the
+  /// nota so a reprint keeps the number the shop actually used; NULL = unknown.
+  customerPhone String?    @map("customer_phone") @db.VarChar(32)
   status       OrderStatus @default(RECEIVED) @map("status")
   receivedAt   DateTime    @default(now()) @map("received_at")
   promisedAt   DateTime?   @map("promised_at")

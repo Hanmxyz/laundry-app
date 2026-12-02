@@ -99,7 +99,8 @@ the whole token family. `GET /auth/me` — session user.
 
 ```json
 {
-  "shiftTemplateId": 3,
+  "customerName": "Bu Siti",
+  "customerPhone": "0812-3456-7890",
   "items": [
     { "serviceId": 12, "qty": "2.5", "unitPrice": "8000", "notes": null }
   ],
@@ -110,6 +111,17 @@ the whole token family. `GET /auth/me` — session user.
 }
 ```
 
+- The shift is resolved SERVER-SIDE from the Jakarta clock — never send a shift
+  id. The schema is strict: an unknown key (including a legacy
+  `shiftTemplateId`) is a 400.
+- `customerPhone` (optional) is the number to WhatsApp, stored as a SNAPSHOT on
+  the nota. Send it for a walk-in (`customerName`, no `customerId`) — that is
+  the only place the number can live. With a registered `customerId` the server
+  copies `customers.phone` when the field is omitted, and an explicit
+  `customerPhone` overrides it. Accepted as `08xx`, `628xx` or `+628xx` and
+  normalised to one canonical `08xx` form (`0812-3456-7890` -> `08123456789`);
+  an implausible number is a 400 `VALIDATION_ERROR` on `customerPhone`. Absent
+  and unknown -> `null`.
 - `unitPrice` is the device's display price — the server compares it with the
   EFFECTIVE price (override + promo-aware) and 400s on mismatch ("refresh the
   price list").
@@ -124,7 +136,11 @@ the whole token family. `GET /auth/me` — session user.
   LUNAS by construction (bb = 0). 400 `No free slot available` when the
   customer has no redeemable slot.
 - Response `data`: order with `code` (`IST-YYYYMMDD-NNN`), `statusBayar`
-  (LUNAS / BAYAR_BELAKANG), `statusProduksi` (RECEIVED→PROCESSING→DONE→PICKED_UP), items, payments.
+  (LUNAS / BAYAR_BELAKANG), `statusProduksi` (RECEIVED→PROCESSING→DONE→PICKED_UP),
+  `customerName`, `customerPhone` (normalised `08xx` or `null` — use it to build
+  the WhatsApp link: `https://wa.me/62<number without the leading 0>`), items,
+  payments. `GET /orders` and `GET /orders/:id` return the same `customerPhone`;
+  `/orders/:id/receipt` also carries it inside `order`.
 
 Other routes: `GET /orders` (list, filters date/status), `GET /orders/:id`,
 `GET /orders/:id/receipt`, `POST /orders/:id/payments` `{ method, amount }`,

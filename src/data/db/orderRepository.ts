@@ -111,6 +111,7 @@ function toOrderView(row: OrderWithRelations): OrderView {
     shiftId: row.shiftId,
     customerId: row.customerId,
     customerName: row.customerName,
+    customerPhone: row.customerPhone,
     status: row.status as OrderStatus,
     isFree: row.isFree,
     receivedAt: row.receivedAt.toISOString(),
@@ -321,15 +322,20 @@ export class PrismaOrderRepository implements OrderRepository {
       // The covering shift template was resolved by the usecase (input.shiftId);
       // the repository writes it verbatim.
       let customerName = input.customerName;
+      // A phone typed at the counter wins; otherwise a registered customer
+      // supplies its own number. Both are a SNAPSHOT: a later edit to the
+      // customer row must never rewrite what this nota recorded.
+      let customerPhone = input.customerPhone;
 
       if (input.customerId !== null) {
         const customer = await tx.customer.findFirst({
           where: { id: input.customerId, branchId: input.branchId },
-          select: { id: true, name: true },
+          select: { id: true, name: true, phone: true },
         });
 
         if (!customer) throw new NotFoundError('Customer');
         customerName = customerName ?? customer.name;
+        customerPhone = customerPhone ?? customer.phone;
       }
 
       if (!customerName) {
@@ -443,6 +449,7 @@ export class PrismaOrderRepository implements OrderRepository {
           shiftId: input.shiftId,
           customerId: input.customerId,
           customerName,
+          customerPhone,
           status: input.useFree ? 'PICKED_UP' : 'RECEIVED',
           // A free nota is settled the moment it is written: total 0, paid 0,
           // bb 0 — LUNAS by construction, and PICKED_UP so it never shows up

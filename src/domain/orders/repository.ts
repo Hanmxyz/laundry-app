@@ -36,6 +36,11 @@ export interface CreateOrderInput {
   customerId: number | null;
   /** Used when `customerId` is null, and as the printed name otherwise. */
   customerName: string | null;
+  /**
+   * Normalised `08xx` snapshot of the number to WhatsApp. Null when unknown; the
+   * repository fills it from the registered customer when the client omitted it.
+   */
+  customerPhone: string | null;
   promisedAt: Date | null;
   /** Decimal string; `"0"` when the nota carries no discount. */
   discount: string;

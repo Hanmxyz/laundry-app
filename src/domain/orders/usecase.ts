@@ -13,6 +13,7 @@ import { NotFoundError, ValidationError, ConflictError } from '../../config/erro
 import { PaginationParams } from '../../utils/pagination';
 import { jakartaBusinessDate, jakartaMinutesOfDay } from '../shared/jakarta';
 import { compareMoney, sumMoney, subtractMoney } from '../shared/money';
+import { normalizeIndonesianPhone } from '../shared/phone';
 import { requireWriteBranchId, WriteScope } from '../shared/tenant';
 import { shiftTemplateRepository } from '../../data/db/shiftTemplateRepository';
 import { OrderListResult, OrderStatus, OrderView, ReceiptView } from './entity';
@@ -108,6 +109,9 @@ export class CreateOrderUsecase {
       branchId,
       customerId: payload.customerId ?? null,
       customerName: payload.customerName ?? null,
+      // Zod has already refused an implausible number, so this is a pure
+      // normalisation; an absent/empty value simply means "no phone known".
+      customerPhone: payload.customerPhone ? normalizeIndonesianPhone(payload.customerPhone) : null,
       promisedAt: payload.promisedAt ? new Date(payload.promisedAt) : null,
       discount: payload.discount ?? '0',
       notes: payload.notes ?? null,
