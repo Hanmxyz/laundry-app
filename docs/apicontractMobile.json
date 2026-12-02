@@ -41,8 +41,8 @@
         "success": true,
         "message": "Login successful",
         "data": {
-          "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9....",
-          "refreshToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9....",
+          "token": "<jwt>",
+          "refreshToken": "<jwt>",
           "user": {
             "id": 1,
             "name": "Super Admin",
@@ -249,7 +249,7 @@
         "meta": {
           "page": 1,
           "limit": 10,
-          "total": 14,
+          "total": 15,
           "totalPages": 2
         }
       }
@@ -273,9 +273,9 @@
             "name": "Bed Cover",
             "unitType": "ITEM",
             "category": "FULL_SERVICE",
-            "price": "25000",
+            "price": "30000",
             "basePrice": "25000",
-            "overridden": false
+            "overridden": true
           }
         ]
       }
@@ -292,7 +292,15 @@
       "response": {
         "success": true,
         "message": "Branch prices fetched",
-        "data": []
+        "data": [
+          {
+            "id": 185,
+            "branchId": 1,
+            "serviceId": 5,
+            "price": "30000",
+            "updatedAt": "2026-12-02T15:18:46.541Z"
+          }
+        ]
       }
     },
     "hargaOutlet_override_set": {
@@ -321,12 +329,22 @@
       },
       "response": {
         "success": true,
-        "data": [],
+        "data": [
+          {
+            "id": 440,
+            "serviceId": 5,
+            "branchId": 1,
+            "oldPrice": null,
+            "newPrice": "30000",
+            "changedBy": 1834,
+            "effectiveAt": "2026-12-02T15:18:46.543Z"
+          }
+        ],
         "meta": {
           "page": 1,
           "limit": 10,
-          "total": 0,
-          "totalPages": 0
+          "total": 1,
+          "totalPages": 1
         }
       }
     },
@@ -408,10 +426,12 @@
             }
           ],
           "customerId": null,
+          "customerName": "Bu Siti",
+          "customerPhone": "0812-3456-7890",
           "useFree": false
         }
       },
-      "notes": "totals (subtotal/total/paidAmount/bbAmount) are NEVER sent — server computes them; unitPrice is validated against the effective price (override+promo); stale device price = 400; useFree=true (admin only): full-free nota, requires customerId, payments must be empty, consumes a loyalty slot; statusBayar: LUNAS | BAYAR_BELAKANG; statusProduksi chain: RECEIVED->PROCESSING->DONE->PICKED_UP"
+      "notes": "totals (subtotal/total/paidAmount/bbAmount) are NEVER sent — server computes them; unitPrice is validated against the effective price (override+promo); stale device price = 400; no shift id is sent — the server resolves the covering shift template from the Jakarta clock (409 when none covers now); customerPhone (optional) is the WhatsApp number, snapshotted on the nota: send it for a walk-in (customerId null) — the only place it can live; with a customerId the server copies customers.phone when omitted and an explicit value overrides it; customerPhone accepts 08xx / 628xx / +628xx and is normalised to one 08xx form (0812-3456-7890 -> 08123456789); implausible = 400 VALIDATION_ERROR; absent/unknown = null; useFree=true (admin only): full-free nota, requires customerId, payments must be empty, consumes a loyalty slot; statusBayar: LUNAS | BAYAR_BELAKANG; statusProduksi chain: RECEIVED->PROCESSING->DONE->PICKED_UP"
     },
     "notaList": {
       "url": "http://localhost:3100/api/orders?page=1&limit=20",
@@ -419,17 +439,40 @@
       "request": {
         "header": {
           "Authorization": "Bearer <token>",
-          "X-Branch-Id": 1
+          "X-Branch-Id": 2
         }
       },
       "response": {
         "success": true,
-        "data": [],
+        "data": [
+          {
+            "id": 1389,
+            "branchId": 2,
+            "code": "IST-20261203-001",
+            "businessDate": "2026-12-03",
+            "shiftId": 426,
+            "customerId": null,
+            "customerName": "Bu Siti",
+            "customerPhone": "081234567890",
+            "status": "RECEIVED",
+            "isFree": false,
+            "receivedAt": "2026-12-02T17:27:25.512Z",
+            "promisedAt": null,
+            "finishedAt": null,
+            "pickedUpAt": null,
+            "subtotal": "10000",
+            "discount": "0",
+            "total": "10000",
+            "paidAmount": "10000",
+            "bbAmount": "0",
+            "notes": null
+          }
+        ],
         "meta": {
           "page": 1,
-          "limit": 10,
-          "total": 0,
-          "totalPages": 0
+          "limit": 1,
+          "total": 6,
+          "totalPages": 6
         }
       }
     },
@@ -439,12 +482,87 @@
       "request": {
         "header": {
           "Authorization": "Bearer <token>",
-          "X-Branch-Id": 1
+          "X-Branch-Id": 2
         }
       },
       "response": {
-        "note": "no seeded order — see request body ex..."
+        "success": true,
+        "data": {
+          "id": 1389,
+          "branchId": 2,
+          "code": "IST-20261203-001",
+          "businessDate": "2026-12-03",
+          "shiftId": 426,
+          "customerId": null,
+          "customerName": "Bu Siti",
+          "customerPhone": "081234567890",
+          "status": "RECEIVED",
+          "isFree": false,
+          "receivedAt": "2026-12-02T17:27:25.512Z",
+          "promisedAt": null,
+          "finishedAt": null,
+          "pickedUpAt": null,
+          "subtotal": "10000",
+          "discount": "0",
+          "total": "10000",
+          "paidAmount": "10000",
+          "bbAmount": "0",
+          "notes": null
+        }
       }
+    },
+    "notaReceipt": {
+      "url": "http://localhost:3100/api/orders/:id/receipt",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 2
+        }
+      },
+      "response": {
+        "success": true,
+        "data": {
+          "branch": {
+            "id": 2,
+            "code": "BR-ISTIQOMAH",
+            "name": "Istiqomah",
+            "address": "Istiqomah branch",
+            "phone": null
+          },
+          "customer": null,
+          "order": {
+            "id": 1389,
+            "branchId": 2,
+            "code": "IST-20261203-001",
+            "businessDate": "2026-12-03",
+            "shiftId": 426,
+            "customerId": null,
+            "customerName": "Bu Siti",
+            "customerPhone": "081234567890",
+            "status": "RECEIVED",
+            "isFree": false,
+            "receivedAt": "2026-12-02T17:27:25.512Z",
+            "promisedAt": null,
+            "finishedAt": null,
+            "pickedUpAt": null,
+            "subtotal": "10000",
+            "discount": "0",
+            "total": "10000",
+            "paidAmount": "10000",
+            "bbAmount": "0",
+            "notes": null
+          },
+          "balance": {
+            "total": "10000.00",
+            "paid": "10000.00",
+            "remaining": "0.00",
+            "fullyPaid": true
+          },
+          "printedAt": "2026-12-02T17:27:25.840Z"
+        }
+      },
+      "notes": "customer is null for a walk-in (no customer row) — order.customerPhone still carries the number snapshotted on the nota, so the WhatsApp button works either way"
     },
     "notaPayment": {
       "url": "http://localhost:3100/api/orders/:id/payments",
@@ -645,7 +763,21 @@
       "response": {
         "success": true,
         "message": "Branch stock fetched",
-        "data": []
+        "data": [
+          {
+            "serviceId": 1008,
+            "code": "SABUN",
+            "name": "Sabun",
+            "unitType": "ITEM",
+            "price": "2000",
+            "quantity": 0,
+            "minStock": 5,
+            "status": "HABIS",
+            "belowMinStock": true,
+            "hasCount": false,
+            "updatedAt": null
+          }
+        ]
       }
     },
     "stok_opname": {
@@ -777,7 +909,7 @@
         "data": {
           "id": 1,
           "freeEvery": 2,
-          "updatedAt": "2026-12-02T07:23:59.168Z",
+          "updatedAt": "2026-12-02T17:24:31.179Z",
           "updatedBy": 1
         }
       }

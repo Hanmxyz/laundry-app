@@ -140,7 +140,9 @@ the whole token family. `GET /auth/me` — session user.
   `customerName`, `customerPhone` (normalised `08xx` or `null` — use it to build
   the WhatsApp link: `https://wa.me/62<number without the leading 0>`), items,
   payments. `GET /orders` and `GET /orders/:id` return the same `customerPhone`;
-  `/orders/:id/receipt` also carries it inside `order`.
+  `/orders/:id/receipt` also carries it inside `order` — and for a walk-in
+  `receipt.customer` is `null` while `receipt.order.customerPhone` still holds
+  the number, so the WhatsApp button works either way.
 
 Other routes: `GET /orders` (list, filters date/status), `GET /orders/:id`,
 `GET /orders/:id/receipt`, `POST /orders/:id/payments` `{ method, amount }`,

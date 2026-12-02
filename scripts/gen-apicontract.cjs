@@ -32,7 +32,14 @@ function trim(json, depth = 0) {
   if (typeof json === 'object') {
     if (depth > 3) return '...';
     const out = {};
-    for (const [k, v] of Object.entries(json).slice(0, 20)) out[k] = trim(v, depth + 1);
+    for (const [k, v] of Object.entries(json).slice(0, 20)) {
+      // Never let a credential, a JWT or a real account identifier reach a
+      // git-tracked document — placeholders only.
+      if (k === 'token' || k === 'refreshToken') out[k] = '<jwt>';
+      else if (k === 'email') out[k] = '<email>';
+      else if (k === 'password') out[k] = '<password>';
+      else out[k] = trim(v, depth + 1);
+    }
     return out;
   }
   if (typeof json === 'string' && json.length > 40) return json.slice(0, 37) + '...';
@@ -71,6 +78,16 @@ function screen(url, method, request, response) {
   }
   console.log('customer branch:', customerBranch?.id, (customers.json?.data || []).length, 'customers');
 
+  // find a branch that actually HAS orders so the nota screens carry a real
+  // sample instead of "no seeded order" — the central branch is usually empty
+  let orderBranch = branch;
+  let ordersPick = { status: 404, json: { data: [] } };
+  for (const b of branches.json.data || []) {
+    const o = await api('GET', '/api/orders?limit=1', { token, branchId: b.id });
+    if (o.json?.data?.length) { ordersPick = o; orderBranch = b; break; }
+  }
+  console.log('order branch:', orderBranch?.id, (ordersPick.json?.data || []).length, 'order(s)');
+
   // ---- data collection ----
   const me = await api('GET', '/api/auth/me', { token });
   const roles = await api('GET', '/api/roles', { token });
@@ -85,12 +102,12 @@ function screen(url, method, request, response) {
   const stocks = await api('GET', '/api/branch-stocks', { token, branchId: branch.id });
   const coinBalance = await api('GET', '/api/coin-movements/balance', { token, branchId: branch.id });
   const coinMovements = await api('GET', '/api/coin-movements', { token, branchId: branch.id });
-  const orders = await api('GET', '/api/orders', { token, branchId: branch.id });
+  const orders = ordersPick;
   const order = orders.json?.data?.[0]
-    ? await api('GET', `/api/orders/${orders.json.data[0].id}`, { token, branchId: branch.id })
+    ? await api('GET', `/api/orders/${orders.json.data[0].id}`, { token, branchId: orderBranch.id })
     : { status: 200, json: { note: 'no seeded order — see request body example' } };
   const receipt = orders.json?.data?.[0]
-    ? await api('GET', `/api/orders/${orders.json.data[0].id}/receipt`, { token, branchId: branch.id })
+    ? await api('GET', `/api/orders/${orders.json.data[0].id}/receipt`, { token, branchId: orderBranch.id })
     : null;
   const receivables = await api('GET', '/api/receivables', { token, branchId: branch.id });
   const voidReqs = await api('GET', '/api/void-requests', { token, branchId: branch.id });
@@ -118,7 +135,7 @@ function screen(url, method, request, response) {
         status_codes: { 400: 'validation', 401: 'auth', 403: 'permission', 404: 'not found or cross-branch', 409: 'conflict' },
       },
 
-      login: screen('/api/auth/login', 'POST', { body: { email: CRED.email, password: '<password>' } }, login.json),
+      login: screen('/api/auth/login', 'POST', { body: { email: '<email>', password: '<password>' } }, login.json),
 
       me: screen('/api/auth/me', 'GET', { header: { Authorization: 'Bearer <token>' } }, me.json),
 
@@ -160,22 +177,33 @@ function screen(url, method, request, response) {
             items: [{ serviceId: 1, qty: '2.5', notes: 'cabutan' }],
             payments: [{ method: 'CASH', amount: '10000' }],
             customerId: null,
+            customerName: 'Bu Siti',
+            customerPhone: '0812-3456-7890',
             useFree: false,
           },
         },
         notes: [
           'totals (subtotal/total/paidAmount/bbAmount) are NEVER sent — server computes them',
           'unitPrice is validated against the effective price (override+promo); stale device price = 400',
+          'no shift id is sent — the server resolves the covering shift template from the Jakarta clock (409 when none covers now)',
+          'customerPhone (optional) is the WhatsApp number, snapshotted on the nota: send it for a walk-in (customerId null) — the only place it can live; with a customerId the server copies customers.phone when omitted and an explicit value overrides it',
+          'customerPhone accepts 08xx / 628xx / +628xx and is normalised to one 08xx form (0812-3456-7890 -> 08123456789); implausible = 400 VALIDATION_ERROR; absent/unknown = null',
           'useFree=true (admin only): full-free nota, requires customerId, payments must be empty, consumes a loyalty slot',
           'statusBayar: LUNAS | BAYAR_BELAKANG; statusProduksi chain: RECEIVED->PROCESSING->DONE->PICKED_UP',
         ].join('; '),
       },
 
-      notaList: screen('/api/orders?page=1&limit=20', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, orders.json),
+      notaList: screen('/api/orders?page=1&limit=20', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': orderBranch.id } }, orders.json),
 
-      notaDetail: screen('/api/orders/:id', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, order.json),
+      notaDetail: screen('/api/orders/:id', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': orderBranch.id } }, order.json),
 
-      notaReceipt: receipt ? screen('/api/orders/:id/receipt', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, receipt.json) : undefined,
+      notaReceipt: receipt
+        ? {
+            ...screen('/api/orders/:id/receipt', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': orderBranch.id } }, receipt.json),
+            notes:
+              'customer is null for a walk-in (no customer row) — order.customerPhone still carries the number snapshotted on the nota, so the WhatsApp button works either way',
+          }
+        : undefined,
 
       notaPayment: {
         url: BASE + '/api/orders/:id/payments',
