@@ -156,6 +156,12 @@ export const RBAC_MATRIX: readonly RoleGrantMatrix[] = [
       // deliberately NOT a kasir action: `useFree` on order create requires
       // loyalty canUpdate (or superadmin), which the kasir role lacks.
       ['loyalty', { canRead: true }],
+      // Wave 8: the till must read the EFFECTIVE price for its own branch.
+      // `services canRead` above returns the catalogue base price, which is
+      // wrong in any branch that carries an override — the kasir would build a
+      // nota at the base price and the server would 400 it on mismatch.
+      // READ ONLY: setting an override stays with ADMIN_CABANG / SUPER_ADMIN.
+      ['branchPrices', { canRead: true }],
     ]),
   },
   {
