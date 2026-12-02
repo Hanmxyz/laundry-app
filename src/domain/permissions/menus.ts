@@ -50,6 +50,8 @@ export const MENU_KEYS = [
   'promos',
   'branchPrices',
   'priceHistories',
+  // Wave 7 — loyalty free transactions (Android: nota gratis member)
+  'loyalty',
   // Branch operations
   'orders',
   'payments',

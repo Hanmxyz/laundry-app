@@ -68,6 +68,11 @@ const GLOBAL_TABLES = new Map([
   // price domain is pusat-owned) — it applies to every branch equally, so a
   // branch_id on it would be a number that describes nothing.
   ['promos', 'pusat-owned marketing rule: one promo applies to every branch equally'],
+  // Wave 7: the loyalty threshold (one free nota per N qualified orders) is a
+  // shop-wide policy owned by the central office — a per-branch threshold would
+  // let a member earn a different number of free notas depending on which
+  // branch served them, which describes nothing. Single singleton row (id=1).
+  ['loyalty_settings', 'pusat-owned loyalty threshold: one programme, every branch equally'],
 ]);
 
 const SCHEMA_QUERIES = {

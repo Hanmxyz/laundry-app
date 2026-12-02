@@ -22,7 +22,8 @@ import type {
   OrderStatusPayload,
 } from '../../domain/orders/validation';
 import { toWriteScope, WriteScope } from '../../domain/shared/tenant';
-import { UnauthorizedError } from '../../config/errors';
+import { prisma } from '../../config/database';
+import { UnauthorizedError, ForbiddenError } from '../../config/errors';
 import { getPaginationMeta, parsePagination, PaginationQuery } from '../../utils/pagination';
 import { parseIdParam } from '../../utils/params';
 import { createdResponse, paginatedResponse, successResponse } from '../../utils/response';
@@ -45,6 +46,32 @@ function writeScope(req: Request): WriteScope {
 
 function actorId(req: Request): number | null {
   return req.user?.id ?? null;
+}
+
+/**
+ * Wave 7: redeeming a loyalty slot (`useFree`) is deliberately NOT a kasir
+ * action. `POST /api/orders` is guarded by `orders canCreate`, which the kasir
+ * holds — so the free path needs its own check ON TOP: the caller must be a
+ * superadmin or hold `canUpdate` on the `loyalty` menu key. A kasir reads the
+ * counter (loyalty R) but never spends it.
+ */
+async function assertCanUseFree(req: Request): Promise<void> {
+  if (!req.user) throw new UnauthorizedError();
+  if (req.user.isSuper) return;
+
+  if (!req.user.roleId) throw new ForbiddenError('You do not have canUpdate access on menu "loyalty"');
+
+  const grant = await prisma.roleMenuGrant.findUnique({
+    where: { roleId_menu: { roleId: req.user.roleId, menu: 'loyalty' } },
+    select: { canUpdate: true },
+  });
+
+  if (!grant?.canUpdate) {
+    throw new ForbiddenError(
+      'Redeeming a loyalty free nota is not allowed for your role. ' +
+        'Only a superadmin or a role with loyalty canUpdate may spend a free slot.'
+    );
+  }
 }
 
 /** GET /api/orders — scoped list. `?status=`, `?customerId=`, `?from=`, `?to=`, `?search=`. */
@@ -109,6 +136,7 @@ export const createOrder = async (
   next: NextFunction
 ): Promise<void> => {
   try {
+    if (req.body?.useFree === true) await assertCanUseFree(req);
     const order = await createOrderUsecase.execute(
       req.body as CreateOrderPayload,
       writeScope(req),

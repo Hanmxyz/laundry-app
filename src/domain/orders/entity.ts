@@ -52,6 +52,8 @@ export interface OrderView {
   customerId: number | null;
   customerName: string;
   status: OrderStatus;
+  /** Wave 7: true when this nota was written as a redeemed loyalty slot. */
+  isFree: boolean;
   receivedAt: string;
   promisedAt: string | null;
   finishedAt: string | null;

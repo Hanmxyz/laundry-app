@@ -126,6 +126,7 @@ export class CreateOrderUsecase {
       businessDate: jakartaBusinessDate(now),
       shiftId,
       createdById: actorId,
+      useFree: payload.useFree === true,
     };
 
     return this.repository.create(input);

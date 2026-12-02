@@ -57,6 +57,7 @@ contract is the target API for the online rewrite of the client.
 | Promo | (app Promo entity) | `GET /promos`, `POST /promos`, `PUT /promos/:id`, `PATCH /promos/:id/status` |
 | Riwayat harga | PerubahanHarga | `GET /price-histories` |
 | Pelanggan | DaftarMember | `GET /customers`, `POST /customers`, `PUT /customers/:id`, `PATCH /customers/:id/status` |
+| Member gratis (loyalty counter) | computed from notas | `GET /customers/:id/loyalty`, `GET /loyalty-settings`, `POST /orders` with `useFree` |
 
 ## 3. Endpoint reference
 
@@ -104,7 +105,8 @@ the whole token family. `GET /auth/me` — session user.
   ],
   "payments": [ { "method": "CASH", "amount": "10000" } ],
   "discount": "0",
-  "notes": "cabutan"
+  "notes": "cabutan",
+  "useFree": false
 }
 ```
 
@@ -114,6 +116,13 @@ the whole token family. `GET /auth/me` — session user.
 - Promo resolution is server-side: winning promo per line, post-promo
   `unitPrice`/`subtotal` snapshots. `discount` field = manual + accumulated
   promo discounts.
+- `useFree` (Wave 7, loyalty): `true` redeems a loyalty free slot for
+  `customerId` — requires a registered customer, FORBIDS `payments` (400),
+  and is allowed only for a superadmin or a role with `loyalty canUpdate`
+  (kasir 403). The nota is full-nota free: every line priced 0, `total` 0,
+  `isFree: true`, `statusProduksi: PICKED_UP` with `pickedUpAt` stamped, and
+  LUNAS by construction (bb = 0). 400 `No free slot available` when the
+  customer has no redeemable slot.
 - Response `data`: order with `code` (`IST-YYYYMMDD-NNN`), `statusBayar`
   (LUNAS / BAYAR_BELAKANG), `statusProduksi` (RECEIVED→PROCESSING→DONE→PICKED_UP), items, payments.
 
@@ -170,6 +179,29 @@ Other routes: `GET /orders` (list, filters date/status), `GET /orders/:id`,
 
 `GET/POST /customers`, `GET/PUT /customers/:id`, `PATCH /customers/:id/status`
 — branch-scoped: `{ id, name, phone, isActive }`.
+
+### 3.11 Loyalty (nota gratis member)
+
+- `GET /loyalty-settings` — the global punch-card threshold (any role with
+  `loyalty` read; the kasir customer screen needs it):
+  `{ id: 1, freeEvery, updatedAt, updatedBy }`.
+- `PUT /loyalty-settings` — `{ freeEvery }` (integer >= 1). Central office
+  only: `superAdminOnly` on top of `loyalty canUpdate` — a branch admin gets
+  403 even holding the grant.
+- `GET /customers/:id/loyalty` — the live counter for one customer
+  (branch-scoped, 404 outside the caller's branch):
+
+```json
+{ "customerId": 7, "qualifiedCount": 5, "freeEvery": 2, "freeSlotsAvailable": 2 }
+```
+
+- Slot formula: `max(0, floor(qualifiedCount / freeEvery) − consumedSlots)`.
+  A qualified order = the customer's nota that is paid in full (bb = 0),
+  `PICKED_UP`, and NOT itself free. A consumed slot = a free nota that is not
+  CANCELLED (an approved void returns the slot naturally).
+- Redeeming = `POST /orders` with `useFree: true` (see 3.5). Full-nota only —
+  there is no partial free line. The free nota is `PICKED_UP` + LUNAS by
+  construction (total = paid = bb = 0).
 
 ## 4. Status vocabularies
 

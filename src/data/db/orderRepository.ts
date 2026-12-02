@@ -17,6 +17,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database';
 import { ConflictError, NotFoundError, ValidationError } from '../../config/errors';
+import { loyaltyCounters } from './loyaltyRepository';
 import {
   OrderItemView,
   OrderListResult,
@@ -111,6 +112,7 @@ function toOrderView(row: OrderWithRelations): OrderView {
     customerId: row.customerId,
     customerName: row.customerName,
     status: row.status as OrderStatus,
+    isFree: row.isFree,
     receivedAt: row.receivedAt.toISOString(),
     promisedAt: row.promisedAt === null ? null : row.promisedAt.toISOString(),
     finishedAt: row.finishedAt === null ? null : row.finishedAt.toISOString(),
@@ -334,41 +336,93 @@ export class PrismaOrderRepository implements OrderRepository {
         throw new ValidationError('Every nota carries a customer name.');
       }
 
-      const lines = await this.resolveLines(tx, input);
+      // ── Wave 7: the loyalty free path ────────────────────────────────────
+      // The slot balance is computed INSIDE this transaction (same rule as the
+      // stock availability read below: a count checked outside the write it
+      // protects is not a check). The customer row is locked FOR UPDATE so two
+      // kasir devices cannot redeem the same last slot.
+      let lines: ResolvedLine[];
+      let subtotal: string;
+      let discount: string;
+      let total: string;
+      let paidAmount: string;
+      let bbAmount: string;
 
-      // The nota's subtotal is summed over the POST-promo line subtotals, so it
-      // already excludes what the promos took off. The order-level `discount`
-      // column therefore carries the MANUAL amount PLUS the accumulated promo
-      // discounts — the DB CHECK `total = subtotal - discount` stays true on
-      // exactly the values written, and `discount` remains the one number a
-      // receipt prints as "what came off".
-      const subtotal = sumMoney(lines.map((line) => line.subtotal));
-
-      const promoTotal = sumMoney(lines.map((line) => line.promoDiscount));
-      const discount = sumMoney([input.discount, promoTotal]);
-
-      if (compareMoney(discount, subtotal) > 0) {
-        throw new ValidationError(
-          `The discount (${discount}) cannot exceed the subtotal (${subtotal}).`
-        );
-      }
-
-      const total = subtractMoney(subtotal, discount);
-
-      const paidCents = input.payments.reduce((sum, payment) => {
-        const cents = toCents(payment.amount);
-        if (cents <= 0) {
-          throw new ValidationError('Every payment must be greater than zero.');
+      if (input.useFree) {
+        if (input.customerId === null) {
+          throw new ValidationError(
+            'A loyalty free nota must point at a registered customer (customerId). ' +
+              'There is no slot to redeem without a customer.'
+          );
         }
-        return sum + cents;
-      }, 0);
+        if (input.payments.length > 0) {
+          throw new ValidationError(
+            'A loyalty free nota carries no money: total = 0 and it is LUNAS at creation. ' +
+              'Remove the payments array.'
+          );
+        }
 
-      if (paidCents > toCents(total)) {
-        throw new ValidationError(
-          `The payments add up to ${fromCents(paidCents)} but the nota totals ${total}. ` +
-            'Only the nota total is applied — send the extra cash as tenderedAmount so the change ' +
-            'comes back to the customer.'
-        );
+        await tx.$queryRaw`SELECT id FROM customers WHERE id = ${input.customerId} FOR UPDATE`;
+
+        const settings = await tx.loyaltySettings.findUnique({ where: { id: 1 } });
+        const freeEvery = settings?.freeEvery ?? 10;
+        const counters = await loyaltyCounters(tx, input.customerId, input.branchId);
+        const slots = Math.max(0, Math.floor(counters.qualifiedCount / freeEvery) - counters.freeUsedCount);
+
+        if (slots <= 0) {
+          throw new ValidationError('No free slot available for this customer.');
+        }
+
+        // Zero prices: the nota is free, so no catalogue/promo resolution runs
+        // at all — a promo must never "discount" a nota that already costs
+        // nothing. Stock and coins still move (the items physically leave).
+        lines = await this.resolveFreeLines(tx, input);
+        subtotal = '0.00';
+        discount = '0.00';
+        total = '0.00';
+        paidAmount = '0.00';
+        bbAmount = '0.00';
+      } else {
+        // ── The paid path, untouched ───────────────────────────────────────
+        lines = await this.resolveLines(tx, input);
+
+        // The nota's subtotal is summed over the POST-promo line subtotals, so it
+        // already excludes what the promos took off. The order-level `discount`
+        // column therefore carries the MANUAL amount PLUS the accumulated promo
+        // discounts — the DB CHECK `total = subtotal - discount` stays true on
+        // exactly the values written, and `discount` remains the one number a
+        // receipt prints as "what came off".
+        subtotal = sumMoney(lines.map((line) => line.subtotal));
+
+        const promoTotal = sumMoney(lines.map((line) => line.promoDiscount));
+        discount = sumMoney([input.discount, promoTotal]);
+
+        if (compareMoney(discount, subtotal) > 0) {
+          throw new ValidationError(
+            `The discount (${discount}) cannot exceed the subtotal (${subtotal}).`
+          );
+        }
+
+        total = subtractMoney(subtotal, discount);
+
+        const paidCents = input.payments.reduce((sum, payment) => {
+          const cents = toCents(payment.amount);
+          if (cents <= 0) {
+            throw new ValidationError('Every payment must be greater than zero.');
+          }
+          return sum + cents;
+        }, 0);
+
+        if (paidCents > toCents(total)) {
+          throw new ValidationError(
+            `The payments add up to ${fromCents(paidCents)} but the nota totals ${total}. ` +
+              'Only the nota total is applied — send the extra cash as tenderedAmount so the change ' +
+              'comes back to the customer.'
+          );
+        }
+
+        paidAmount = fromCents(paidCents);
+        bbAmount = fromCents(toCents(total) - paidCents);
       }
 
       const last = await tx.order.findFirst({
@@ -389,13 +443,18 @@ export class PrismaOrderRepository implements OrderRepository {
           shiftId: input.shiftId,
           customerId: input.customerId,
           customerName,
-          status: 'RECEIVED',
+          status: input.useFree ? 'PICKED_UP' : 'RECEIVED',
+          // A free nota is settled the moment it is written: total 0, paid 0,
+          // bb 0 — LUNAS by construction, and PICKED_UP so it never shows up
+          // as work waiting in the production queue.
+          pickedUpAt: input.useFree ? new Date() : null,
           promisedAt: input.promisedAt,
           subtotal,
           discount,
           total,
-          paidAmount: fromCents(paidCents),
-          bbAmount: fromCents(toCents(total) - paidCents),
+          paidAmount,
+          bbAmount,
+          isFree: input.useFree,
           notes: input.notes,
           createdById: input.createdById,
           items: {
@@ -441,6 +500,74 @@ export class PrismaOrderRepository implements OrderRepository {
 
       return toOrderView(stored);
     });
+  }
+
+  /**
+   * Resolve the lines of a FREE nota (Wave 7).
+   *
+   * Every price is ZERO and no promo resolution runs: the nota costs nothing
+   * by definition, so there is no effective price to look up and nothing for
+   * a promo to discount. What IS still resolved: the service exists, is
+   * ACTIVE, the quantity shape matches the unit (a free nota of 0.5 bars of
+   * soap is still a typo), and the stock/coin side-effects stay attached so
+   * the items physically leave the branch exactly like a paid sale.
+   */
+  private async resolveFreeLines(
+    tx: Prisma.TransactionClient,
+    input: CreateOrderInput
+  ): Promise<ResolvedLine[]> {
+    const serviceIds = [...new Set(input.items.map((item) => item.serviceId))];
+
+    const services = await tx.service.findMany({
+      where: { id: { in: serviceIds } },
+      select: {
+        id: true,
+        name: true,
+        unitType: true,
+        isActive: true,
+        tracksStock: true,
+        coinOut: true,
+      },
+    });
+
+    const serviceById = new Map(services.map((service) => [service.id, service]));
+
+    const lines: ResolvedLine[] = [];
+
+    for (const item of input.items) {
+      const service = serviceById.get(item.serviceId);
+      if (!service) {
+        throw new ValidationError(
+          `Service ${item.serviceId} does not exist. Refresh the price list.`
+        );
+      }
+      if (!service.isActive) {
+        throw new ValidationError(
+          `Service "${service.name}" is INACTIVE and cannot be sold on a new nota.`
+        );
+      }
+      if (service.unitType !== 'KG' && !/^\d+$/.test(item.qty)) {
+        throw new ValidationError(
+          `"${service.name}" is sold per ${service.unitType === 'COIN' ? 'coin' : 'piece'}, ` +
+            `so qty must be a whole number (got ${item.qty}).`
+        );
+      }
+
+      lines.push({
+        serviceId: service.id,
+        name: service.name,
+        qty: item.qty,
+        unitPrice: '0.00',
+        subtotal: '0.00',
+        notes: item.notes ?? null,
+        tracksStock: service.tracksStock,
+        coinOut: service.coinOut,
+        grossSubtotal: '0.00',
+        promoDiscount: '0.00',
+      });
+    }
+
+    return lines;
   }
 
   /**

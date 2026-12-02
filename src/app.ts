@@ -29,6 +29,10 @@ import expenseRouter from './presentasion/routers/expenses/expenseRouter';
 import reportRouter from './presentasion/routers/reports/reportRouter';
 import shiftClosureRouter from './presentasion/routers/shiftClosures/shiftClosureRouter';
 import coinMovementRouter from './presentasion/routers/coinMovements/coinMovementRouter';
+// Wave 7 — loyalty free transactions (nota gratis member). The settings family
+// is GLOBAL (no branch_id), and the per-customer counter lives under
+// /api/customers/:id/loyalty in the customers router.
+import loyaltyRouter from './presentasion/routers/loyalty/loyaltyRouter';
 
 const app = express();
 
@@ -89,6 +93,7 @@ app.use('/api/promos', promoRouter);
 // Price history (Android: RiwayatHarga) — READ-ONLY, session-scoped. Rows are
 // written by the price paths themselves; there is no write route.
 app.use('/api/price-histories', priceHistoryRouter);
+app.use('/api/loyalty-settings', loyaltyRouter);
 
 // ── Phase 3B — tenant-scoped master data ────────────────────────────────────
 // Customers and employees BELONG to a branch (non-nullable branch_id), so these

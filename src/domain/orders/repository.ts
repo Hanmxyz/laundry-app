@@ -48,6 +48,12 @@ export interface CreateOrderInput {
   /** The shift TEMPLATE the server resolved for the write time. */
   shiftId: number;
   createdById: number | null;
+  /**
+   * Wave 7: true when this nota redeems a loyalty free slot. The repository
+   * then computes the slot balance INSIDE the transaction, prices every line
+   * at 0 and stamps the order LUNAS + isFree = true.
+   */
+  useFree: boolean;
 }
 
 export interface ApplyPaymentInput {

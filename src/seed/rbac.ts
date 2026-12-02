@@ -151,6 +151,11 @@ export const RBAC_MATRIX: readonly RoleGrantMatrix[] = [
       ['branchStock', { canRead: true }],
       // Reads the coin ledger and records harvest/purchase/compensation lines.
       ['coinMovements', { canRead: true, canCreate: true }],
+      // Wave 7: the cashier must SEE whether a customer earned a free nota
+      // (the counter runs on the customer screen). REDEEMING a slot is
+      // deliberately NOT a kasir action: `useFree` on order create requires
+      // loyalty canUpdate (or superadmin), which the kasir role lacks.
+      ['loyalty', { canRead: true }],
     ]),
   },
   {

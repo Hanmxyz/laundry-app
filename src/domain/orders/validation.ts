@@ -162,6 +162,12 @@ export const createOrderSchema = z
       .max(50, 'a nota with more than 50 lines is a data-entry mistake'),
     /** Money taken at the counter. Omit (or empty) to leave the nota unpaid. */
     payments: z.array(paymentInput).max(5).optional(),
+    /**
+     * Wave 7: redeem a loyalty free slot. Requires a customerId, forbids
+     * payments (a free nota carries no money by construction), and is
+     * RBAC-gated in the usecase — loyalty canUpdate or superadmin.
+     */
+    useFree: z.boolean().optional(),
     branchId: forbiddenBranchId,
     shiftId: forbiddenShiftId,
   })

@@ -14,6 +14,7 @@ import {
   setCustomerStatus,
   updateCustomer,
 } from '../../http/customerHandler';
+import { getCustomerLoyalty } from '../../http/loyaltyHandler';
 
 const router = Router();
 
@@ -30,6 +31,18 @@ const router = Router();
 
 /** GET /api/customers — scoped list. INACTIVE rows only with `?status=INACTIVE`. */
 router.get('/', ...checkPermission('customers', 'canRead'), ...resolveScope, listCustomers);
+
+/**
+ * GET /api/customers/:id/loyalty — Wave 7 live loyalty counter.
+ *
+ * Declared BEFORE the `/:id` family below so Express does not read `loyalty`
+ * as an id (same rule as `/api/orders/:id/receipt`). The loyalty READ is
+ * guarded by the `loyalty` key (not `customers`): the kasir customer screen
+ * holds loyalty R while a customer-write grant alone must not reveal
+ * counters. Branch scope comes from `resolveScope`, and a customer outside
+ * the caller's branch is a 404 (never a 403 that confirms the id).
+ */
+router.get('/:id/loyalty', ...checkPermission('loyalty', 'canRead'), ...resolveScope, getCustomerLoyalty);
 
 /** GET /api/customers/:id — outside the caller's scope this is a 404, not a 403. */
 router.get('/:id', ...checkPermission('customers', 'canRead'), ...resolveScope, getCustomer);

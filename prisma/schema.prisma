@@ -161,6 +161,7 @@ model User {
   coinMovements         CoinMovement[]
   branchServicePrices   BranchServicePrice[] @relation("BranchServicePriceUpdaters")
   priceHistories        PriceHistory[]      @relation("PriceHistoryChangers")
+  loyaltySettings       LoyaltySettings[]  @relation("LoyaltySettingsUpdaters")
 
   @@index([branchId])
   @@map("users")
@@ -451,6 +452,11 @@ model Order {
   /// outside every template's window is refused (409).
   shiftId      Int         @map("shift_id")
   customerId   Int?        @map("customer_id")
+  /// Wave 7: true when this nota was written as a REDEEMED loyalty free slot
+  /// (total = 0, LUNAS at creation, all items priced 0). Whether it still
+  /// consumes a slot is DERIVED (is_free AND status <> 'CANCELLED'), so an
+  /// approved void returns the slot with no extra state.
+  isFree       Boolean     @default(false) @map("is_free")
   /// Denormalised so a walk-in (no customer row) still prints a name.
   customerName String      @map("customer_name") @db.VarChar(150)
   status       OrderStatus @default(RECEIVED) @map("status")
@@ -782,6 +788,32 @@ model Promo {
   @@index([isActive])
   @@index([targetType, targetRef])
   @@map("promos")
+}
+
+/// Wave 7 — the loyalty free-nota threshold: one free nota per N qualified
+/// orders per customer.
+///
+/// A SINGLETON by design (id is always 1 — the apply migration seeds the row):
+/// the loyalty programme is ONE shop-wide policy owned by the central office,
+/// exactly like a promo, so the table is GLOBAL (no branch_id — see the
+/// tenant-scope audit allow-list). A per-branch threshold would let a member
+/// earn free notas at a different rate depending on which branch served them,
+/// which describes nothing.
+///
+/// The COUNTER is derived, never stored: a qualified order = customerId set,
+/// LUNAS (bb = 0), PICKED_UP and NOT free; a free slot is consumed by an
+/// is_free order that is not CANCELLED. `GET /api/customers/:id/loyalty`
+/// computes both counts live, so an approved void returns a slot by itself.
+model LoyaltySettings {
+  id        Int      @id @map("id")
+  /// One free nota per N qualified orders (>= 1).
+  freeEvery Int      @map("free_every")
+  updatedBy Int?     @map("updated_by")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  updater User? @relation("LoyaltySettingsUpdaters", fields: [updatedBy], references: [id], onDelete: SetNull)
+
+  @@map("loyalty_settings")
 }
 
 /// An OPTIONAL per-branch price override for one service (Android:
