@@ -155,7 +155,7 @@
         "meta": {
           "page": 1,
           "limit": 10,
-          "total": 11,
+          "total": 12,
           "totalPages": 2
         }
       }
@@ -249,7 +249,7 @@
         "meta": {
           "page": 1,
           "limit": 10,
-          "total": 15,
+          "total": 16,
           "totalPages": 2
         }
       }
@@ -446,17 +446,17 @@
         "success": true,
         "data": [
           {
-            "id": 1731,
+            "id": 1982,
             "branchId": 2,
             "code": "IST-20261203-003",
             "businessDate": "2026-12-03",
             "shiftId": 424,
             "customerId": null,
-            "customerName": "Demo Kasir",
-            "customerPhone": "081234567890",
+            "customerName": "Contract Sample",
+            "customerPhone": "081200000001",
             "status": "RECEIVED",
             "isFree": false,
-            "receivedAt": "2026-12-03T04:05:45.530Z",
+            "receivedAt": "2026-12-03T05:29:11.378Z",
             "promisedAt": null,
             "finishedAt": null,
             "pickedUpAt": null,
@@ -465,8 +465,8 @@
             "total": "56000",
             "paidAmount": "56000",
             "bbAmount": "0",
-            "tenderedAmount": "70000.00",
-            "changeAmount": "14000.00",
+            "tenderedAmount": "66000.00",
+            "changeAmount": "10000.00",
             "notes": null,
             "createdById": 1,
             "cashierName": "Super Admin",
@@ -498,17 +498,17 @@
       "response": {
         "success": true,
         "data": {
-          "id": 1731,
+          "id": 1982,
           "branchId": 2,
           "code": "IST-20261203-003",
           "businessDate": "2026-12-03",
           "shiftId": 424,
           "customerId": null,
-          "customerName": "Demo Kasir",
-          "customerPhone": "081234567890",
+          "customerName": "Contract Sample",
+          "customerPhone": "081200000001",
           "status": "RECEIVED",
           "isFree": false,
-          "receivedAt": "2026-12-03T04:05:45.530Z",
+          "receivedAt": "2026-12-03T05:29:11.378Z",
           "promisedAt": null,
           "finishedAt": null,
           "pickedUpAt": null,
@@ -517,14 +517,14 @@
           "total": "56000",
           "paidAmount": "56000",
           "bbAmount": "0",
-          "tenderedAmount": "70000.00",
-          "changeAmount": "14000.00",
+          "tenderedAmount": "66000.00",
+          "changeAmount": "10000.00",
           "notes": null,
           "createdById": 1,
           "cashierName": "Super Admin",
           "items": [
             {
-              "id": 1712,
+              "id": 1970,
               "serviceId": 4,
               "name": "Cuci Kering",
               "qty": "2",
@@ -535,16 +535,16 @@
           ],
           "payments": [
             {
-              "id": 837,
+              "id": 962,
               "method": "CASH",
               "amount": "56000",
-              "tenderedAmount": "70000",
-              "changeAmount": "14000",
+              "tenderedAmount": "66000",
+              "changeAmount": "10000",
               "reference": null,
               "shiftId": 424,
               "receivedById": 1,
               "receivedByName": "Super Admin",
-              "paidAt": "2026-12-03T04:05:45.536Z"
+              "paidAt": "2026-12-03T05:29:11.388Z"
             }
           ]
         }
@@ -571,17 +571,17 @@
           },
           "customer": null,
           "order": {
-            "id": 1731,
+            "id": 1982,
             "branchId": 2,
             "code": "IST-20261203-003",
             "businessDate": "2026-12-03",
             "shiftId": 424,
             "customerId": null,
-            "customerName": "Demo Kasir",
-            "customerPhone": "081234567890",
+            "customerName": "Contract Sample",
+            "customerPhone": "081200000001",
             "status": "RECEIVED",
             "isFree": false,
-            "receivedAt": "2026-12-03T04:05:45.530Z",
+            "receivedAt": "2026-12-03T05:29:11.378Z",
             "promisedAt": null,
             "finishedAt": null,
             "pickedUpAt": null,
@@ -590,8 +590,8 @@
             "total": "56000",
             "paidAmount": "56000",
             "bbAmount": "0",
-            "tenderedAmount": "70000.00",
-            "changeAmount": "14000.00",
+            "tenderedAmount": "66000.00",
+            "changeAmount": "10000.00",
             "notes": null,
             "createdById": 1,
             "cashierName": "Super Admin",
@@ -608,7 +608,7 @@
             "remaining": "0.00",
             "fullyPaid": true
           },
-          "printedAt": "2026-12-03T04:06:35.605Z"
+          "printedAt": "2026-12-03T05:29:20.018Z"
         }
       },
       "notes": "customer is null for a walk-in (no customer row) — order.customerPhone still carries the number snapshotted on the nota, so the WhatsApp button works either way"
@@ -958,7 +958,7 @@
         "data": {
           "id": 1,
           "freeEvery": 2,
-          "updatedAt": "2026-12-03T04:05:01.670Z",
+          "updatedAt": "2026-12-03T04:14:24.169Z",
           "updatedBy": 1
         }
       }
