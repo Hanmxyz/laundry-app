@@ -428,10 +428,11 @@
           "customerId": null,
           "customerName": "Bu Siti",
           "customerPhone": "0812-3456-7890",
-          "useFree": false
+          "useFree": false,
+          "becomeMember": false
         }
       },
-      "notes": "totals (subtotal/total/paidAmount/bbAmount) are NEVER sent — server computes them; unitPrice is validated against the effective price (override+promo); stale device price = 400; no shift id is sent — the server resolves the covering shift template from the Jakarta clock (409 when none covers now); customerPhone (optional) is the WhatsApp number, snapshotted on the nota: send it for a walk-in (customerId null) — the only place it can live; with a customerId the server copies customers.phone when omitted and an explicit value overrides it; customerPhone accepts 08xx / 628xx / +628xx and is normalised to one 08xx form (0812-3456-7890 -> 08123456789); implausible = 400 VALIDATION_ERROR; absent/unknown = null; useFree=true (admin only): full-free nota, requires customerId, payments must be empty, consumes a loyalty slot; statusBayar: LUNAS | BAYAR_BELAKANG; statusProduksi chain: RECEIVED->PROCESSING->DONE->PICKED_UP"
+      "notes": "totals (subtotal/total/paidAmount/bbAmount) are NEVER sent — server computes them; unitPrice is validated against the effective price (override+promo); stale device price = 400; no shift id is sent — the server resolves the covering shift template from the Jakarta clock (409 when none covers now); customerPhone (optional) is the WhatsApp number, snapshotted on the nota: send it for a walk-in (customerId null) — the only place it can live; with a customerId the server copies customers.phone when omitted and an explicit value overrides it; customerPhone accepts 08xx / 628xx / +628xx and is normalised to one 08xx form (0812-3456-7890 -> 08123456789); implausible = 400 VALIDATION_ERROR; absent/unknown = null; useFree=true (admin only): full-free nota, requires customerId, payments must be empty, consumes a loyalty slot; becomeMember=true (kasir checkbox \"mau jadi member\"): walk-in auto-creates a member customer row (CUST-NNN, is_member=1) linked to the nota in the same transaction; an existing customerId is flipped to member; instant-DONE: a nota whose lines have no FULL_SERVICE and no EXPRESS service is born status DONE with finishedAt (self-service wash — skips the production queue); mixed nota follows RECEIVED->PROCESSING->DONE->PICKED_UP as usual; statusBayar: LUNAS | BAYAR_BELAKANG; statusProduksi chain: RECEIVED->PROCESSING->DONE->PICKED_UP"
     },
     "notaList": {
       "url": "http://localhost:3100/api/orders?page=1&limit=20",
@@ -446,30 +447,30 @@
         "success": true,
         "data": [
           {
-            "id": 1982,
+            "id": 2166,
             "branchId": 2,
-            "code": "IST-20261203-003",
+            "code": "IST-20261203-004",
             "businessDate": "2026-12-03",
-            "shiftId": 424,
+            "shiftId": 425,
             "customerId": null,
-            "customerName": "Contract Sample",
-            "customerPhone": "081200000001",
-            "status": "RECEIVED",
+            "customerName": "Esgtddd",
+            "customerPhone": "085223695457",
+            "status": "PICKED_UP",
             "isFree": false,
-            "receivedAt": "2026-12-03T05:29:11.378Z",
+            "receivedAt": "2026-12-03T10:05:56.493Z",
             "promisedAt": null,
-            "finishedAt": null,
-            "pickedUpAt": null,
-            "subtotal": "56000",
+            "finishedAt": "2026-12-03T10:08:10.799Z",
+            "pickedUpAt": "2026-12-03T10:08:43.909Z",
+            "subtotal": "46500",
             "discount": "0",
-            "total": "56000",
-            "paidAmount": "56000",
+            "total": "46500",
+            "paidAmount": "46500",
             "bbAmount": "0",
-            "tenderedAmount": "66000.00",
-            "changeAmount": "10000.00",
+            "tenderedAmount": "50000.00",
+            "changeAmount": "3500.00",
             "notes": null,
-            "createdById": 1,
-            "cashierName": "Super Admin",
+            "createdById": 1953,
+            "cashierName": "Suki",
             "items": [
               "..."
             ],
@@ -481,8 +482,8 @@
         "meta": {
           "page": 1,
           "limit": 1,
-          "total": 8,
-          "totalPages": 8
+          "total": 9,
+          "totalPages": 9
         }
       }
     },
@@ -498,53 +499,53 @@
       "response": {
         "success": true,
         "data": {
-          "id": 1982,
+          "id": 2166,
           "branchId": 2,
-          "code": "IST-20261203-003",
+          "code": "IST-20261203-004",
           "businessDate": "2026-12-03",
-          "shiftId": 424,
+          "shiftId": 425,
           "customerId": null,
-          "customerName": "Contract Sample",
-          "customerPhone": "081200000001",
-          "status": "RECEIVED",
+          "customerName": "Esgtddd",
+          "customerPhone": "085223695457",
+          "status": "PICKED_UP",
           "isFree": false,
-          "receivedAt": "2026-12-03T05:29:11.378Z",
+          "receivedAt": "2026-12-03T10:05:56.493Z",
           "promisedAt": null,
-          "finishedAt": null,
-          "pickedUpAt": null,
-          "subtotal": "56000",
+          "finishedAt": "2026-12-03T10:08:10.799Z",
+          "pickedUpAt": "2026-12-03T10:08:43.909Z",
+          "subtotal": "46500",
           "discount": "0",
-          "total": "56000",
-          "paidAmount": "56000",
+          "total": "46500",
+          "paidAmount": "46500",
           "bbAmount": "0",
-          "tenderedAmount": "66000.00",
-          "changeAmount": "10000.00",
+          "tenderedAmount": "50000.00",
+          "changeAmount": "3500.00",
           "notes": null,
-          "createdById": 1,
-          "cashierName": "Super Admin",
+          "createdById": 1953,
+          "cashierName": "Suki",
           "items": [
             {
-              "id": 1970,
-              "serviceId": 4,
-              "name": "Cuci Kering",
-              "qty": "2",
-              "unitPrice": "28000",
-              "subtotal": "56000",
+              "id": 2165,
+              "serviceId": 5,
+              "name": "Bed Cover",
+              "qty": "1",
+              "unitPrice": "30000",
+              "subtotal": "30000",
               "notes": null
             }
           ],
           "payments": [
             {
-              "id": 962,
+              "id": 1053,
               "method": "CASH",
-              "amount": "56000",
-              "tenderedAmount": "66000",
-              "changeAmount": "10000",
+              "amount": "46500",
+              "tenderedAmount": "50000",
+              "changeAmount": "3500",
               "reference": null,
-              "shiftId": 424,
-              "receivedById": 1,
-              "receivedByName": "Super Admin",
-              "paidAt": "2026-12-03T05:29:11.388Z"
+              "shiftId": 425,
+              "receivedById": 1953,
+              "receivedByName": "Suki",
+              "paidAt": "2026-12-03T10:08:41.562Z"
             }
           ]
         }
@@ -571,30 +572,30 @@
           },
           "customer": null,
           "order": {
-            "id": 1982,
+            "id": 2166,
             "branchId": 2,
-            "code": "IST-20261203-003",
+            "code": "IST-20261203-004",
             "businessDate": "2026-12-03",
-            "shiftId": 424,
+            "shiftId": 425,
             "customerId": null,
-            "customerName": "Contract Sample",
-            "customerPhone": "081200000001",
-            "status": "RECEIVED",
+            "customerName": "Esgtddd",
+            "customerPhone": "085223695457",
+            "status": "PICKED_UP",
             "isFree": false,
-            "receivedAt": "2026-12-03T05:29:11.378Z",
+            "receivedAt": "2026-12-03T10:05:56.493Z",
             "promisedAt": null,
-            "finishedAt": null,
-            "pickedUpAt": null,
-            "subtotal": "56000",
+            "finishedAt": "2026-12-03T10:08:10.799Z",
+            "pickedUpAt": "2026-12-03T10:08:43.909Z",
+            "subtotal": "46500",
             "discount": "0",
-            "total": "56000",
-            "paidAmount": "56000",
+            "total": "46500",
+            "paidAmount": "46500",
             "bbAmount": "0",
-            "tenderedAmount": "66000.00",
-            "changeAmount": "10000.00",
+            "tenderedAmount": "50000.00",
+            "changeAmount": "3500.00",
             "notes": null,
-            "createdById": 1,
-            "cashierName": "Super Admin",
+            "createdById": 1953,
+            "cashierName": "Suki",
             "items": [
               "..."
             ],
@@ -603,12 +604,12 @@
             ]
           },
           "balance": {
-            "total": "56000.00",
-            "paid": "56000.00",
+            "total": "46500.00",
+            "paid": "46500.00",
             "remaining": "0.00",
             "fullyPaid": true
           },
-          "printedAt": "2026-12-03T05:29:20.018Z"
+          "printedAt": "2026-12-03T14:30:25.628Z"
         }
       },
       "notes": "customer is null for a walk-in (no customer row) — order.customerPhone still carries the number snapshotted on the nota, so the WhatsApp button works either way"
@@ -918,6 +919,7 @@
             "address": "Jl. Merdeka No. 45",
             "notes": null,
             "status": "ACTIVE",
+            "isMember": true,
             "createdAt": "2026-11-26T10:04:27.570Z",
             "updatedAt": "2026-11-27T13:55:14.804Z"
           }
@@ -940,7 +942,8 @@
         },
         "body": {
           "name": "Bu Sari",
-          "phone": "081234567890"
+          "phone": "081234567890",
+          "isMember": true
         }
       },
       "notes": "Branch-owned. Update: PUT /api/customers/:id; deactivate: PATCH /api/customers/:id/status {isActive:false}."
@@ -958,7 +961,7 @@
         "data": {
           "id": 1,
           "freeEvery": 2,
-          "updatedAt": "2026-12-03T04:14:24.169Z",
+          "updatedAt": "2026-12-03T14:19:46.627Z",
           "updatedBy": 1
         }
       }

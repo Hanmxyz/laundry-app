@@ -183,6 +183,7 @@ function screen(url, method, request, response) {
             customerName: 'Bu Siti',
             customerPhone: '0812-3456-7890',
             useFree: false,
+            becomeMember: false,
           },
         },
         notes: [
@@ -192,6 +193,8 @@ function screen(url, method, request, response) {
           'customerPhone (optional) is the WhatsApp number, snapshotted on the nota: send it for a walk-in (customerId null) — the only place it can live; with a customerId the server copies customers.phone when omitted and an explicit value overrides it',
           'customerPhone accepts 08xx / 628xx / +628xx and is normalised to one 08xx form (0812-3456-7890 -> 08123456789); implausible = 400 VALIDATION_ERROR; absent/unknown = null',
           'useFree=true (admin only): full-free nota, requires customerId, payments must be empty, consumes a loyalty slot',
+          'becomeMember=true (kasir checkbox "mau jadi member"): walk-in auto-creates a member customer row (CUST-NNN, is_member=1) linked to the nota in the same transaction; an existing customerId is flipped to member',
+          'instant-DONE: a nota whose lines have no FULL_SERVICE and no EXPRESS service is born status DONE with finishedAt (self-service wash — skips the production queue); mixed nota follows RECEIVED->PROCESSING->DONE->PICKED_UP as usual',
           'statusBayar: LUNAS | BAYAR_BELAKANG; statusProduksi chain: RECEIVED->PROCESSING->DONE->PICKED_UP',
         ].join('; '),
       },
@@ -290,7 +293,7 @@ function screen(url, method, request, response) {
       pelanggan_create: {
         url: BASE + '/api/customers',
         method: 'POST',
-        request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': customerBranch.id }, body: { name: 'Bu Sari', phone: '081234567890' } },
+        request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': customerBranch.id }, body: { name: 'Bu Sari', phone: '081234567890', isMember: true } },
         notes: 'Branch-owned. Update: PUT /api/customers/:id; deactivate: PATCH /api/customers/:id/status {isActive:false}.',
       },
 
