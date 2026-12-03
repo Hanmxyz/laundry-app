@@ -40,6 +40,12 @@ export interface PaymentView {
   reference: string | null;
   shiftId: number;
   receivedById: number | null;
+  /**
+   * Display name of the cashier who took this money. Null when the payment row
+   * has no `receivedById`, or when that account has since been deleted — the
+   * id stays the durable link, the name is a convenience for the printed nota.
+   */
+  receivedByName: string | null;
   paidAt: string;
 }
 
@@ -66,8 +72,18 @@ export interface OrderView {
   paidAmount: string;
   /** Piutang: `total - paidAmount`, maintained by the server. */
   bbAmount: string;
+  /**
+   * Cash the customer handed over, summed over CASH payments. This is NOT
+   * `paidAmount`: that one is the money APPLIED to the bill. Null when the nota
+   * has no CASH payment, because a QRIS-only nota never had change to print.
+   */
+  tenderedAmount: string | null;
+  /** Change handed back, summed over CASH payments. Null when the nota has no CASH payment. */
+  changeAmount: string | null;
   notes: string | null;
   createdById: number | null;
+  /** Display name of the cashier who wrote the nota. Null when the account is gone. */
+  cashierName: string | null;
   items: OrderItemView[];
   payments: PaymentView[];
 }

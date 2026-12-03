@@ -32,7 +32,10 @@ function trim(json, depth = 0) {
   if (typeof json === 'object') {
     if (depth > 3) return '...';
     const out = {};
-    for (const [k, v] of Object.entries(json).slice(0, 20)) {
+    // Keep every field: a silent key cap drops real contract fields (an order
+    // response has ~27 keys, so a 20-key slice truncated changeAmount and
+    // cashierName without any warning). Depth is what bounds the document.
+    for (const [k, v] of Object.entries(json)) {
       // Never let a credential, a JWT or a real account identifier reach a
       // git-tracked document — placeholders only.
       if (k === 'token' || k === 'refreshToken') out[k] = '<jwt>';

@@ -76,6 +76,35 @@ function toDateString(value: Date): string {
   return value.toISOString().slice(0, 10);
 }
 
+/** `user.id` -> `user.name`, for the handful of ids a response mentions. */
+type UserNames = Map<number, string>;
+
+/**
+ * Resolve display names for every user id a response needs in ONE query.
+ *
+ * A nota names two kinds of actor: who wrote it (`orders.created_by_id`) and who
+ * took each payment (`payments.received_by_id`). Joining the user table per row
+ * would turn a 20-nota page into 40+ queries, so the ids are deduped first and
+ * resolved as a single `IN (...)`. A missing id stays missing: the caller falls
+ * back to null, and the id itself is still on the wire.
+ */
+async function resolveUserNames(ids: Array<number | null>): Promise<UserNames> {
+  const unique = [...new Set(ids.filter((id): id is number => typeof id === 'number'))];
+  if (unique.length === 0) return new Map();
+
+  const rows = await prisma.user.findMany({
+    where: { id: { in: unique } },
+    select: { id: true, name: true },
+  });
+
+  return new Map(rows.map((row) => [row.id, row.name]));
+}
+
+/** Every user id a single order row mentions — the create/payment actors. */
+function userIdsOf(row: OrderWithRelations): Array<number | null> {
+  return [row.createdById, ...row.payments.map((payment) => payment.receivedById)];
+}
+
 function toItemView(row: Prisma.OrderItemGetPayload<object>): OrderItemView {
   return {
     id: row.id,
@@ -88,7 +117,39 @@ function toItemView(row: Prisma.OrderItemGetPayload<object>): OrderItemView {
   };
 }
 
-function toPaymentView(row: Prisma.PaymentGetPayload<object>): PaymentView {
+/**
+ * Order-level cash totals.
+ *
+ * A nota can be settled by several payments, so the printed slip needs one
+ * number for "cash in" and one for "change out". Only CASH counts: a QRIS row
+ * moved no physical money, so folding it in would claim the drawer holds money
+ * it never received. A nota with no CASH row at all has neither figure — null,
+ * not "0.00", so the client can hide the line instead of printing a zero.
+ */
+function cashTotalsOf(
+  payments: { method: string; tenderedAmount: unknown; changeAmount: unknown }[]
+): { tenderedAmount: string | null; changeAmount: string | null } {
+  const cash = payments.filter((payment) => payment.method === 'CASH');
+  if (cash.length === 0) return { tenderedAmount: null, changeAmount: null };
+
+  const sumOf = (pick: (payment: { tenderedAmount: unknown; changeAmount: unknown }) => unknown) => {
+    const values = cash
+      .map(pick)
+      .filter((value) => value !== null && value !== undefined)
+      .map((value) => String(value));
+
+    // A CASH row with no recorded tendered amount predates the column; summing
+    // nothing is "unknown", not zero.
+    return values.length === 0 ? null : sumMoney(values);
+  };
+
+  return {
+    tenderedAmount: sumOf((payment) => payment.tenderedAmount),
+    changeAmount: sumOf((payment) => payment.changeAmount),
+  };
+}
+
+function toPaymentView(row: Prisma.PaymentGetPayload<object>, names: UserNames): PaymentView {
   return {
     id: row.id,
     method: row.method as PaymentMethod,
@@ -98,11 +159,14 @@ function toPaymentView(row: Prisma.PaymentGetPayload<object>): PaymentView {
     reference: row.reference,
     shiftId: row.shiftId,
     receivedById: row.receivedById,
+    receivedByName: row.receivedById === null ? null : names.get(row.receivedById) ?? null,
     paidAt: row.paidAt.toISOString(),
   };
 }
 
-function toOrderView(row: OrderWithRelations): OrderView {
+function toOrderView(row: OrderWithRelations, names: UserNames): OrderView {
+  const cash = cashTotalsOf(row.payments);
+
   return {
     id: row.id,
     branchId: row.branchId,
@@ -123,10 +187,13 @@ function toOrderView(row: OrderWithRelations): OrderView {
     total: String(row.total),
     paidAmount: String(row.paidAmount),
     bbAmount: String(row.bbAmount),
+    tenderedAmount: cash.tenderedAmount,
+    changeAmount: cash.changeAmount,
     notes: row.notes,
     createdById: row.createdById,
+    cashierName: row.createdById === null ? null : names.get(row.createdById) ?? null,
     items: row.items.map(toItemView),
-    payments: row.payments.map(toPaymentView),
+    payments: row.payments.map((payment) => toPaymentView(payment, names)),
   };
 }
 
@@ -212,7 +279,8 @@ export class PrismaOrderRepository implements OrderRepository {
       prisma.order.count({ where }),
     ]);
 
-    return { items: rows.map(toOrderView), total };
+    const names = await resolveUserNames(rows.flatMap(userIdsOf));
+    return { items: rows.map((row) => toOrderView(row, names)), total };
   }
 
   async findByIdScoped(id: number, scope: Record<string, unknown>): Promise<OrderView | null> {
@@ -220,7 +288,9 @@ export class PrismaOrderRepository implements OrderRepository {
     if (typeof scope.branchId === 'number') where.branchId = scope.branchId;
 
     const row = await prisma.order.findFirst({ where, include: WITH_RELATIONS });
-    return row ? toOrderView(row) : null;
+    if (!row) return null;
+
+    return toOrderView(row, await resolveUserNames(userIdsOf(row)));
   }
 
   async listReceivables(
@@ -249,7 +319,8 @@ export class PrismaOrderRepository implements OrderRepository {
       prisma.order.count({ where }),
     ]);
 
-    return { items: rows.map(toOrderView), total };
+    const names = await resolveUserNames(rows.flatMap(userIdsOf));
+    return { items: rows.map((row) => toOrderView(row, names)), total };
   }
 
   async findReceiptScoped(
@@ -271,7 +342,7 @@ export class PrismaOrderRepository implements OrderRepository {
 
     if (!row) return null;
 
-    const order = toOrderView(row);
+    const order = toOrderView(row, await resolveUserNames(userIdsOf(row)));
     const remaining = subtractMoney(order.total, order.paidAmount);
 
     return {
@@ -505,7 +576,7 @@ export class PrismaOrderRepository implements OrderRepository {
         include: WITH_RELATIONS,
       });
 
-      return toOrderView(stored);
+      return toOrderView(stored, await resolveUserNames(userIdsOf(stored)));
     });
   }
 
@@ -896,7 +967,7 @@ export class PrismaOrderRepository implements OrderRepository {
         include: WITH_RELATIONS,
       });
 
-      return toOrderView(updated);
+      return toOrderView(updated, await resolveUserNames(userIdsOf(updated)));
     });
   }
 
@@ -985,7 +1056,7 @@ export class PrismaOrderRepository implements OrderRepository {
         include: WITH_RELATIONS,
       });
 
-      return toOrderView(updated);
+      return toOrderView(updated, await resolveUserNames(userIdsOf(updated)));
     });
   }
 }

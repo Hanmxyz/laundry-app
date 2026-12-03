@@ -144,8 +144,26 @@ the whole token family. `GET /auth/me` — session user.
   `receipt.customer` is `null` while `receipt.order.customerPhone` still holds
   the number, so the WhatsApp button works either way.
 
+- `paidAmount` is the money APPLIED to the bill — it is NOT the cash received.
+  Cash received is `tenderedAmount`; `changeAmount` is the change (kembalian)
+  handed back. Both order-level figures are CASH-ONLY aggregates over the
+  nota's payments: `null` when the nota has no CASH payment at all, so a
+  QRIS-only nota has no change to print. Every `payments[]` row also carries
+  its own `tenderedAmount` / `changeAmount` (`null` for QRIS).
+- `cashierName` (on `GET /orders`, `GET /orders/:id`, the create / settle /
+  status responses and `/receipt`) is the display name of the account that
+  wrote the nota — the same actor as `createdById`. `payments[].receivedByName`
+  names whoever took that particular payment. A name is `null` when the
+  account is gone; the id is still there.
+- A nota may be written with NO payment at all: send `payments: []` (or omit
+  it) and `bbAmount` equals `total` (belum bayar). Settle it later with
+  `POST /orders/:id/payments`. Underpayment is allowed and leaves a
+  receivable; overpayment is refused (400) — the extra cash belongs in
+  `tenderedAmount`, never in `amount`.
+
 Other routes: `GET /orders` (list, filters date/status), `GET /orders/:id`,
-`GET /orders/:id/receipt`, `POST /orders/:id/payments` `{ method, amount }`,
+`GET /orders/:id/receipt`, `POST /orders/:id/payments`
+`{ method, amount, tenderedAmount?, reference? }`,
 `PATCH /orders/:id/status` `{ status }`, `GET /receivables`.
 
 ### 3.6 Void (PermintaanBatal)
