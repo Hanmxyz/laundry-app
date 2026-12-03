@@ -45,11 +45,28 @@ export class PrismaCustomerRepository implements CustomerRepository {
     const scopeWhere: Record<string, unknown> = {};
     if (typeof scope.branchId === 'number') scopeWhere.branchId = scope.branchId;
 
+    // Wave 11: `?isMember=true|false` — a BOOLEAN filter must never reach
+    // `buildWhereFilter` as the raw string 'true' (the numeric conversion in
+    // `parsePagination` keeps it a string, and Prisma would 400 on the type
+    // mismatch — the same lesson as the Wave-6 promo status filter). Consume
+    // it here, translate it, then set the where key explicitly AFTER
+    // `buildWhereFilter`. Any other value is ignored so the list stays the
+    // unfiltered default.
+    let memberFilter: boolean | undefined;
+    if (scoped.filters && 'isMember' in scoped.filters) {
+      const rawMember = String(scoped.filters.isMember ?? '').toLowerCase();
+      delete scoped.filters.isMember;
+      if (rawMember === 'true' || rawMember === 'false') {
+        memberFilter = rawMember === 'true';
+      }
+    }
+
     // Default list = ACTIVE only. `status` IS a whitelisted client filter here
     // (unlike branches), so `?status=INACTIVE` is the documented way to see
     // retired rows; the value is re-validated below so a typo cannot reach the
     // enum column and blow up as a 500.
     const where = buildWhereFilter(scoped, { ...scopeWhere, status: 'ACTIVE' });
+    if (memberFilter !== undefined) where.isMember = memberFilter;
 
     const requestedStatus = String(scoped.filters?.status ?? '').toUpperCase();
     if (FILTERABLE_STATUSES.has(requestedStatus)) {
@@ -93,6 +110,7 @@ export class PrismaCustomerRepository implements CustomerRepository {
           address: input.address ?? null,
           notes: input.notes ?? null,
           status: 'ACTIVE',
+          isMember: input.isMember ?? false,
         },
       });
       return row as CustomerRecord;
@@ -111,6 +129,7 @@ export class PrismaCustomerRepository implements CustomerRepository {
           ...(input.phone !== undefined ? { phone: input.phone } : {}),
           ...(input.address !== undefined ? { address: input.address } : {}),
           ...(input.notes !== undefined ? { notes: input.notes } : {}),
+          ...(input.isMember !== undefined ? { isMember: input.isMember } : {}),
         },
       });
       return row as CustomerRecord;

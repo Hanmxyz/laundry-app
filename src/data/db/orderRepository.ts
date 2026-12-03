@@ -398,15 +398,80 @@ export class PrismaOrderRepository implements OrderRepository {
       // customer row must never rewrite what this nota recorded.
       let customerPhone = input.customerPhone;
 
-      if (input.customerId !== null) {
+      // ── Wave 11: the membership checkbox ────────────────────────────────
+      // Walk-in + becomeMember: a member row is created HERE, in the same
+      // transaction as the nota, and the nota is linked to it — there is no
+      // window where the member exists without its first nota. The code is the
+      // next free `CUST-<NNN>` in THIS branch (codes are unique per branch),
+      // with a P2002 retry because two devices may read the same MAX at once.
+      let customerId = input.customerId;
+
+      if (input.becomeMember && customerId === null) {
+        // A nota always carries a name (the usecase refuses one without it),
+        // and the phone is already normalised by the validation layer.
+        if (!customerName) {
+          throw new ValidationError('Registering a walk-in as a member needs a customer name.');
+        }
+
+        for (let memberAttempt = 0; memberAttempt < 5; memberAttempt += 1) {
+          const last = await tx.customer.findFirst({
+            where: { branchId: input.branchId, code: { startsWith: 'CUST-' } },
+            orderBy: { code: 'desc' },
+            select: { code: true },
+          });
+          const lastSeq = last ? Number.parseInt(last.code.slice('CUST-'.length), 10) : 0;
+          const code = `CUST-${String((Number.isNaN(lastSeq) ? 0 : lastSeq) + 1).padStart(3, '0')}`;
+
+          try {
+            const member = await tx.customer.create({
+              data: {
+                branchId: input.branchId,
+                code,
+                name: customerName,
+                phone: customerPhone,
+                status: 'ACTIVE',
+                isMember: true,
+              },
+              select: { id: true },
+            });
+            customerId = member.id;
+            break;
+          } catch (error) {
+            // Another device minted the same CUST code between our read and
+            // the write — re-read the MAX and try the next number.
+            const isDuplicate =
+              error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+            if (!isDuplicate || memberAttempt === 4) {
+              if (isDuplicate) {
+                throw new ConflictError(
+                  'Could not allocate the next member code: another device kept taking it. Try again.'
+                );
+              }
+              throw error;
+            }
+          }
+        }
+      }
+
+      if (customerId !== null) {
         const customer = await tx.customer.findFirst({
-          where: { id: input.customerId, branchId: input.branchId },
+          where: { id: customerId, branchId: input.branchId },
           select: { id: true, name: true, phone: true },
         });
 
         if (!customer) throw new NotFoundError('Customer');
         customerName = customerName ?? customer.name;
         customerPhone = customerPhone ?? customer.phone;
+
+        // becomeMember + an EXISTING customer: promote the row, in the same
+        // transaction as the nota that promoted it.
+        if (input.becomeMember) {
+          await tx.customer.update({
+            where: { id: customer.id },
+            data: { isMember: true },
+            select: { id: true },
+          });
+        }
       }
 
       if (!customerName) {
@@ -426,7 +491,7 @@ export class PrismaOrderRepository implements OrderRepository {
       let bbAmount: string;
 
       if (input.useFree) {
-        if (input.customerId === null) {
+        if (customerId === null) {
           throw new ValidationError(
             'A loyalty free nota must point at a registered customer (customerId). ' +
               'There is no slot to redeem without a customer.'
@@ -439,11 +504,11 @@ export class PrismaOrderRepository implements OrderRepository {
           );
         }
 
-        await tx.$queryRaw`SELECT id FROM customers WHERE id = ${input.customerId} FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM customers WHERE id = ${customerId} FOR UPDATE`;
 
         const settings = await tx.loyaltySettings.findUnique({ where: { id: 1 } });
         const freeEvery = settings?.freeEvery ?? 10;
-        const counters = await loyaltyCounters(tx, input.customerId, input.branchId);
+        const counters = await loyaltyCounters(tx, customerId, input.branchId);
         const slots = Math.max(0, Math.floor(counters.qualifiedCount / freeEvery) - counters.freeUsedCount);
 
         if (slots <= 0) {
@@ -518,7 +583,7 @@ export class PrismaOrderRepository implements OrderRepository {
           dailySeq,
           businessDate: dateOnly,
           shiftId: input.shiftId,
-          customerId: input.customerId,
+          customerId,
           customerName,
           customerPhone,
           status: input.useFree ? 'PICKED_UP' : 'RECEIVED',

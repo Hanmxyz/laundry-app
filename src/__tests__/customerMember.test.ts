@@ -1,0 +1,370 @@
+/**
+ * Wave 11 — member vs customer.
+ *
+ * WHY THIS SUITE EXISTS
+ *
+ * A registered customer and a loyalty punch-card MEMBER are now different
+ * things. `customers.is_member` is the split, and it must hold together
+ * across three places:
+ *
+ *   * the customer write side: create/update accept `isMember`, default
+ *     false, and the list supports `?isMember=true|false`;
+ *   * the loyalty counters: only a MEMBER's LUNAS + PICKED_UP notas earn
+ *     qualified stamps (`GET /customers/:id/loyalty` shows 0 for a
+ *     non-member);
+ *   * the order form checkbox: `POST /orders { becomeMember: true }`
+ *     auto-creates a MEMBER row for a walk-in (linked as the nota's
+ *     customerId) and promotes an existing non-member row in the same
+ *     transaction.
+ *
+ * Also asserted: the combined `?search=` matches code, name AND phone —
+ * the Android `Nama(787)` display is client-side formatting, the server
+ * just needs the phone tail digits to find the row.
+ *
+ * Fixtures are private (branch, role, user, template, service) and removed
+ * in `afterAll`, children before parents, so the shared live `laundry_db`
+ * is left exactly as it was found.
+ */
+import request from 'supertest';
+import bcrypt from 'bcrypt';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import app from '../app';
+import { prisma } from '../config/database';
+
+const RUN = `${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`;
+const RUNU = RUN.toUpperCase();
+const PASSWORD = 'CustMember!Passw0rd';
+
+const email = (label: string) => `cm.${label}.${RUN}@test.local`;
+
+interface Fixtures {
+  branch: number;
+  role: number;
+  user: number;
+  template: number;
+  service: number;
+}
+
+const fx: Partial<Fixtures> = {};
+
+/** Phones ending in a distinctive tail so `?search=` can find this row. */
+const MEMBER_PHONE = '08129999787';
+const MEMBER2_PHONE = '08128888787';
+const PLAIN_PHONE = '08127777123';
+
+let token = '';
+
+async function createOrder(body: Record<string, unknown>): Promise<request.Response> {
+  return request(app).post('/api/orders').set('Authorization', `Bearer ${token}`).send(body);
+}
+
+async function listCustomers(query: string): Promise<request.Response> {
+  return request(app).get(`/api/customers${query}`).set('Authorization', `Bearer ${token}`);
+}
+
+async function createCustomer(body: Record<string, unknown>): Promise<request.Response> {
+  return request(app).post('/api/customers').set('Authorization', `Bearer ${token}`).send(body);
+}
+
+/**
+ * Drive an order to `PICKED_UP` + LUNAS so it would qualify for a stamp —
+ * the member gating is the only thing that can keep the count at zero.
+ */
+async function paidPickedUpOrder(customerId: number): Promise<number> {
+  const created = await createOrder({
+    customerId,
+    items: [{ serviceId: fx.service, qty: '1' }],
+    payments: [{ method: 'CASH', amount: '7000' }],
+  });
+  expect(created.status).toBe(201);
+  const id = created.body.data.id as number;
+
+  for (const status of ['DONE', 'PICKED_UP'] as const) {
+    const res = await request(app)
+      .patch(`/api/orders/${id}/status`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ status });
+    expect(res.status).toBe(200);
+  }
+
+  return id;
+}
+
+beforeAll(async () => {
+  const passwordHash = await bcrypt.hash(PASSWORD, 4);
+
+  const role = await prisma.role.create({
+    data: { name: `ROLE-CM-${RUN}`, isSuper: false, scopeType: 'BRANCH', isSystem: false },
+  });
+  fx.role = role.id;
+
+  for (const menu of [
+    'orders',
+    'payments',
+    'receivables',
+    'shiftTemplates',
+    'branchStock',
+    'customers',
+    'loyalty',
+  ] as const) {
+    await prisma.roleMenuGrant.create({
+      data: {
+        roleId: role.id,
+        menu,
+        canRead: true,
+        canCreate: menu !== 'branchStock',
+        canUpdate: menu === 'orders' || menu === 'customers',
+      },
+    });
+  }
+
+  const branch = await prisma.branch.create({
+    data: { code: `BR-CM-${RUNU}`, name: `Customer Member Branch ${RUN}`, status: 'ACTIVE' },
+  });
+  fx.branch = branch.id;
+
+  fx.user = (
+    await prisma.user.create({
+      data: {
+        name: 'Customer Member Kasir',
+        email: email('kasir'),
+        password: passwordHash,
+        status: 'ACTIVE',
+        roleId: role.id,
+        branchId: branch.id,
+      },
+    })
+  ).id;
+
+  // One all-day ACTIVE template, so every nota in this suite resolves a shift
+  // regardless of the wall clock.
+  fx.template = (
+    await prisma.shiftTemplate.create({
+      data: {
+        branchId: branch.id,
+        name: `Shift All Day ${RUN}`,
+        startTime: new Date('1970-01-01T00:00:00.000Z'),
+        endTime: new Date('1970-01-01T23:59:00.000Z'),
+        isActive: true,
+      },
+    })
+  ).id;
+
+  fx.service = (
+    await prisma.service.create({
+      data: {
+        code: `CM-KG-${RUNU}`,
+        name: `Cuci Member ${RUN}`,
+        category: 'SELF_SERVICE',
+        unitType: 'KG',
+        price: '7000.00',
+        isActive: true,
+      },
+    })
+  ).id;
+
+  const login = await request(app)
+    .post('/api/auth/login')
+    .send({ email: email('kasir'), password: PASSWORD });
+
+  expect(login.status).toBe(200);
+  token = login.body.data.token as string;
+}, 60_000);
+
+afterAll(async () => {
+  const branchIds = typeof fx.branch === 'number' ? [fx.branch] : [];
+
+  // Children before parents — every FK here is ON DELETE RESTRICT.
+  await prisma.coinMovement.deleteMany({ where: { branchId: { in: branchIds } } });
+  await prisma.payment.deleteMany({ where: { branchId: { in: branchIds } } });
+  await prisma.orderItem.deleteMany({ where: { branchId: { in: branchIds } } });
+  await prisma.order.deleteMany({ where: { branchId: { in: branchIds } } });
+  await prisma.stockMovement.deleteMany({ where: { branchId: { in: branchIds } } });
+  await prisma.shiftTemplate.deleteMany({ where: { branchId: { in: branchIds } } });
+  // Auto-created members from becomeMember live in this branch too.
+  await prisma.customer.deleteMany({ where: { branchId: { in: branchIds } } });
+
+  await prisma.service.deleteMany({ where: { code: { contains: RUNU } } });
+  await prisma.user.deleteMany({ where: { email: { contains: RUN } } });
+
+  const roleIds = typeof fx.role === 'number' ? [fx.role] : [];
+  await prisma.roleMenuGrant.deleteMany({ where: { roleId: { in: roleIds } } });
+  await prisma.role.deleteMany({ where: { name: { contains: RUN } } });
+  await prisma.branch.deleteMany({ where: { code: { contains: RUNU } } });
+
+  await prisma.$disconnect();
+}, 60_000);
+
+describe('customer member flag', () => {
+  it('creates a customer with isMember true and one with the default false', async () => {
+    const member = await createCustomer({
+      code: `CM-MB-${RUNU}`,
+      name: `Member Satu ${RUN}`,
+      phone: MEMBER_PHONE,
+      isMember: true,
+    });
+    expect(member.status).toBe(201);
+    expect(member.body.data.isMember).toBe(true);
+
+    const plain = await createCustomer({
+      code: `CM-PL-${RUNU}`,
+      name: `Plain Customer ${RUN}`,
+      phone: PLAIN_PHONE,
+    });
+    expect(plain.status).toBe(201);
+    // Default: registering alone does not put anyone on the punch-card.
+    expect(plain.body.data.isMember).toBe(false);
+  }, 30_000);
+
+  it('flips isMember through PUT /customers/:id', async () => {
+    const created = await createCustomer({
+      code: `CM-FL-${RUNU}`,
+      name: `Flip Customer ${RUN}`,
+      phone: PLAIN_PHONE,
+    });
+    expect(created.status).toBe(201);
+    const id = created.body.data.id as number;
+
+    const updated = await request(app)
+      .put(`/api/customers/${id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ isMember: true });
+    expect(updated.status).toBe(200);
+    expect(updated.body.data.isMember).toBe(true);
+  }, 30_000);
+
+  it('filters the list with ?isMember=true returning only members', async () => {
+    const res = await listCustomers('?isMember=true&limit=100');
+    expect(res.status).toBe(200);
+
+    const items = res.body.data as Array<{ name: string; isMember: boolean }>;
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.every((item) => item.isMember === true)).toBe(true);
+    // The plain customer from the first test must NOT be here.
+    expect(items.some((item) => item.name === `Plain Customer ${RUN}`)).toBe(false);
+
+    // And the negative filter excludes the member but keeps the plain row.
+    const nonMembers = await listCustomers('?isMember=false&limit=100');
+    expect(nonMembers.status).toBe(200);
+    const nonMemberItems = nonMembers.body.data as Array<{ name: string }>;
+    expect(nonMemberItems.some((item) => item.name === `Plain Customer ${RUN}`)).toBe(true);
+    expect(nonMemberItems.some((item) => item.name === `Member Satu ${RUN}`)).toBe(false);
+  }, 30_000);
+
+  it('finds a member by phone tail digits through the combined search', async () => {
+    // The Android screen shows "Nama(787)" — client-side formatting. The
+    // server's ?search= matches code, name and phone, so the tail digits
+    // alone must find the row.
+    const res = await listCustomers(`?search=${MEMBER_PHONE.slice(-3)}&limit=100`);
+    expect(res.status).toBe(200);
+
+    const items = res.body.data as Array<{ name: string }>;
+    expect(items.some((item) => item.name === `Member Satu ${RUN}`)).toBe(true);
+  }, 30_000);
+});
+
+describe('becomeMember on order create', () => {
+  it('auto-creates a member row for a walk-in and links it as customerId', async () => {
+    const res = await createOrder({
+      customerName: `Walk In Member ${RUN}`,
+      customerPhone: MEMBER2_PHONE,
+      becomeMember: true,
+      items: [{ serviceId: fx.service, qty: '1' }],
+      payments: [{ method: 'CASH', amount: '7000' }],
+    });
+
+    expect(res.status).toBe(201);
+    const customerId = res.body.data.customerId as number;
+    expect(customerId).not.toBeNull();
+
+    // The row exists, is a member, carries the walk-in's phone, and follows
+    // the CUST-<NNN> per-branch code shape.
+    const member = await prisma.customer.findUniqueOrThrow({
+      where: { id: customerId },
+      select: { code: true, name: true, phone: true, isMember: true, branchId: true, status: true },
+    });
+    expect(member.isMember).toBe(true);
+    expect(member.name).toBe(`Walk In Member ${RUN}`);
+    expect(member.phone).toBe(MEMBER2_PHONE);
+    expect(member.branchId).toBe(fx.branch);
+    expect(member.status).toBe('ACTIVE');
+    expect(member.code).toMatch(/^CUST-\d{3}$/);
+
+    // The nota really is linked to it.
+    const order = await prisma.order.findUniqueOrThrow({
+      where: { id: res.body.data.id as number },
+      select: { customerId: true },
+    });
+    expect(order.customerId).toBe(customerId);
+  }, 30_000);
+
+  it('promotes an existing non-member customerId to member in the same transaction', async () => {
+    const created = await createCustomer({
+      code: `CM-PR-${RUNU}`,
+      name: `Promote Customer ${RUN}`,
+      phone: PLAIN_PHONE,
+    });
+    expect(created.status).toBe(201);
+    const customerId = created.body.data.id as number;
+    expect(created.body.data.isMember).toBe(false);
+
+    const res = await createOrder({
+      customerId,
+      becomeMember: true,
+      items: [{ serviceId: fx.service, qty: '1' }],
+      payments: [{ method: 'CASH', amount: '7000' }],
+    });
+
+    expect(res.status).toBe(201);
+    expect(res.body.data.customerId).toBe(customerId);
+
+    const after = await prisma.customer.findUniqueOrThrow({
+      where: { id: customerId },
+      select: { isMember: true },
+    });
+    expect(after.isMember).toBe(true);
+  }, 30_000);
+});
+
+describe('loyalty accrual is gated to members', () => {
+  it('shows qualifiedCount 0 for a non-member and counts for a member', async () => {
+    // A plain, non-member customer with a LUNAS + PICKED_UP nota.
+    const plain = await createCustomer({
+      code: `CM-NM-${RUNU}`,
+      name: `Non Member ${RUN}`,
+      phone: PLAIN_PHONE,
+      isMember: false,
+    });
+    expect(plain.status).toBe(201);
+    const plainId = plain.body.data.id as number;
+
+    await paidPickedUpOrder(plainId);
+
+    const plainLoyalty = await request(app)
+      .get(`/api/customers/${plainId}/loyalty`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(plainLoyalty.status).toBe(200);
+    // The nota qualifies on every other axis — only the member gate keeps
+    // the stamp from accruing.
+    expect(plainLoyalty.body.data.qualifiedCount).toBe(0);
+
+    // A member with the same nota shape DOES accrue.
+    const member = await createCustomer({
+      code: `CM-MM-${RUNU}`,
+      name: `Member Dua ${RUN}`,
+      phone: MEMBER_PHONE,
+      isMember: true,
+    });
+    expect(member.status).toBe(201);
+    const memberId = member.body.data.id as number;
+
+    await paidPickedUpOrder(memberId);
+
+    const memberLoyalty = await request(app)
+      .get(`/api/customers/${memberId}/loyalty`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(memberLoyalty.status).toBe(200);
+    expect(memberLoyalty.body.data.qualifiedCount).toBe(1);
+  }, 60_000);
+});

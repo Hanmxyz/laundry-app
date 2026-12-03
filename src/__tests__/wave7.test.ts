@@ -216,6 +216,7 @@ beforeAll(async () => {
         name: 'Bu Dua Nota',
         phone: '081200000002',
         status: 'ACTIVE',
+        isMember: true,
       },
     })
   ).id;
@@ -227,6 +228,7 @@ beforeAll(async () => {
         name: 'Pak Tiga Nota',
         phone: '081200000003',
         status: 'ACTIVE',
+        isMember: true,
       },
     })
   ).id;
@@ -238,6 +240,7 @@ beforeAll(async () => {
         name: 'Bu Satu Slot',
         phone: '081200000001',
         status: 'ACTIVE',
+        isMember: true,
       },
     })
   ).id;

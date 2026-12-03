@@ -87,6 +87,9 @@ export class CreateCustomerUsecase {
       phone: normalizePhoneOrThrow(payload.phone),
       address: payload.address ?? null,
       notes: payload.notes ?? null,
+      // Wave 11: the member flag defaults to false — registering alone does
+      // not put a customer on the loyalty punch-card.
+      isMember: payload.isMember === true,
     });
   }
 }
@@ -116,6 +119,7 @@ export class UpdateCustomerUsecase {
     if (payload.phone !== undefined) data.phone = normalizePhoneOrThrow(payload.phone);
     if (payload.address !== undefined) data.address = payload.address;
     if (payload.notes !== undefined) data.notes = payload.notes;
+    if (payload.isMember !== undefined) data.isMember = payload.isMember;
 
     if (Object.keys(data).length === 0) {
       throw new ValidationError('At least one field must be supplied');

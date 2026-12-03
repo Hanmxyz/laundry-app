@@ -23,6 +23,11 @@ export interface CustomerRecord {
   notes: string | null;
   /** 'ACTIVE' | 'INACTIVE' | 'PENDING'. */
   status: string;
+  /**
+   * Wave 11: the loyalty punch-card member flag. Only a member (is_member=1)
+   * accrues qualified free slots — a plain registered customer does not.
+   */
+  isMember: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -38,7 +43,7 @@ export interface CustomerRecord {
  * `status` IS whitelisted so `?status=INACTIVE` is the documented way to see
  * retired rows; the list returns ACTIVE only by default.
  */
-export const CUSTOMER_FILTER_FIELDS = ['code', 'name', 'phone', 'status'] as const;
+export const CUSTOMER_FILTER_FIELDS = ['code', 'name', 'phone', 'status', 'isMember'] as const;
 
 /** Sort keys accepted on GET /api/customers; anything else falls back to `name`. */
 export const CUSTOMER_SORT_FIELDS = [
@@ -66,6 +71,8 @@ export interface CreateCustomerInput {
   phone?: string | null;
   address?: string | null;
   notes?: string | null;
+  /** Wave 11: default false — a plain customer accrues no loyalty slots. */
+  isMember?: boolean;
 }
 
 /** Every field optional; the branch is never updatable — a row cannot change tenant. */
@@ -75,4 +82,6 @@ export interface UpdateCustomerInput {
   phone?: string | null;
   address?: string | null;
   notes?: string | null;
+  /** Wave 11: flipping the member flag on an existing customer. */
+  isMember?: boolean;
 }

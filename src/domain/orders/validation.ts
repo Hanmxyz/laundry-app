@@ -190,6 +190,13 @@ export const createOrderSchema = z
      * RBAC-gated in the usecase — loyalty canUpdate or superadmin.
      */
     useFree: z.boolean().optional(),
+    /**
+     * Wave 11: the "Daftar sebagai member" checkbox on the order form.
+     * With no `customerId` it AUTO-CREATES a member row for the walk-in
+     * (name/phone come from the nota) inside the same transaction; with a
+     * `customerId` it flips that customer's `isMember` to true.
+     */
+    becomeMember: z.boolean().optional(),
     branchId: forbiddenBranchId,
     shiftId: forbiddenShiftId,
   })

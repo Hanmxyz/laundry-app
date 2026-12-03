@@ -149,6 +149,14 @@ Multi-branch laundry POS backend API — Express 5 + TypeScript 5 + Prisma 7 (`@
 - `GET /api/customers/:id/loyalty` is mounted in the customers router BEFORE `/:id` (Express would read `loyalty` as an id, same rule as `/api/orders/:id/receipt`); it is branch-scoped with the 404-not-403 tenant rule. Grants: `loyalty` R for KASIR (ADMIN_CABANG/PUSAT_AUDITOR derive).
 
 
+## Member vs customer (Wave 11)
+- Migration `20261203100000_customer_is_member` (unmanaged): `customers.is_member TINYINT(1) NOT NULL DEFAULT 0`, backfilled to 1 for ALL pre-existing rows (under the old semantics every registered customer accrued loyalty — the backfill preserves their slots).
+- A MEMBER (`is_member = 1`) is the recorded loyalty participant; a plain customer exists only to autofill name/phone at the till. Free-slot accrual is GATED on membership: `loyaltyCounters`' qualified-count predicate requires `customer: { isMember: true }`; `freeUsedCount` is untouched.
+- `POST /api/orders { becomeMember: true }` (the kasir "mau jadi member" checkbox): with a walk-in, the repository auto-creates the member row INSIDE the order transaction (next per-branch `CUST-NNN` with a P2002 retry, name/phone from the nota, `is_member = 1`) and links it as the nota's `customerId`; with an existing `customerId` it flips that row to member in the same transaction. `becomeMember` + `useFree` on a fresh walk-in 400s (no qualified orders yet) — correct by construction.
+- `GET /api/customers?isMember=true|false` — the Android "pelanggan > member" filter. The boolean query param is translated in the repository BEFORE `buildWhereFilter` (delete from `params.filters`, then set the key — the Wave-6 raw-filter lesson).
+- `GET /api/customers?search=<term>` is ONE combined search box (code OR name OR phone, contains, case-insensitive via utf8mb4_unicode_ci) — phone tail digits find the row. The "Nama(787)" display is CLIENT-side formatting; the API always returns `name` and `phone` separate.
+- `POST/PUT /api/customers` accept an optional `isMember` boolean.
+
 ## Provisioning + user management (Phase 2A)
 - **Provisioning is central-office only.** Every branch write carries `superAdminOnly` ON TOP of `checkPermission('branches', …)`, so a `canCreate` grant handed out through the RBAC screen still cannot mint tenants. Same rule for branch status changes.
 - **A branch admin can never grant a super role.** `CreateUserUsecase` refuses (403) any role whose `is_super` is true for a BRANCH-scoped caller — otherwise the user form becomes a one-click escalation to the central office. A BRANCH-scoped caller also cannot create a `branchId: null` (central-office) account, nor touch a user in another branch.

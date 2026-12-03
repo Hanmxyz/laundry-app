@@ -69,6 +69,8 @@ export const createCustomerSchema = z.object({
   phone: customerPhone,
   address: customerAddress,
   notes: customerNotes,
+  /** Wave 11: member of the loyalty punch-card. Default false. */
+  isMember: z.boolean().optional(),
   branchId: forbiddenBranchId,
 });
 
@@ -80,6 +82,8 @@ export const updateCustomerSchema = z
     phone: customerPhone,
     address: customerAddress,
     notes: customerNotes,
+    /** Wave 11: flip the member flag (loyalty accrual). */
+    isMember: z.boolean().optional(),
     branchId: forbiddenBranchId,
   })
   .refine((value) => Object.keys(value).length > 0, {

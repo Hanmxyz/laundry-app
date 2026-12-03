@@ -131,6 +131,7 @@ export class CreateOrderUsecase {
       shiftId,
       createdById: actorId,
       useFree: payload.useFree === true,
+      becomeMember: payload.becomeMember === true,
     };
 
     return this.repository.create(input);

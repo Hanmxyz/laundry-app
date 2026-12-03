@@ -59,6 +59,14 @@ export interface CreateOrderInput {
    * at 0 and stamps the order LUNAS + isFree = true.
    */
   useFree: boolean;
+  /**
+   * Wave 11: the membership checkbox on the order form. With `customerId`
+   * null the repository auto-creates a MEMBER row for the walk-in (next free
+   * `CUST-<NNN>` code in-branch) and links the nota to it; with a
+   * `customerId` it flips that customer's `isMember` to true. Either way the
+   * change commits with the nota — there is no half-created member.
+   */
+  becomeMember: boolean;
 }
 
 export interface ApplyPaymentInput {

@@ -56,7 +56,8 @@ contract is the target API for the online rewrite of the client.
 | Mutasi koin | (machine drawer) | `GET /coin-movements`, `GET /coin-movements/balance`, `POST /coin-movements` |
 | Promo | (app Promo entity) | `GET /promos`, `POST /promos`, `PUT /promos/:id`, `PATCH /promos/:id/status` |
 | Riwayat harga | PerubahanHarga | `GET /price-histories` |
-| Pelanggan | DaftarMember | `GET /customers`, `POST /customers`, `PUT /customers/:id`, `PATCH /customers/:id/status` |
+| Pelanggan | DaftarMember | `GET /customers` (`?search=` combined name/phone/code, `?isMember=`), `POST /customers`, `PUT /customers/:id`, `PATCH /customers/:id/status` |
+| Member (loyalty participants) | DaftarMember (filter member) | `GET /customers?isMember=true`; member = `customers.is_member` — free slots accrue for members only. Auto-join: `POST /orders` with `becomeMember: true`. |
 | Member gratis (loyalty counter) | computed from notas | `GET /customers/:id/loyalty`, `GET /loyalty-settings`, `POST /orders` with `useFree` |
 
 ## 3. Endpoint reference
@@ -107,9 +108,18 @@ the whole token family. `GET /auth/me` — session user.
   "payments": [ { "method": "CASH", "amount": "10000" } ],
   "discount": "0",
   "notes": "cabutan",
-  "useFree": false
+  "useFree": false,
+  "becomeMember": true
 }
 ```
+
+- `becomeMember` (optional boolean, Wave 11) — the kasir "mau jadi member"
+  checkbox. With a WALK-IN (no `customerId`): the server creates the customer
+  row in the same transaction (auto `CUST-NNN` code, `isMember: true`) and
+  links it as the nota's `customerId`. With an existing `customerId`: flips
+  that customer to member in the same transaction. Not combinable with
+  `useFree` on a fresh walk-in — a brand-new member has no qualified orders
+  yet, so the free-slot 400 fires (correct behavior).
 
 - The shift is resolved SERVER-SIDE from the Jakarta clock — never send a shift
   id. The schema is strict: an unknown key (including a legacy
@@ -214,7 +224,18 @@ Other routes: `GET /orders` (list, filters date/status), `GET /orders/:id`,
 ### 3.10 Customers (DaftarMember)
 
 `GET/POST /customers`, `GET/PUT /customers/:id`, `PATCH /customers/:id/status`
-— branch-scoped: `{ id, name, phone, isActive }`.
+— branch-scoped: `{ id, name, phone, isMember, isActive }`.
+
+- `isMember` (boolean) — Wave 11: a MEMBER is a recorded loyalty participant
+  (free slots accrue only for members). A plain customer exists only so the
+  kasir screen can autofill name/phone on a nota. `POST`/`PUT` accept an
+  optional `isMember`; all pre-Wave-11 rows were backfilled to `true`.
+- `GET /customers?isMember=true|false` — the Android "pelanggan > member"
+  menu filter.
+- `GET /customers?search=<term>` — ONE combined search box: the term matches
+  `code`, `name` OR `phone` (contains). Searching the phone tail digits
+  (`787`) finds the customer. The Android display "Nama(787)" is CLIENT-side
+  formatting — the API always returns `name` and `phone` as separate fields.
 
 ### 3.11 Loyalty (nota gratis member)
 

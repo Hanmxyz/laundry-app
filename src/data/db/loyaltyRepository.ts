@@ -28,11 +28,16 @@ export async function loyaltyCounters(
   branchId: number
 ): Promise<LoyaltyCounters> {
   // Same customer-scoped predicate twice, only the `isFree` leg differs.
+  // Wave 11: qualified stamps accrue ONLY for MEMBERS (customers.is_member = 1).
+  // The relation filter keeps it inside the same two count() calls, so the
+  // read path and the order-create slot balance agree by construction.
+  // freeUsedCount stays un-gated: a redeemed slot is consumed regardless.
   const scope = {
     customerId,
     branchId,
     status: 'PICKED_UP' as const,
     bbAmount: 0,
+    customer: { isMember: true },
   };
 
   const [qualifiedCount, freeUsedCount] = await Promise.all([
