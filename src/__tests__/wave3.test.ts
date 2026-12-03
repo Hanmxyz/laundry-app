@@ -133,7 +133,9 @@ beforeAll(async () => {
     data: {
       code: `W3-KG-${RUNU}`,
       name: `Wave3 Cuci ${RUN}`,
-      category: 'SELF_SERVICE',
+      // FULL_SERVICE: void requests only accept RECEIVED/PROCESSING notas,
+      // and SELF_SERVICE-only notas are born DONE (instant-DONE, Wave 12).
+      category: 'FULL_SERVICE',
       unitType: 'KG',
       price: '7000.00',
       isActive: true,

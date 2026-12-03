@@ -156,7 +156,9 @@ beforeAll(async () => {
       data: {
         code: `CM-KG-${RUNU}`,
         name: `Cuci Member ${RUN}`,
-        category: 'SELF_SERVICE',
+        // FULL_SERVICE: paidPickedUpOrder walks DONE -> PICKED_UP, so the
+        // nota must be born RECEIVED (instant-DONE is Wave 12).
+        category: 'FULL_SERVICE',
         unitType: 'KG',
         price: '7000.00',
         isActive: true,

@@ -61,6 +61,8 @@ interface ResolvedLine {
   /** tracksStock services move the shelf; coinOut > 0 moves the coin drawer. */
   tracksStock: boolean;
   coinOut: number;
+  /** Service category — SELF_SERVICE/ITEM lines need no shop work. */
+  category: string;
   /** The resolved-line subtotal BEFORE the promo discount (snapshot of gross). */
   grossSubtotal: string;
   /** The winning promo's discount for this line; "0.00" when none matched. */
@@ -576,6 +578,18 @@ export class PrismaOrderRepository implements OrderRepository {
       const dailySeq = (last?.dailySeq ?? 0) + 1;
       const code = buildOrderCode(input.businessDate, dailySeq);
 
+      // Instant-DONE rule (hanz): a nota whose lines contain NO shop work
+      // (no FULL_SERVICE and no EXPRESS line — SELF_SERVICE is washed by the
+      // customer and ITEM lines are accessories) skips the production queue
+      // entirely: it is written DONE with finishedAt stamped at the same
+      // instant as creation. A mixed nota (any FULL_SERVICE/EXPRESS line)
+      // keeps the normal RECEIVED chain. useFree overrides everything (the
+      // free nota is born PICKED_UP). Kasir later PATCHes PICKED_UP when the
+      // customer walks out — DONE -> PICKED_UP is already a legal transition.
+      const instantDone =
+        !input.useFree && lines.every((line) => line.category !== 'FULL_SERVICE' && line.category !== 'EXPRESS');
+      const now = new Date();
+
       const order = await tx.order.create({
         data: {
           branchId: input.branchId,
@@ -586,11 +600,14 @@ export class PrismaOrderRepository implements OrderRepository {
           customerId,
           customerName,
           customerPhone,
-          status: input.useFree ? 'PICKED_UP' : 'RECEIVED',
+          status: input.useFree ? 'PICKED_UP' : instantDone ? 'DONE' : 'RECEIVED',
           // A free nota is settled the moment it is written: total 0, paid 0,
           // bb 0 — LUNAS by construction, and PICKED_UP so it never shows up
           // as work waiting in the production queue.
-          pickedUpAt: input.useFree ? new Date() : null,
+          pickedUpAt: input.useFree ? now : null,
+          // Pure self-service work is finished the moment it is written —
+          // the customer washes it themselves; the shop has nothing to do.
+          finishedAt: input.useFree ? null : instantDone ? now : null,
           promisedAt: input.promisedAt,
           subtotal,
           discount,
@@ -670,6 +687,7 @@ export class PrismaOrderRepository implements OrderRepository {
         isActive: true,
         tracksStock: true,
         coinOut: true,
+        category: true,
       },
     });
 
@@ -705,6 +723,7 @@ export class PrismaOrderRepository implements OrderRepository {
         notes: item.notes ?? null,
         tracksStock: service.tracksStock,
         coinOut: service.coinOut,
+        category: service.category,
         grossSubtotal: '0.00',
         promoDiscount: '0.00',
       });
@@ -856,6 +875,7 @@ export class PrismaOrderRepository implements OrderRepository {
         notes: item.notes ?? null,
         tracksStock: service.tracksStock,
         coinOut: service.coinOut,
+        category: service.category,
         grossSubtotal: resolved.grossSubtotal,
         promoDiscount: resolved.discount,
       });

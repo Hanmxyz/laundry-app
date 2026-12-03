@@ -140,7 +140,9 @@ beforeAll(async () => {
     data: {
       code: `P6-KG-${RUNU}`,
       name: `Phase6 Cuci Kering ${RUN}`,
-      category: 'SELF_SERVICE',
+      // FULL_SERVICE: the status-walk cases below need a nota born RECEIVED
+      // (SELF_SERVICE-only notas are instant-DONE since Wave 12).
+      category: 'FULL_SERVICE',
       unitType: 'KG',
       price: '7000.00',
       isActive: true,
@@ -151,7 +153,7 @@ beforeAll(async () => {
     data: {
       code: `P6-IT-${RUNU}`,
       name: `Phase6 Setrika ${RUN}`,
-      category: 'SELF_SERVICE',
+      category: 'FULL_SERVICE',
       unitType: 'ITEM',
       price: '5000.00',
       isActive: true,
@@ -588,7 +590,13 @@ describe('PATCH /api/orders/:id/status', () => {
 
     const created = await createSimpleOrder(token, {
       customerName: 'Batal Kresek',
-      items: [{ serviceId: fx.bag, qty: '2' }],
+      // The bag line is tracked stock; the KG line (FULL_SERVICE) keeps the
+      // nota in the RECEIVED chain so CANCELLED is reachable — an ITEM-only
+      // nota is instant-DONE (Wave 12), and DONE cannot be cancelled.
+      items: [
+        { serviceId: fx.bag, qty: '2' },
+        { serviceId: fx.serviceKg, qty: '1' },
+      ],
     });
     expect(created.status).toBe(201);
     state.order3 = created.body.data.id as number;

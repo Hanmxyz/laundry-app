@@ -181,7 +181,10 @@ beforeAll(async () => {
       code: `W7-KG-${RUNU}`,
       name: `Wave7 Cuci ${RUN}`,
       unitType: 'KG',
-      category: 'SELF_SERVICE',
+      // FULL_SERVICE: createQualifiedOrder walks the full status machine, so
+      // the nota must be born RECEIVED (SELF_SERVICE-only notas are
+      // instant-DONE since Wave 12).
+      category: 'FULL_SERVICE',
       price: '7000.00',
       isActive: true,
     },

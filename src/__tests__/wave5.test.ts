@@ -184,7 +184,9 @@ beforeAll(async () => {
       code: `W5-KG-${RUNU}`,
       name: `Wave5 Cuci ${RUN}`,
       unitType: 'KG',
-      category: 'SELF_SERVICE',
+      // FULL_SERVICE: the void/RESTORE case below needs a nota born
+      // RECEIVED (SELF_SERVICE-only notas are instant-DONE, Wave 12).
+      category: 'FULL_SERVICE',
       price: '7000.00',
       isActive: true,
     },
@@ -230,7 +232,13 @@ describe('tracksStock sale decrement', () => {
 
     const res = await createOrder(token, {
       customerName: 'Bu Sabun',
-      items: [{ serviceId: fx.itemSoap, qty: '3' }],
+      // A line of shop work (FULL_SERVICE) keeps the nota in the RECEIVED
+      // chain so the void-request test below can act on it — an
+      // ITEM-only nota is instant-DONE (Wave 12) and un-voidable.
+      items: [
+        { serviceId: fx.itemSoap, qty: '3' },
+        { serviceId: fx.kgSvc, qty: '1' },
+      ],
     });
     expect(res.status).toBe(201);
     state.orderStock = res.body.data.id as number;

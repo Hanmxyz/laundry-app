@@ -145,6 +145,14 @@ the whole token family. `GET /auth/me` — session user.
   `isFree: true`, `statusProduksi: PICKED_UP` with `pickedUpAt` stamped, and
   LUNAS by construction (bb = 0). 400 `No free slot available` when the
   customer has no redeemable slot.
+- Instant-DONE (self-service): a nota whose lines contain NO shop work — no
+  `FULL_SERVICE` and no `EXPRESS` line (`SELF_SERVICE` is washed by the
+  customer; `ITEM` lines are accessories) — is written `statusProduksi: DONE`
+  with `finishedAt` stamped at creation: the shop skips the production queue
+  because there is nothing to produce. The kasir PATCHes `PICKED_UP` when the
+  customer walks out (`DONE` -> `PICKED_UP` is already legal, no extra step).
+  A mixed nota (any `FULL_SERVICE`/`EXPRESS` line) follows
+  `RECEIVED` -> `PROCESSING` -> `DONE` -> `PICKED_UP` as before.
 - Response `data`: order with `code` (`IST-YYYYMMDD-NNN`), `statusBayar`
   (LUNAS / BAYAR_BELAKANG), `statusProduksi` (RECEIVED→PROCESSING→DONE→PICKED_UP),
   `customerName`, `customerPhone` (normalised `08xx` or `null` — use it to build
