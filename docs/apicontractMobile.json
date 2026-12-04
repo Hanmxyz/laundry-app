@@ -447,30 +447,30 @@
         "success": true,
         "data": [
           {
-            "id": 2545,
+            "id": 3097,
             "branchId": 2,
-            "code": "IST-20261204-002",
-            "businessDate": "2026-12-04",
-            "shiftId": 425,
-            "customerId": 921,
-            "customerName": "Fauzan",
-            "customerPhone": "084561789456",
-            "status": "PICKED_UP",
+            "code": "IST-20261205-001",
+            "businessDate": "2026-12-05",
+            "shiftId": 426,
+            "customerId": null,
+            "customerName": "Unit Test Qty",
+            "customerPhone": null,
+            "status": "DONE",
             "isFree": false,
-            "receivedAt": "2026-12-04T12:20:30.717Z",
+            "receivedAt": "2026-12-04T17:27:18.386Z",
             "promisedAt": null,
-            "finishedAt": "2026-12-04T12:21:02.090Z",
-            "pickedUpAt": "2026-12-04T12:21:11.557Z",
-            "subtotal": "46000",
+            "finishedAt": "2026-12-04T17:27:18.366Z",
+            "pickedUpAt": null,
+            "subtotal": "32000",
             "discount": "0",
-            "total": "46000",
-            "paidAmount": "46000",
-            "bbAmount": "0",
-            "tenderedAmount": null,
-            "changeAmount": null,
+            "total": "32000",
+            "paidAmount": "10000",
+            "bbAmount": "22000",
+            "tenderedAmount": "15000.00",
+            "changeAmount": "5000.00",
             "notes": null,
-            "createdById": 1953,
-            "cashierName": "Suki",
+            "createdById": 2,
+            "cashierName": "Admin Istiqomah",
             "items": [
               "..."
             ],
@@ -482,8 +482,8 @@
         "meta": {
           "page": 1,
           "limit": 1,
-          "total": 11,
-          "totalPages": 11
+          "total": 12,
+          "totalPages": 12
         }
       }
     },
@@ -499,53 +499,53 @@
       "response": {
         "success": true,
         "data": {
-          "id": 2545,
+          "id": 3097,
           "branchId": 2,
-          "code": "IST-20261204-002",
-          "businessDate": "2026-12-04",
-          "shiftId": 425,
-          "customerId": 921,
-          "customerName": "Fauzan",
-          "customerPhone": "084561789456",
-          "status": "PICKED_UP",
+          "code": "IST-20261205-001",
+          "businessDate": "2026-12-05",
+          "shiftId": 426,
+          "customerId": null,
+          "customerName": "Unit Test Qty",
+          "customerPhone": null,
+          "status": "DONE",
           "isFree": false,
-          "receivedAt": "2026-12-04T12:20:30.717Z",
+          "receivedAt": "2026-12-04T17:27:18.386Z",
           "promisedAt": null,
-          "finishedAt": "2026-12-04T12:21:02.090Z",
-          "pickedUpAt": "2026-12-04T12:21:11.557Z",
-          "subtotal": "46000",
+          "finishedAt": "2026-12-04T17:27:18.366Z",
+          "pickedUpAt": null,
+          "subtotal": "32000",
           "discount": "0",
-          "total": "46000",
-          "paidAmount": "46000",
-          "bbAmount": "0",
-          "tenderedAmount": null,
-          "changeAmount": null,
+          "total": "32000",
+          "paidAmount": "10000",
+          "bbAmount": "22000",
+          "tenderedAmount": "15000.00",
+          "changeAmount": "5000.00",
           "notes": null,
-          "createdById": 1953,
-          "cashierName": "Suki",
+          "createdById": 2,
+          "cashierName": "Admin Istiqomah",
           "items": [
             {
-              "id": 2576,
-              "serviceId": 3,
-              "name": "Kering Saja",
-              "qty": "0.5",
-              "unitPrice": "4000",
-              "subtotal": "2000",
+              "id": 3150,
+              "serviceId": 4,
+              "name": "Cuci Kering",
+              "qty": "1",
+              "unitPrice": "28000",
+              "subtotal": "28000",
               "notes": null
             }
           ],
           "payments": [
             {
-              "id": 1242,
-              "method": "QRIS",
-              "amount": "46000",
-              "tenderedAmount": null,
-              "changeAmount": null,
+              "id": 1541,
+              "method": "CASH",
+              "amount": "10000",
+              "tenderedAmount": "15000",
+              "changeAmount": "5000",
               "reference": null,
-              "shiftId": 425,
-              "receivedById": 1953,
-              "receivedByName": "Suki",
-              "paidAt": "2026-12-04T12:21:10.127Z"
+              "shiftId": 426,
+              "receivedById": 2,
+              "receivedByName": "Admin Istiqomah",
+              "paidAt": "2026-12-04T17:27:18.400Z"
             }
           ]
         }
@@ -570,37 +570,32 @@
             "address": "Istiqomah branch",
             "phone": null
           },
-          "customer": {
-            "id": 921,
-            "code": "CUST-B19B92D1",
-            "name": "Fauzan",
-            "phone": "084561789456"
-          },
+          "customer": null,
           "order": {
-            "id": 2545,
+            "id": 3097,
             "branchId": 2,
-            "code": "IST-20261204-002",
-            "businessDate": "2026-12-04",
-            "shiftId": 425,
-            "customerId": 921,
-            "customerName": "Fauzan",
-            "customerPhone": "084561789456",
-            "status": "PICKED_UP",
+            "code": "IST-20261205-001",
+            "businessDate": "2026-12-05",
+            "shiftId": 426,
+            "customerId": null,
+            "customerName": "Unit Test Qty",
+            "customerPhone": null,
+            "status": "DONE",
             "isFree": false,
-            "receivedAt": "2026-12-04T12:20:30.717Z",
+            "receivedAt": "2026-12-04T17:27:18.386Z",
             "promisedAt": null,
-            "finishedAt": "2026-12-04T12:21:02.090Z",
-            "pickedUpAt": "2026-12-04T12:21:11.557Z",
-            "subtotal": "46000",
+            "finishedAt": "2026-12-04T17:27:18.366Z",
+            "pickedUpAt": null,
+            "subtotal": "32000",
             "discount": "0",
-            "total": "46000",
-            "paidAmount": "46000",
-            "bbAmount": "0",
-            "tenderedAmount": null,
-            "changeAmount": null,
+            "total": "32000",
+            "paidAmount": "10000",
+            "bbAmount": "22000",
+            "tenderedAmount": "15000.00",
+            "changeAmount": "5000.00",
             "notes": null,
-            "createdById": 1953,
-            "cashierName": "Suki",
+            "createdById": 2,
+            "cashierName": "Admin Istiqomah",
             "items": [
               "..."
             ],
@@ -609,12 +604,12 @@
             ]
           },
           "balance": {
-            "total": "46000.00",
-            "paid": "46000.00",
-            "remaining": "0.00",
-            "fullyPaid": true
+            "total": "32000.00",
+            "paid": "10000.00",
+            "remaining": "22000.00",
+            "fullyPaid": false
           },
-          "printedAt": "2026-12-04T17:14:33.668Z"
+          "printedAt": "2026-12-04T17:28:15.776Z"
         }
       },
       "notes": "customer is null for a walk-in (no customer row) — order.customerPhone still carries the number snapshotted on the nota, so the WhatsApp button works either way"
@@ -1009,7 +1004,7 @@
         "data": {
           "id": 1,
           "freeEvery": 2,
-          "updatedAt": "2026-12-04T17:08:17.606Z",
+          "updatedAt": "2026-12-04T17:16:52.148Z",
           "updatedBy": 1
         }
       }
