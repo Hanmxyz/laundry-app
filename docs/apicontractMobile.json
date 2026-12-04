@@ -249,7 +249,7 @@
         "meta": {
           "page": 1,
           "limit": 10,
-          "total": 16,
+          "total": 17,
           "totalPages": 2
         }
       }
@@ -447,27 +447,27 @@
         "success": true,
         "data": [
           {
-            "id": 2166,
+            "id": 2545,
             "branchId": 2,
-            "code": "IST-20261203-004",
-            "businessDate": "2026-12-03",
+            "code": "IST-20261204-002",
+            "businessDate": "2026-12-04",
             "shiftId": 425,
-            "customerId": null,
-            "customerName": "Esgtddd",
-            "customerPhone": "085223695457",
+            "customerId": 921,
+            "customerName": "Fauzan",
+            "customerPhone": "084561789456",
             "status": "PICKED_UP",
             "isFree": false,
-            "receivedAt": "2026-12-03T10:05:56.493Z",
+            "receivedAt": "2026-12-04T12:20:30.717Z",
             "promisedAt": null,
-            "finishedAt": "2026-12-03T10:08:10.799Z",
-            "pickedUpAt": "2026-12-03T10:08:43.909Z",
-            "subtotal": "46500",
+            "finishedAt": "2026-12-04T12:21:02.090Z",
+            "pickedUpAt": "2026-12-04T12:21:11.557Z",
+            "subtotal": "46000",
             "discount": "0",
-            "total": "46500",
-            "paidAmount": "46500",
+            "total": "46000",
+            "paidAmount": "46000",
             "bbAmount": "0",
-            "tenderedAmount": "50000.00",
-            "changeAmount": "3500.00",
+            "tenderedAmount": null,
+            "changeAmount": null,
             "notes": null,
             "createdById": 1953,
             "cashierName": "Suki",
@@ -482,8 +482,8 @@
         "meta": {
           "page": 1,
           "limit": 1,
-          "total": 9,
-          "totalPages": 9
+          "total": 11,
+          "totalPages": 11
         }
       }
     },
@@ -499,53 +499,53 @@
       "response": {
         "success": true,
         "data": {
-          "id": 2166,
+          "id": 2545,
           "branchId": 2,
-          "code": "IST-20261203-004",
-          "businessDate": "2026-12-03",
+          "code": "IST-20261204-002",
+          "businessDate": "2026-12-04",
           "shiftId": 425,
-          "customerId": null,
-          "customerName": "Esgtddd",
-          "customerPhone": "085223695457",
+          "customerId": 921,
+          "customerName": "Fauzan",
+          "customerPhone": "084561789456",
           "status": "PICKED_UP",
           "isFree": false,
-          "receivedAt": "2026-12-03T10:05:56.493Z",
+          "receivedAt": "2026-12-04T12:20:30.717Z",
           "promisedAt": null,
-          "finishedAt": "2026-12-03T10:08:10.799Z",
-          "pickedUpAt": "2026-12-03T10:08:43.909Z",
-          "subtotal": "46500",
+          "finishedAt": "2026-12-04T12:21:02.090Z",
+          "pickedUpAt": "2026-12-04T12:21:11.557Z",
+          "subtotal": "46000",
           "discount": "0",
-          "total": "46500",
-          "paidAmount": "46500",
+          "total": "46000",
+          "paidAmount": "46000",
           "bbAmount": "0",
-          "tenderedAmount": "50000.00",
-          "changeAmount": "3500.00",
+          "tenderedAmount": null,
+          "changeAmount": null,
           "notes": null,
           "createdById": 1953,
           "cashierName": "Suki",
           "items": [
             {
-              "id": 2165,
-              "serviceId": 5,
-              "name": "Bed Cover",
-              "qty": "1",
-              "unitPrice": "30000",
-              "subtotal": "30000",
+              "id": 2576,
+              "serviceId": 3,
+              "name": "Kering Saja",
+              "qty": "0.5",
+              "unitPrice": "4000",
+              "subtotal": "2000",
               "notes": null
             }
           ],
           "payments": [
             {
-              "id": 1053,
-              "method": "CASH",
-              "amount": "46500",
-              "tenderedAmount": "50000",
-              "changeAmount": "3500",
+              "id": 1242,
+              "method": "QRIS",
+              "amount": "46000",
+              "tenderedAmount": null,
+              "changeAmount": null,
               "reference": null,
               "shiftId": 425,
               "receivedById": 1953,
               "receivedByName": "Suki",
-              "paidAt": "2026-12-03T10:08:41.562Z"
+              "paidAt": "2026-12-04T12:21:10.127Z"
             }
           ]
         }
@@ -570,29 +570,34 @@
             "address": "Istiqomah branch",
             "phone": null
           },
-          "customer": null,
+          "customer": {
+            "id": 921,
+            "code": "CUST-B19B92D1",
+            "name": "Fauzan",
+            "phone": "084561789456"
+          },
           "order": {
-            "id": 2166,
+            "id": 2545,
             "branchId": 2,
-            "code": "IST-20261203-004",
-            "businessDate": "2026-12-03",
+            "code": "IST-20261204-002",
+            "businessDate": "2026-12-04",
             "shiftId": 425,
-            "customerId": null,
-            "customerName": "Esgtddd",
-            "customerPhone": "085223695457",
+            "customerId": 921,
+            "customerName": "Fauzan",
+            "customerPhone": "084561789456",
             "status": "PICKED_UP",
             "isFree": false,
-            "receivedAt": "2026-12-03T10:05:56.493Z",
+            "receivedAt": "2026-12-04T12:20:30.717Z",
             "promisedAt": null,
-            "finishedAt": "2026-12-03T10:08:10.799Z",
-            "pickedUpAt": "2026-12-03T10:08:43.909Z",
-            "subtotal": "46500",
+            "finishedAt": "2026-12-04T12:21:02.090Z",
+            "pickedUpAt": "2026-12-04T12:21:11.557Z",
+            "subtotal": "46000",
             "discount": "0",
-            "total": "46500",
-            "paidAmount": "46500",
+            "total": "46000",
+            "paidAmount": "46000",
             "bbAmount": "0",
-            "tenderedAmount": "50000.00",
-            "changeAmount": "3500.00",
+            "tenderedAmount": null,
+            "changeAmount": null,
             "notes": null,
             "createdById": 1953,
             "cashierName": "Suki",
@@ -604,12 +609,12 @@
             ]
           },
           "balance": {
-            "total": "46500.00",
-            "paid": "46500.00",
+            "total": "46000.00",
+            "paid": "46000.00",
             "remaining": "0.00",
             "fullyPaid": true
           },
-          "printedAt": "2026-12-03T14:30:25.628Z"
+          "printedAt": "2026-12-04T17:14:33.668Z"
         }
       },
       "notes": "customer is null for a walk-in (no customer row) — order.customerPhone still carries the number snapshotted on the nota, so the WhatsApp button works either way"
@@ -801,6 +806,49 @@
         }
       }
     },
+    "tutupKasir_auto": {
+      "url": "http://localhost:3100/api/shift-closures/auto",
+      "method": "POST",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        },
+        "body": {
+          "businessDate": "2026-12-02",
+          "shiftTemplateId": 1
+        }
+      },
+      "notes": "Auto-close fired by the app when a staff ends their session. Guards: 409 \"Shift window not ended yet\" while the template window is still open, 409 when a PENDING void request blocks, 409 \"already closed\" for a second close (idempotent with manual POST /api/shift-closures via the same unique constraint). physicalCash is NOT accepted — the operator counts physical cash only on manual close. closedBy = the calling staff."
+    },
+    "laporanStokItem": {
+      "url": "http://localhost:3100/api/reports/stock-items?from=2026-12-01&to=2026-12-31",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        }
+      },
+      "response": {
+        "success": false,
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "message": "from and to must be YYYY-MM-DD strings"
+        }
+      }
+    },
+    "laporanStokItem_excel": {
+      "url": "http://localhost:3100/api/reports/stock-items/excel?from=2026-12-01&to=2026-12-31",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        }
+      },
+      "notes": "Same computation as laporanStokItem but streams an .xlsx (Content-Disposition attachment). Paper-ledger layout: per (date, shift, staff) row each stock item (Sabun/Downy/Kresek, tracksStock services) gets Stok/Jual/Sisa/BB/Qris/Cash/Jumlah columns, TOTAL per shift row, grand JUMLAH row. Money columns formatted #,##0."
+    },
     "stok": {
       "url": "http://localhost:3100/api/branch-stocks",
       "method": "GET",
@@ -818,7 +866,7 @@
             "serviceId": 1008,
             "code": "SABUN",
             "name": "Sabun",
-            "unitType": "ITEM",
+            "unitType": "SASET",
             "price": "2000",
             "quantity": 0,
             "minStock": 5,
@@ -927,7 +975,7 @@
         "meta": {
           "page": 1,
           "limit": 10,
-          "total": 3,
+          "total": 4,
           "totalPages": 1
         }
       }
@@ -961,7 +1009,7 @@
         "data": {
           "id": 1,
           "freeEvery": 2,
-          "updatedAt": "2026-12-03T14:19:46.627Z",
+          "updatedAt": "2026-12-04T17:08:17.606Z",
           "updatedBy": 1
         }
       }

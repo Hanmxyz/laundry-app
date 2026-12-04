@@ -186,7 +186,7 @@ const CATEGORIES: SeedCategory[] = [
 interface SeedService {
   code: string;
   name: string;
-  unitType: 'KG' | 'ITEM' | 'COIN';
+  unitType: 'KG' | 'ITEM' | 'COIN' | 'SASET' | 'LOAD';
   category: 'SELF_SERVICE' | 'FULL_SERVICE' | 'EXPRESS';
   price: string;
   description: string;
@@ -205,7 +205,7 @@ const SERVICES: SeedService[] = [
   {
     code: 'CUCI',
     name: 'Cuci Saja',
-    unitType: 'KG',
+    unitType: 'LOAD',
     category: 'SELF_SERVICE',
     price: '5000.00',
     description: 'Wash only, self service',
@@ -213,7 +213,7 @@ const SERVICES: SeedService[] = [
   {
     code: 'KERING',
     name: 'Kering Saja',
-    unitType: 'KG',
+    unitType: 'LOAD',
     category: 'SELF_SERVICE',
     price: '4000.00',
     description: 'Dry only, self service',
@@ -221,10 +221,18 @@ const SERVICES: SeedService[] = [
   {
     code: 'CK',
     name: 'Cuci Kering',
-    unitType: 'KG',
+    unitType: 'LOAD',
     category: 'SELF_SERVICE',
     price: '6000.00',
     description: 'Wash and dry, self service',
+  },
+  {
+    code: 'STRIKA',
+    name: 'Setrika',
+    unitType: 'KG',
+    category: 'FULL_SERVICE',
+    price: '5000.00',
+    description: 'Ironing only, by weight',
   },
   {
     code: 'BEDCOVER',

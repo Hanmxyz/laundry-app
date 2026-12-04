@@ -28,7 +28,7 @@ const servicePrice = z.coerce
   .positive('Service price must be greater than 0')
   .max(999_999_999_999.99, 'Service price is out of range');
 
-const serviceUnitType = z.enum(['KG', 'ITEM', 'COIN', 'SASET']);
+const serviceUnitType = z.enum(['KG', 'ITEM', 'COIN', 'SASET', 'LOAD']);
 const serviceCategory = z.enum(['SELF_SERVICE', 'FULL_SERVICE', 'EXPRESS', 'ITEM']);
 
 const nonNegativeInt = (label: string) =>

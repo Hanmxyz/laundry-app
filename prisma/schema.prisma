@@ -30,12 +30,14 @@ enum Status {
 }
 
 /// How a service is measured and priced. KG = by weight, ITEM = per piece,
-/// COIN = a self-service coin/token purchase, SASET = a sachet pack (Android app).
+/// COIN = a self-service coin/token purchase, SASET = a sachet pack (Android app),
+/// LOAD = one self-service machine run (integer count, no fractions).
 enum UnitType {
   KG
   ITEM
   COIN
   SASET
+  LOAD
 }
 
 /// The commercial bucket a service belongs to. Used by the POS service picker.

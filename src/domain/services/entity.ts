@@ -58,7 +58,7 @@ export const SERVICE_SORT_FIELDS = [
 ] as const;
 
 /** The measurement basis of a service — mirrors the `UnitType` Prisma enum. */
-export const SERVICE_UNIT_TYPES = ['KG', 'ITEM', 'COIN', 'SASET'] as const;
+export const SERVICE_UNIT_TYPES = ['KG', 'ITEM', 'COIN', 'SASET', 'LOAD'] as const;
 export type ServiceUnitType = (typeof SERVICE_UNIT_TYPES)[number];
 
 /** The commercial bucket — mirrors the `ServiceCategory` Prisma enum. */

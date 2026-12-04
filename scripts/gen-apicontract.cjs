@@ -117,6 +117,7 @@ function screen(url, method, request, response) {
   const expenses = await api('GET', '/api/expenses', { token, branchId: branch.id });
   const recap = await api('GET', '/api/reports/shift-recap', { token, branchId: branch.id });
   const closures = await api('GET', '/api/shift-closures', { token, branchId: branch.id });
+  const stockItems = await api('GET', '/api/reports/stock-items', { token, branchId: branch.id });
   const priceHistories = await api('GET', '/api/price-histories', { token, branchId: branch.id });
   const loyalty = customers.json?.data?.[0]
     ? await api('GET', `/api/customers/${customers.json.data[0].id}/loyalty`, { token, branchId: customerBranch.id })
@@ -265,6 +266,22 @@ function screen(url, method, request, response) {
       },
 
       tutupKasir_list: screen('/api/shift-closures?from=2026-12-01&to=2026-12-31', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, closures.json),
+
+      tutupKasir_auto: {
+        url: BASE + '/api/shift-closures/auto',
+        method: 'POST',
+        request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id }, body: { businessDate: '2026-12-02', shiftTemplateId: 1 } },
+        notes: 'Auto-close fired by the app when a staff ends their session. Guards: 409 "Shift window not ended yet" while the template window is still open, 409 when a PENDING void request blocks, 409 "already closed" for a second close (idempotent with manual POST /api/shift-closures via the same unique constraint). physicalCash is NOT accepted — the operator counts physical cash only on manual close. closedBy = the calling staff.',
+      },
+
+      laporanStokItem: screen('/api/reports/stock-items?from=2026-12-01&to=2026-12-31', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, stockItems.json),
+
+      laporanStokItem_excel: {
+        url: BASE + '/api/reports/stock-items/excel?from=2026-12-01&to=2026-12-31',
+        method: 'GET',
+        request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } },
+        notes: 'Same computation as laporanStokItem but streams an .xlsx (Content-Disposition attachment). Paper-ledger layout: per (date, shift, staff) row each stock item (Sabun/Downy/Kresek, tracksStock services) gets Stok/Jual/Sisa/BB/Qris/Cash/Jumlah columns, TOTAL per shift row, grand JUMLAH row. Money columns formatted #,##0.',
+      },
 
       // ---- stock & coins ----
       stok: screen('/api/branch-stocks', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, stocks.json),

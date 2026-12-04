@@ -839,10 +839,17 @@ export class PrismaOrderRepository implements OrderRepository {
         );
       }
 
-      // KG is sold by weight; ITEM/COIN/SASET are counted, so a fraction is a typo.
+      // KG is sold by weight; ITEM/COIN/SASET/LOAD are counted, so a fraction
+      // is a typo. LOAD is a machine run and behaves like COIN (whole runs).
       if (service.unitType !== 'KG' && !/^\d+$/.test(item.qty)) {
+        const unitWord =
+          service.unitType === 'COIN'
+            ? 'coin'
+            : service.unitType === 'LOAD'
+              ? 'machine load'
+              : 'piece';
         throw new ValidationError(
-          `"${service.name}" is sold per ${service.unitType === 'COIN' ? 'coin' : 'piece'}, ` +
+          `"${service.name}" is sold per ${unitWord}, ` +
             `so qty must be a whole number (got ${item.qty}).`
         );
       }

@@ -29,4 +29,11 @@ export interface ShiftClosureRepository {
    * (branch, date, shift) already exists (the UNIQUE index is the backstop).
    */
   create(input: CreateShiftClosureInput): Promise<ShiftClosureView>;
+
+  /**
+   * AUTO-close guard: refuse (ConflictError) while any order of the
+   * (branch, date, shift) carries a PENDING void request — a shift with an
+   * unresolved void is not settleable. No insert/update happens here.
+   */
+  assertNoPendingVoid(branchId: number, businessDate: string, shiftTemplateId: number): Promise<void>;
 }

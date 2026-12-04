@@ -31,3 +31,12 @@ export const createShiftClosureSchema = z
   .strict();
 
 export type CreateShiftClosurePayload = z.infer<typeof createShiftClosureSchema>;
+
+/**
+ * AUTO close body: same shape MINUS physicalCash — a drawer count is a
+ * deliberate manual act (POST /api/shift-closures), never a side effect of
+ * the last staff member clocking out.
+ */
+export const autoShiftClosureSchema = createShiftClosureSchema.omit({ physicalCash: true });
+
+export type AutoShiftClosurePayload = z.infer<typeof autoShiftClosureSchema>;

@@ -132,6 +132,32 @@ export class PrismaShiftClosureRepository implements ShiftClosureRepository {
       throw error;
     }
   }
+
+  /**
+   * AUTO-close guard (read-only): a PENDING void request on any order of the
+   * (branch, date, shift) blocks the close — the recap cannot be frozen while
+   * a nota may still flip to CANCELLED and return its money.
+   */
+  async assertNoPendingVoid(branchId: number, businessDate: string, shiftTemplateId: number): Promise<void> {
+    const pending = await prisma.voidRequest.findFirst({
+      where: {
+        branchId,
+        decision: 'PENDING',
+        order: {
+          branchId,
+          shiftId: shiftTemplateId,
+          businessDate: new Date(`${businessDate}T00:00:00.000Z`),
+        },
+      },
+      select: { id: true, orderId: true },
+    });
+    if (pending) {
+      throw new ConflictError(
+        `Pending void request blocks the close: order in this shift has a PENDING void request ` +
+          `(#${pending.id}) awaiting a decision. Resolve it first, then auto-close again.`
+      );
+    }
+  }
 }
 
 /** Singleton the HTTP layer imports — one instance per process. */

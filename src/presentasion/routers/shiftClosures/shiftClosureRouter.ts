@@ -2,8 +2,8 @@ import { Router } from 'express';
 import { checkPermission } from '../../../middleware/permission';
 import { resolveScope } from '../../../middleware/branchScope';
 import { validateBody } from '../../../middleware/validate';
-import { createShiftClosureSchema } from '../../../domain/shiftClosures/validation';
-import { createShiftClosure, getShiftClosure, listShiftClosures } from '../../http/shiftClosureHandler';
+import { autoShiftClosureSchema, createShiftClosureSchema } from '../../../domain/shiftClosures/validation';
+import { autoCloseShift, createShiftClosure, getShiftClosure, listShiftClosures } from '../../http/shiftClosureHandler';
 
 const router = Router();
 
@@ -26,6 +26,19 @@ router.post(
   ...resolveScope,
   validateBody(createShiftClosureSchema),
   createShiftClosure
+);
+
+/**
+ * POST /api/shift-closures/auto — the automatic close the Android client
+ * calls when the last staff member clocks the shift end. Declared before any
+ * generic pattern so `auto` is never read as an id.
+ */
+router.post(
+  '/auto',
+  ...checkPermission('shiftClosures', 'canCreate'),
+  ...resolveScope,
+  validateBody(autoShiftClosureSchema),
+  autoCloseShift
 );
 
 export default router;
