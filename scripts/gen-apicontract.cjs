@@ -103,6 +103,7 @@ function screen(url, method, request, response) {
   const loyaltySettings = await api('GET', '/api/loyalty-settings', { token });
   const shiftTemplates = await api('GET', '/api/shift-templates', { token, branchId: branch.id });
   const stocks = await api('GET', '/api/branch-stocks', { token, branchId: branch.id });
+  const stockMovements = await api('GET', '/api/branch-stocks/movements', { token, branchId: branch.id });
   const coinBalance = await api('GET', '/api/coin-movements/balance', { token, branchId: branch.id });
   const coinMovements = await api('GET', '/api/coin-movements', { token, branchId: branch.id });
   const orders = ordersPick;
@@ -285,6 +286,8 @@ function screen(url, method, request, response) {
 
       // ---- stock & coins ----
       stok: screen('/api/branch-stocks', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, stocks.json),
+
+      mutasiStok: screen('/api/branch-stocks/movements', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, stockMovements.json),
 
       stok_opname: {
         url: BASE + '/api/branch-stocks/:serviceId',
