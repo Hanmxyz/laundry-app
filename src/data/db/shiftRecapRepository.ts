@@ -36,21 +36,47 @@ function formatTime(value: Date | string): string {
 }
 
 export class PrismaShiftRecapRepository implements ShiftRecapRepository {
-  async computeShiftRecap(branchId: number, date: string, shiftTemplateId: number): Promise<ShiftRecap | null> {
+  async computeShiftRecap(branchId: number | null, date: string, shiftTemplateId: number): Promise<ShiftRecap | null> {
     // The template must belong to the caller's branch — a template from
-    // another branch is a 404, never a leak of its window.
+    // another branch is a 404, never a leak of its window. In the CONSOLIDATED
+    // mode (branchId = null) the template lookup keeps its per-branch shape:
+    // shift templates are per-branch, so the shiftTemplateId still identifies
+    // exactly one template belonging to exactly one branch — the row itself
+    // carries the branch, and the orders/payments below aggregate without the
+    // branch constraint (orders of that shiftId are by construction in that
+    // branch's window; expenses have no shift link and sum across every
+    // active branch on that date).
     const template = await prisma.shiftTemplate.findFirst({
-      where: { id: shiftTemplateId, branchId },
-      select: { id: true, name: true, startTime: true, endTime: true },
+      where: { id: shiftTemplateId, ...(branchId == null ? {} : { branchId }) },
+      select: { id: true, name: true, startTime: true, endTime: true, branchId: true },
     });
     if (!template) return null;
+
+    // In single-branch mode resolve the branch name for the summary; in the
+    // consolidated mode the summary reports null/null — null MEANS consolidated.
+    // The TEMPLATE's branch is still resolved: per-cashier detail rows are
+    // tagged with it, because a shift template belongs to exactly one branch,
+    // so every order/payment under that shiftId is that branch's by construction.
+    const templateBranch = await prisma.branch.findUnique({
+      where: { id: template.branchId },
+      select: { id: true, name: true },
+    });
+    const branch =
+      branchId != null
+        ? await prisma.branch.findUnique({
+            where: { id: branchId },
+            select: { id: true, name: true },
+          })
+        : null;
 
     // business_date is a DATE column stored as midnight UTC — the same
     // convention the order repository writes.
     const businessDate = new Date(`${date}T00:00:00.000Z`);
 
+    const branchFilter = branchId == null ? {} : { branchId };
+
     const orderWhere: Prisma.OrderWhereInput = {
-      branchId,
+      ...branchFilter,
       businessDate,
       shiftId: shiftTemplateId,
       voidedAt: null,
@@ -63,7 +89,7 @@ export class PrismaShiftRecapRepository implements ShiftRecapRepository {
       }),
       prisma.payment.findMany({
         where: {
-          branchId,
+          ...branchFilter,
           shiftId: shiftTemplateId,
           // The payment inherits its business date from its nota, and a
           // voided nota's payments never count in the drawer.
@@ -73,9 +99,11 @@ export class PrismaShiftRecapRepository implements ShiftRecapRepository {
       }),
       // Expenses carry no shift link: branch + Jakarta calendar date of the
       // record. recorded_at is a DATETIME, so the range is the Jakarta day.
+      // Consolidated mode: the branch filter is dropped — expenses of every
+      // active branch on that date are the money out.
       prisma.expense.findMany({
         where: {
-          branchId,
+          ...branchFilter,
           status: 'ACTIVE',
           recordedAt: {
             gte: new Date(`${date}T00:00:00.000+07:00`),
@@ -88,6 +116,14 @@ export class PrismaShiftRecapRepository implements ShiftRecapRepository {
 
     let cashCents = 0;
     let qrisCents = 0;
+    // In consolidated mode each per-cashier row is tagged with the TEMPLATE's
+    // branch (a template belongs to exactly one branch, so all of its shift's
+    // notas are that branch's); in single-branch mode the tag is the branch
+    // itself.
+    const cashierBranch =
+      branchId != null
+        ? { id: branchId, name: branch?.name ?? `Branch #${branchId}` }
+        : { id: templateBranch?.id ?? template.branchId, name: templateBranch?.name ?? null };
     const perCashier = new Map<number, { cash: number; qris: number; orderCount: number }>();
 
     const bucket = (userId: number) => {
@@ -131,6 +167,8 @@ export class PrismaShiftRecapRepository implements ShiftRecapRepository {
       .map(([userId, row]) => ({
         userId,
         name: nameById.get(userId) ?? `User #${userId}`,
+        branchId: cashierBranch?.id ?? null,
+        branchName: cashierBranch?.name ?? null,
         cash: fromCents(row.cash),
         qris: fromCents(row.qris),
         orderCount: row.orderCount,
@@ -145,6 +183,8 @@ export class PrismaShiftRecapRepository implements ShiftRecapRepository {
         startTime: formatTime(template.startTime),
         endTime: formatTime(template.endTime),
       },
+      branchId,
+      branchName: branch?.name ?? null,
       cash: fromCents(cashCents),
       qris: fromCents(qrisCents),
       receivable: fromCents(receivableCents),

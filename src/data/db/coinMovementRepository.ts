@@ -85,9 +85,11 @@ export class PrismaCoinMovementRepository implements CoinMovementRepository {
     return toRecord(row);
   }
 
-  async balance(branchId: number): Promise<CoinBalanceView> {
+  async balance(branchId: number | null): Promise<CoinBalanceView> {
+    // null = consolidated: no branch filter, the signed sum over every
+    // branch's drawer (the response reports branchId: null).
     const result = await prisma.coinMovement.aggregate({
-      where: { branchId },
+      where: branchId == null ? {} : { branchId },
       _sum: { quantity: true },
     });
     return { branchId, balance: result._sum.quantity ?? 0 };

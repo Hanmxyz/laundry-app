@@ -133,7 +133,7 @@ function screen(url, method, request, response) {
         base_url: BASE + '/api',
         auth: 'Authorization: Bearer <token> on every endpoint except login/refresh',
         token_source: 'POST /api/auth/login -> data.token (in the JSON BODY, not a cookie)',
-        branch_profile: 'ALL-scope users (owner) send header X-Branch-Id: <id> to pick a branch; branch users are scoped automatically',
+        branch_profile: 'ALL-scope users (owner) send header X-Branch-Id: <id> to pick a branch; branch users are scoped automatically; ALL-scope users OMIT X-Branch-Id -> consolidated view across every branch (lists + reports, rows carry branchId); X-Branch-Id drills into one branch; WRITE endpoints still require an explicit branch',
         envelope_success: { success: true, message: 'string', data: 'object|list', meta: 'optional {page,limit,total,totalPages}' },
         envelope_error: { success: false, error: { code: 'VALIDATION_ERROR|UNAUTHORIZED|FORBIDDEN|NOT_FOUND|CONFLICT', message: 'human readable' } },
         money: 'decimal string, e.g. "8000" or "6000.5" — never a JS float',

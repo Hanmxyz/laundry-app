@@ -32,6 +32,17 @@ export interface BranchStockRepository {
   listMatrix(branchId: number): Promise<BranchStockView[]>;
 
   /**
+   * Consolidated matrix: every ACTIVE branch's rows, each tagged with its own
+   * branchId/branchName. Quantities are NEVER summed across branches — the
+   * same service appears once per branch, side by side, because a shelf count
+   * describes exactly one branch's shelf.
+   *
+   * Served to an ALL-scoped caller that selected no branch. A BRANCH-scoped
+   * caller never reaches this method (`toWriteScope` pins its own branch).
+   */
+  listMatrixConsolidated(): Promise<BranchStockView[]>;
+
+  /**
    * Write a manual count, atomically.
    *
    * The implementation must, in ONE transaction: read the previous quantity,

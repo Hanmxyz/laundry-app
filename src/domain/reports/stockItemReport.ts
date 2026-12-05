@@ -49,6 +49,13 @@ export interface StockItemRow {
   date: string;
   shiftId: number;
   shiftName: string;
+  /**
+   * The branch this row belongs to. Rows are one-per (date, shift, branch);
+   * in consolidated mode rows from every branch appear, each tagged with its
+   * branch.
+   */
+  branchId: number;
+  branchName: string;
   /** Most frequent creator of that shift's notas, else '-'. */
   staff: string;
   /** Cells keyed by stock-tracked service id. */
@@ -58,7 +65,12 @@ export interface StockItemRow {
 }
 
 export interface StockItemReport {
-  branchId: number;
+  /**
+   * null = CONSOLIDATED report across every branch (an ALL-scoped caller that
+   * selected no branch). Each row then carries its own branchId/branchName.
+   */
+  branchId: number | null;
+  /** 'ALL BRANCHES' in consolidated mode; the branch name otherwise. */
   branchName: string;
   from: string;
   to: string;
@@ -70,14 +82,15 @@ export interface StockItemReport {
 
 /**
  * Persistence contract for the stock item report. Returns null when the
- * branch does not exist (404).
+ * branch does not exist (404) — only possible in the single-branch mode; the
+ * consolidated mode (branchId = null) never 404s.
  */
 export interface StockItemReportRepository {
-  computeStockItemReport(branchId: number, from: string, to: string): Promise<StockItemReport | null>;
+  computeStockItemReport(branchId: number | null, from: string, to: string): Promise<StockItemReport | null>;
 }
 
 import { NotFoundError, ValidationError } from '../../config/errors';
-import { requireWriteBranchId, WriteScope } from '../shared/tenant';
+import { optionalReadBranchId, WriteScope } from '../shared/tenant';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -85,7 +98,10 @@ export class GetStockItemReportUsecase {
   constructor(private readonly repository: StockItemReportRepository) {}
 
   async execute(from: string, to: string, scope: WriteScope): Promise<StockItemReport> {
-    const branchId = requireWriteBranchId(scope, 'reading the stock item report');
+    // Reads may consolidate: an ALL-scoped caller that selected no branch gets
+    // every branch's rows (each tagged with its branch); a BRANCH-scoped
+    // caller is always pinned to its own branch.
+    const branchId = optionalReadBranchId(scope);
 
     if (!DATE_RE.test(from) || !DATE_RE.test(to)) {
       throw new ValidationError('from and to must be YYYY-MM-DD strings');

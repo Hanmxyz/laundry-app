@@ -18,6 +18,9 @@ export interface ShiftInfo {
 export interface CashierRecap {
   userId: number;
   name: string;
+  /** The branch whose notas this cashier row sums (set in consolidated mode). */
+  branchId: number | null;
+  branchName: string | null;
   cash: string;
   qris: string;
   orderCount: number;
@@ -26,6 +29,13 @@ export interface CashierRecap {
 export interface ShiftRecap {
   date: string;
   shift: ShiftInfo;
+  /**
+   * null = CONSOLIDATED recap across every active branch (an ALL-scoped
+   * caller that selected no branch). Set to the branch id otherwise.
+   */
+  branchId: number | null;
+  /** null for the consolidated recap; the branch name otherwise. */
+  branchName: string | null;
   cash: string;
   qris: string;
   /** Piutang: sum of orders.bb_amount of the in-scope, non-voided orders. */

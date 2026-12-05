@@ -1,12 +1,14 @@
 /**
  * Shift recap usecase (Android: RekapShift).
  *
- * Thin: the branch comes from the session (an ALL-scoped caller must select
- * one — the recap of "all branches merged" is not a supported view), the
- * template must exist in that branch, and the repository does the math.
+ * Thin: the branch comes from the session — a BRANCH-scoped caller always
+ * reads its own branch, and an ALL-scoped caller that selected none gets the
+ * CONSOLIDATED view (branchId = null) instead of a 400: reads may aggregate
+ * across branches, writes never. The template must exist, and the repository
+ * does the math.
  */
 import { NotFoundError, ValidationError } from '../../config/errors';
-import { requireWriteBranchId, WriteScope } from '../shared/tenant';
+import { optionalReadBranchId, WriteScope } from '../shared/tenant';
 import { ShiftRecap } from './entity';
 import { ShiftRecapRepository } from './repository';
 
@@ -16,7 +18,7 @@ export class GetShiftRecapUsecase {
   constructor(private readonly repository: ShiftRecapRepository) {}
 
   async execute(date: string, shiftTemplateId: number, scope: WriteScope): Promise<ShiftRecap> {
-    const branchId = requireWriteBranchId(scope, 'reading a shift recap');
+    const branchId = optionalReadBranchId(scope);
     if (!DATE_RE.test(date)) {
       throw new ValidationError('date must be a YYYY-MM-DD string');
     }

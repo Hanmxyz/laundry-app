@@ -214,10 +214,14 @@ describe('GET /api/branch-stocks', () => {
       .get('/api/branch-stocks')
       .set('Authorization', `Bearer ${login.body.data.token}`);
 
-    // Stock levels differ per branch. There is no consolidated number to show,
-    // so the request is incomplete — a 400, and the message says what to send.
-    expect(res.status).toBe(400);
-    expect(res.body.error.message).toMatch(/select a branch/i);
+    // Consolidated reads (central-office feature): with NO branch selected
+    // the matrix lists EVERY branch's rows, each tagged with its own
+    // branchId — quantities are never summed, so there is no fake total.
+    // (Writes without a branch are still a 400 — see the PUT suite.)
+    expect(res.status).toBe(200);
+    const rows = res.body.data as { branchId?: number; quantity: number }[];
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every((r) => typeof r.branchId === 'number')).toBe(true);
   }, 30_000);
 });
 

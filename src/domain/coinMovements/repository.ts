@@ -37,6 +37,10 @@ export interface CoinMovementRepository {
   /** Append a manual movement row. The ledger is append-only: no update/delete. */
   create(input: CreateCoinMovementInput): Promise<CoinMovementRecord>;
 
-  /** `SUM(quantity)` for one branch — the current drawer balance. */
-  balance(branchId: number): Promise<CoinBalanceView>;
+  /**
+   * `SUM(quantity)` — the current drawer balance of ONE branch, or of EVERY
+   * branch when `branchId` is null (consolidated view: the response reports
+   * `branchId: null`).
+   */
+  balance(branchId: number | null): Promise<CoinBalanceView>;
 }

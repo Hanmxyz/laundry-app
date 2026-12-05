@@ -3,60 +3,56 @@
  *
  * Three rules live here, and none of them belong in the HTTP layer:
  *
- *  1. A stock matrix without a branch is MEANINGLESS. Quantities differ per
- *     branch, so an ALL-scoped caller that has not selected one gets a 400, not
- *     a consolidated number that would be the sum of things that are not the
- *     same thing.
+ *  1. A WRITE without a branch is refused (requireWriteBranchId). READS may
+ *     consolidate: an ALL-scoped caller that selected no branch gets rows
+ *     from every branch, each tagged with its own branchId — quantities are
+ *     never summed across branches, they are listed side by side.
  *  2. A service id from the URL must name a real, ACTIVE, stock-tracked
- *     service. A retired service cannot be counted, and a service that does not
- *     track stock has no shelf to count.
+ *     service. A retired service cannot be counted, and a service that does
+ *     not track stock has no shelf to count.
  *  3. Re-submitting the quantity already on file is a SUCCESS with
  *     `changed: false`, and writes no movement row. It is not an error (the
  *     operator did nothing wrong) and not a zero-delta ledger row (which would
  *     claim the shelf moved when it did not).
  */
-import { NotFoundError, ValidationError } from '../../config/errors';
+import { NotFoundError } from '../../config/errors';
 import { PaginationParams } from '../../utils/pagination';
-import { requireWriteBranchId, WriteScope } from '../shared/tenant';
+import { optionalReadBranchId, requireWriteBranchId, WriteScope } from '../shared/tenant';
 import { BranchStockView, SetStockResult, StockMovementListResult } from './entity';
 import { BranchStockRepository } from './repository';
 import { SetBranchStockPayload } from './validation';
 
 /**
- * Resolve the branch a stock read applies to.
- *
- * Shared by both read usecases because the failure is the same one: a stock
- * matrix without a branch is meaningless. It is a 400 (an incomplete request),
- * not a 404 — nothing is missing from the database, the caller simply has not
- * said which shelf to read.
+ * Resolve the branch a stock read applies to — or null for the CONSOLIDATED
+ * view (an ALL-scoped caller that selected no branch). Reads may list rows
+ * from every branch; writes never consolidate (`requireWriteBranchId`).
  */
-function requireReadBranchId(scope: Record<string, unknown>): number {
-  const branchId = scope.branchId;
-
-  if (typeof branchId === 'number' && Number.isInteger(branchId) && branchId > 0) {
-    return branchId;
-  }
-
-  throw new ValidationError(
-    'Select a branch before reading stock: send the X-Branch-Id header (or ?branchId=) with a valid branch id. ' +
-      'Stock levels differ per branch, so there is no consolidated number to show.'
-  );
+function readBranchId(scope: WriteScope): number | null {
+  return optionalReadBranchId(scope);
 }
 
 /**
- * Read the matrix for one branch.
- *
- * `baseWhere.branchId` is the SESSION-derived selector. A BRANCH-scoped caller
- * always has one; an ALL-scoped caller must have selected a branch with
- * `X-Branch-Id`. When it is absent the request is incomplete → 400.
+ * Read the matrix. One branch's matrix when a branch is in scope; when the
+ * ALL-scope caller selected none, EVERY active branch's rows are listed,
+ * each tagged with its branchId/branchName. Quantities are never summed —
+ * each row keeps its own branch's number.
  */
 export class ListBranchStocksUsecase {
   constructor(private readonly repository: BranchStockRepository) {}
 
   async execute(scope: Record<string, unknown>): Promise<BranchStockView[]> {
-    const branchId = requireReadBranchId(scope);
-    return this.repository.listMatrix(branchId);
+    const branchId = readBranchId(toScope(scope));
+    if (branchId != null) {
+      return this.repository.listMatrix(branchId);
+    }
+    return this.repository.listMatrixConsolidated();
   }
+}
+
+/** Narrow the loose handler scope into the typed WriteScope shape. */
+function toScope(scope: Record<string, unknown>): WriteScope {
+  const scopeType = scope.scopeType === 'ALL' ? 'ALL' : 'BRANCH';
+  return { scopeType, branchId: (scope.branchId as number | null) ?? null };
 }
 
 /** Record a manual count for one stock-tracked service in one branch. */
@@ -98,7 +94,9 @@ export class ListStockMovementsUsecase {
     scope: Record<string, unknown>,
     serviceId?: number
   ): Promise<StockMovementListResult> {
-    requireReadBranchId(scope);
+    // Consolidated read: `scope` carries no branchId, so the repository's
+    // where clause simply has no branch filter — every branch's movements are
+    // listed, each row already carrying its own branchId.
     return this.repository.listMovements(params, scope, serviceId);
   }
 }

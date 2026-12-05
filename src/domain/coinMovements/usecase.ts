@@ -11,9 +11,8 @@
  * A client sends the natural count (positive); the usecase applies the sign so
  * the ledger column stays consistently signed no matter who typed the form.
  */
-import { ValidationError } from '../../config/errors';
 import { PaginationParams } from '../../utils/pagination';
-import { requireWriteBranchId, WriteScope } from '../shared/tenant';
+import { optionalReadBranchId, requireWriteBranchId, WriteScope } from '../shared/tenant';
 import {
   CoinBalanceView,
   CoinMovementListResult,
@@ -22,17 +21,16 @@ import {
 import { CoinMovementFilters, CoinMovementRepository } from './repository';
 import { CreateCoinMovementPayload } from './validation';
 
-/** A ledger read without a branch is meaningless — same rule as branch stock. */
-function requireReadBranchId(scope: Record<string, unknown>): number {
-  const branchId = scope.branchId;
-
-  if (typeof branchId === 'number' && Number.isInteger(branchId) && branchId > 0) {
-    return branchId;
-  }
-
-  throw new ValidationError(
-    'Select a branch before reading coin movements: send the X-Branch-Id header (or ?branchId=) with a valid branch id.'
-  );
+/**
+ * Resolve the branch a ledger READ applies to — null for the consolidated
+ * view (an ALL-scoped caller that selected no branch). The list then has no
+ * branch filter (every row already carries its own branchId) and the balance
+ * is the signed sum across every branch. Writes never consolidate
+ * (`requireWriteBranchId`).
+ */
+function optionalReadBranch(scope: Record<string, unknown>): number | null {
+  const scopeType = scope.scopeType === 'ALL' ? 'ALL' : 'BRANCH';
+  return optionalReadBranchId({ scopeType, branchId: (scope.branchId as number | null) ?? null });
 }
 
 export class ListCoinMovementsUsecase {
@@ -43,7 +41,11 @@ export class ListCoinMovementsUsecase {
     scope: Record<string, unknown>,
     filters: CoinMovementFilters
   ): Promise<CoinMovementListResult> {
-    requireReadBranchId(scope);
+    // Consolidated read: when the scope carries no branchId the repository's
+    // where clause simply has no branch filter — every branch's movements are
+    // listed, each row tagged with its own branchId. A BRANCH-scoped caller
+    // always arrives pinned (resolveScope), so this never widens a branch's
+    // view.
     return this.repository.list(params, scope, filters);
   }
 }
@@ -81,7 +83,7 @@ export class GetCoinBalanceUsecase {
   constructor(private readonly repository: CoinMovementRepository) {}
 
   async execute(scope: Record<string, unknown>): Promise<CoinBalanceView> {
-    const branchId = requireReadBranchId(scope);
+    const branchId = optionalReadBranch(scope);
     return this.repository.balance(branchId);
   }
 }

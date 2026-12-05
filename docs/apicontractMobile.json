@@ -4,7 +4,7 @@
       "base_url": "http://localhost:3100/api",
       "auth": "Authorization: Bearer <token> on every endpoint except login/refresh",
       "token_source": "POST /api/auth/login -> data.token (in the JSON BODY, not a cookie)",
-      "branch_profile": "ALL-scope users (owner) send header X-Branch-Id: <id> to pick a branch; branch users are scoped automatically",
+      "branch_profile": "ALL-scope users (owner) send header X-Branch-Id: <id> to pick a branch; branch users are scoped automatically; ALL-scope users OMIT X-Branch-Id -> consolidated view across every branch (lists + reports, rows carry branchId); X-Branch-Id drills into one branch; WRITE endpoints still require an explicit branch",
       "envelope_success": {
         "success": true,
         "message": "string",
@@ -664,7 +664,7 @@
             "remaining": "9500.00",
             "fullyPaid": false
           },
-          "printedAt": "2026-12-05T13:29:07.243Z"
+          "printedAt": "2026-12-05T13:56:56.391Z"
         }
       },
       "notes": "customer is null for a walk-in (no customer row) — order.customerPhone still carries the number snapshotted on the nota, so the WhatsApp button works either way"
@@ -1079,7 +1079,7 @@
         "data": {
           "id": 1,
           "freeEvery": 2,
-          "updatedAt": "2026-12-05T13:13:34.629Z",
+          "updatedAt": "2026-12-05T13:29:30.764Z",
           "updatedBy": 1
         }
       }

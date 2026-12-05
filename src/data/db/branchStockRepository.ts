@@ -77,6 +77,30 @@ export class PrismaBranchStockRepository implements BranchStockRepository {
     return services.map((service) => toView(service, branchId));
   }
 
+  async listMatrixConsolidated(): Promise<BranchStockView[]> {
+    // Cross-branch matrix: every ACTIVE branch x every ACTIVE stock-tracked
+    // service, one row per (branch, service). `branch_stocks` rows are fetched
+    // UNFILTERED (a `branchStocks: true` include) and matched per branch.
+    // Quantities are never summed — each row keeps its own branch's number,
+    // tagged with branchId/branchName so the caller can group the rows.
+    const [branches, services] = await Promise.all([
+      prisma.branch.findMany({ where: { status: 'ACTIVE' }, select: { id: true, name: true } }),
+      prisma.service.findMany({
+        where: { isActive: true, tracksStock: true },
+        include: { branchStocks: true },
+        orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+      }),
+    ]);
+
+    const rows: BranchStockView[] = [];
+    for (const branch of branches) {
+      for (const service of services) {
+        rows.push({ ...toView(service, branch.id), branchId: branch.id, branchName: branch.name });
+      }
+    }
+    return rows;
+  }
+
   async findView(branchId: number, serviceId: number): Promise<BranchStockView | null> {
     const service = await prisma.service.findUnique({
       where: { id: serviceId },

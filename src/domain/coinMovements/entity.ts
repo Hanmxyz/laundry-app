@@ -44,8 +44,15 @@ export interface CoinMovementListResult {
   total: number;
 }
 
-/** GET /api/coin-movements/balance — the signed sum over the whole ledger. */
+/**
+ * GET /api/coin-movements/balance — the signed sum over the ledger.
+ *
+ * `branchId: null` = CONSOLIDATED balance across every branch (an ALL-scoped
+ * caller that selected no branch). A branch balance is meaningless only when
+ * nobody knows which drawer it describes — the consolidated sum is simply the
+ * whole drawer stock, and each list row still names its own branch.
+ */
 export interface CoinBalanceView {
-  branchId: number;
+  branchId: number | null;
   balance: number;
 }

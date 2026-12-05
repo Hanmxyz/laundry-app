@@ -43,6 +43,14 @@ export interface BranchStockView {
   code: string;
   name: string;
   unitType: string;
+  /**
+   * The branch this row belongs to — present on consolidated rows (an
+   * ALL-scoped caller that selected no branch sees every branch's rows side
+   * by side, each tagged). Quantities are never summed across branches.
+   */
+  branchId?: number;
+  /** The branch's name, alongside `branchId` on consolidated rows. */
+  branchName?: string;
   /** Selling price as a STRING — it is a DECIMAL column. */
   price: string;
   quantity: number;

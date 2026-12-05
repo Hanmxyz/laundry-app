@@ -244,11 +244,21 @@ describe('GET /api/reports/stock-items', () => {
     expect(svc).toBeDefined();
     expect(svc?.code).toContain(`SR-ITEM-A-${RUNU}`);
 
-    // One row for today's (date, shift) group.
-    const row = (data.rows as { date: string; shiftId: number; totalJumlah: string; cells: Record<string, unknown> }[]).find(
-      (r) => r.date === TODAY && r.shiftId === fx.templateA
-    );
+    // One row for today's (date, shift, branch) group — rows are now tagged
+    // with the branch they belong to (single-branch mode: the caller's own).
+    const row = (
+      data.rows as {
+        date: string;
+        shiftId: number;
+        branchId: number;
+        branchName: string;
+        totalJumlah: string;
+        cells: Record<string, unknown>;
+      }[]
+    ).find((r) => r.date === TODAY && r.shiftId === fx.templateA);
     expect(row).toBeDefined();
+    expect(row?.branchId).toBe(fx.branchA);
+    expect(row?.branchName).toContain('StockRep Branch A');
 
     const cell = row?.cells[String(fx.itemSvc)] as {
       stok: number;
@@ -303,6 +313,11 @@ describe('GET /api/reports/stock-items', () => {
     expect(res.body.data.branchId).toBe(fx.branchB);
     expect((res.body.data.rows as unknown[]).length).toBe(0);
     expect(Number(res.body.data.grandJumlah)).toBe(0);
+    // Row-level branch tagging: every row of a single-branch report belongs
+    // to that branch by construction.
+    expect(
+      (res.body.data.rows as { branchId: number }[]).every((r) => r.branchId === fx.branchB)
+    ).toBe(true);
   }, 30_000);
 });
 

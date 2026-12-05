@@ -27,8 +27,9 @@ function writeScope(req: Request): WriteScope {
  * GET /api/reports/shift-recap?date=YYYY-MM-DD&shiftTemplateId=N
  *
  * The recap is computed live from raw data — nothing is stored until the
- * shift is closed via POST /api/shift-closures. An ALL-scoped caller must
- * select a branch with X-Branch-Id (a merged recap is not a supported view).
+ * shift is closed via POST /api/shift-closures. An ALL-scoped caller may
+ * select a branch with X-Branch-Id, or send none for the CONSOLIDATED recap
+ * (branchId/branchName null on the summary; per-cashier rows tagged).
  */
 export const getShiftRecap = async (
   req: Request,
@@ -125,18 +126,19 @@ async function buildStockItemWorkbook(report: StockItemReport): Promise<Buffer> 
   const totalColumnIndex = 4 + serviceCount * SUB_COLUMNS.length; // 1-based Excel column
   const lastColumnLetter = sheet.getRow(2).getCell(totalColumnIndex).address.replace(/\d+/, '');
 
-  // Row 1: merged title.
+  // Row 1: merged title. Consolidated mode names every branch explicitly.
   sheet.mergeCells(1, 1, 1, totalColumnIndex);
   const titleCell = sheet.getCell(1, 1);
-  titleCell.value = `STOCK ITEM REPORT - ${report.branchName} ${report.from} s/d ${report.to}`;
+  titleCell.value = `STOCK ITEM REPORT - ${report.branchName === 'ALL BRANCHES' ? 'ALL BRANCHES' : report.branchName} ${report.from} s/d ${report.to}`;
   titleCell.font = { bold: true, size: 12 };
   titleCell.alignment = { horizontal: 'center' };
 
-  // Row 2: header. Tgl | Shift | Staff | <per service: 7 sub columns> | TOTAL.
+  // Row 2: header. Tgl | Shift | Branch | Staff | <per service: 7 sub columns> | TOTAL.
   const header = sheet.getRow(2);
   header.values = [
     'Tgl',
     'Shift',
+    'Branch',
     'Staff',
     ...report.services.flatMap((service) => SUB_COLUMNS.map((sub) => `${service.name} ${sub}`)),
     'TOTAL',
@@ -158,7 +160,7 @@ async function buildStockItemWorkbook(report: StockItemReport): Promise<Buffer> 
 
   // Data rows.
   for (const row of report.rows) {
-    const values: (string | number)[] = [row.date, row.shiftName, row.staff];
+    const values: (string | number)[] = [row.date, row.shiftName, row.branchName, row.staff];
     for (const service of report.services) {
       const cell = row.cells[service.id];
       values.push(

@@ -81,12 +81,24 @@ interface MovementFacts {
 }
 
 export class PrismaStockItemReportRepository implements StockItemReportRepository {
-  async computeStockItemReport(branchId: number, from: string, to: string): Promise<StockItemReport | null> {
-    const branch = await prisma.branch.findFirst({
-      where: { id: branchId },
-      select: { id: true, name: true, code: true },
-    });
-    if (!branch) return null;
+  async computeStockItemReport(branchId: number | null, from: string, to: string): Promise<StockItemReport | null> {
+    // Consolidated mode (branchId = null): the report covers EVERY branch —
+    // row identity becomes (business_date, shift, branch), each row tagged
+    // with branchId/branchName, and the summary reports
+    // branchId: null / branchName: 'ALL BRANCHES'. The where clauses simply
+    // drop the branch filter; the per-row movement facts are still computed
+    // per branch (the shelf numbers are per-branch by design, never summed).
+    const consolidated = branchId == null;
+
+    if (!consolidated) {
+      const branch = await prisma.branch.findFirst({
+        where: { id: branchId },
+        select: { id: true, name: true, code: true },
+      });
+      if (!branch) return null;
+    }
+
+    const branchFilter = consolidated ? {} : { branchId };
 
     const services: StockItemService[] = await prisma.service.findMany({
       where: { category: 'ITEM', tracksStock: true, isActive: true },
@@ -97,17 +109,25 @@ export class PrismaStockItemReportRepository implements StockItemReportRepositor
     const fromDate = new Date(`${from}T00:00:00.000Z`);
     const toDate = new Date(`${to}T00:00:00.000Z`);
 
-    // Rows: distinct (business_date, shift) of the branch's orders in range.
+    // Rows: distinct (business_date, shift) of the branch's orders in range —
+    // (business_date, shift, branch) in consolidated mode.
     const groups = await prisma.order.groupBy({
-      by: ['businessDate', 'shiftId'],
-      where: { branchId, businessDate: { gte: fromDate, lte: toDate } },
+      by: ['businessDate', 'shiftId', 'branchId'],
+      where: { ...branchFilter, businessDate: { gte: fromDate, lte: toDate } },
       _count: { id: true },
-      orderBy: [{ businessDate: 'asc' }, { shiftId: 'asc' }],
+      orderBy: [{ businessDate: 'asc' }, { shiftId: 'asc' }, { branchId: 'asc' }],
     });
     const rowDefs = groups.map((group) => ({
       date: group.businessDate.toISOString().slice(0, 10),
       shiftId: group.shiftId,
+      branchId: group.branchId,
     }));
+
+    const branchIds = [...new Set(rowDefs.map((row) => row.branchId))];
+    const branches = branchIds.length
+      ? await prisma.branch.findMany({ where: { id: { in: branchIds } }, select: { id: true, name: true } })
+      : [];
+    const branchNameById = new Map(branches.map((branch) => [branch.id, branch.name]));
 
     const templateIds = [...new Set(rowDefs.map((row) => row.shiftId))];
     const templates = templateIds.length
@@ -127,16 +147,16 @@ export class PrismaStockItemReportRepository implements StockItemReportRepositor
       ])
     );
 
-    // Staff: most frequent order creator per (business_date, shift).
+    // Staff: most frequent order creator per (business_date, shift, branch).
     const creators = await prisma.order.groupBy({
-      by: ['businessDate', 'shiftId', 'createdById'],
-      where: { branchId, businessDate: { gte: fromDate, lte: toDate } },
+      by: ['businessDate', 'shiftId', 'branchId', 'createdById'],
+      where: { ...branchFilter, businessDate: { gte: fromDate, lte: toDate } },
       _count: { id: true },
     });
     const creatorCount = new Map<string, Map<number, number>>();
     for (const row of creators) {
       if (row.createdById == null) continue;
-      const key = `${row.businessDate.toISOString().slice(0, 10)}|${row.shiftId}`;
+      const key = `${row.businessDate.toISOString().slice(0, 10)}|${row.shiftId}|${row.branchId}`;
       let inner = creatorCount.get(key);
       if (!inner) {
         inner = new Map();
@@ -151,15 +171,15 @@ export class PrismaStockItemReportRepository implements StockItemReportRepositor
       : [];
     const userName = new Map(users.map((user) => [user.id, user.name]));
 
-    // Movement facts per (service, row) — see computeMovements.
-    const movementFacts = new Map<string, MovementFacts>(); // `date|shiftId|serviceId`
+    // Movement facts per (branch, service, row) — see computeMovements.
+    const movementFacts = new Map<string, MovementFacts>(); // `date|shiftId|branchId|serviceId`
     await Promise.all(
-      rowDefs.flatMap(({ date, shiftId }) =>
+      rowDefs.flatMap(({ date, shiftId, branchId: rowBranchId }) =>
         services.map(async (service) => {
           const template = templateById.get(shiftId);
           const window = template ? shiftWindow(date, template.start, template.end) : null;
-          const facts = await this.computeMovements(branchId, service.id, date, window);
-          movementFacts.set(`${date}|${shiftId}|${service.id}`, facts);
+          const facts = await this.computeMovements(rowBranchId, service.id, date, window);
+          movementFacts.set(`${date}|${shiftId}|${rowBranchId}|${service.id}`, facts);
         })
       )
     );
@@ -168,11 +188,12 @@ export class PrismaStockItemReportRepository implements StockItemReportRepositor
     // (subtotal / bb / payments) for the proportional method split.
     const orderLines = await prisma.orderItem.findMany({
       where: {
-        branchId,
+        ...branchFilter,
         serviceId: { in: services.map((service) => service.id) },
         order: { businessDate: { gte: fromDate, lte: toDate }, voidedAt: null },
       },
       select: {
+        branchId: true,
         serviceId: true,
         qty: true,
         subtotal: true,
@@ -196,12 +217,12 @@ export class PrismaStockItemReportRepository implements StockItemReportRepositor
       cash: number;
       jumlahCents: number;
     }
-    const lineAcc = new Map<string, Accum>(); // `date|shiftId|serviceId`
+    const lineAcc = new Map<string, Accum>(); // `date|shiftId|branchId|serviceId`
 
     for (const line of orderLines) {
       const order = line.order;
       const date = order.businessDate.toISOString().slice(0, 10);
-      const key = `${date}|${order.shiftId}|${line.serviceId}`;
+      const key = `${date}|${order.shiftId}|${line.branchId}|${line.serviceId}`;
       let acc = lineAcc.get(key);
       if (!acc) {
         acc = { jual: 0, bb: 0, qris: 0, cash: 0, jumlahCents: 0 };
@@ -231,12 +252,13 @@ export class PrismaStockItemReportRepository implements StockItemReportRepositor
       }
     }
 
-    const rows: StockItemRow[] = rowDefs.map(({ date, shiftId }) => {
+    const rows: StockItemRow[] = rowDefs.map(({ date, shiftId, branchId: rowBranchId }) => {
       const cells: Record<number, StockItemCell> = {};
       let rowTotalCents = 0;
       for (const service of services) {
-        const facts = movementFacts.get(`${date}|${shiftId}|${service.id}`) ?? { stok: 0, sisaLedger: null };
-        const acc = lineAcc.get(`${date}|${shiftId}|${service.id}`);
+        const facts =
+          movementFacts.get(`${date}|${shiftId}|${rowBranchId}|${service.id}`) ?? { stok: 0, sisaLedger: null };
+        const acc = lineAcc.get(`${date}|${shiftId}|${rowBranchId}|${service.id}`);
         const jual = acc?.jual ?? 0;
         rowTotalCents += acc?.jumlahCents ?? 0;
         cells[service.id] = {
@@ -251,7 +273,7 @@ export class PrismaStockItemReportRepository implements StockItemReportRepositor
         };
       }
 
-      const inner = creatorCount.get(`${date}|${shiftId}`);
+      const inner = creatorCount.get(`${date}|${shiftId}|${rowBranchId}`);
       let staff = '-';
       if (inner && inner.size > 0) {
         let bestId: number | null = null;
@@ -269,6 +291,8 @@ export class PrismaStockItemReportRepository implements StockItemReportRepositor
         date,
         shiftId,
         shiftName: templateById.get(shiftId)?.name ?? `Shift #${shiftId}`,
+        branchId: rowBranchId,
+        branchName: branchNameById.get(rowBranchId) ?? `Branch #${rowBranchId}`,
         staff,
         cells,
         totalJumlah: fromCents(rowTotalCents),
@@ -278,9 +302,21 @@ export class PrismaStockItemReportRepository implements StockItemReportRepositor
     let grandCents = 0;
     for (const row of rows) grandCents += toCents(row.totalJumlah);
 
+    if (consolidated) {
+      return {
+        branchId: null,
+        branchName: 'ALL BRANCHES',
+        from,
+        to,
+        services,
+        rows,
+        grandJumlah: fromCents(grandCents),
+      };
+    }
+
     return {
       branchId,
-      branchName: branch.name,
+      branchName: branchNameById.get(branchId) ?? `Branch #${branchId}`,
       from,
       to,
       services,

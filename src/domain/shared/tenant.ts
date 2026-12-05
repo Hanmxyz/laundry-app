@@ -54,3 +54,21 @@ export function requireWriteBranchId(scope: WriteScope, subject: string): number
       'A record is never written without a branch.'
   );
 }
+
+/**
+ * The branch a READ applies to, or null for the consolidated (all-branches)
+ * view. Reads may aggregate across branches — writes never: a write always
+ * needs `requireWriteBranchId`, because a record must land in exactly one
+ * branch.
+ *
+ * `null` only ever happens for an ALL-scoped caller that has selected no
+ * branch (the "Pusat" profile). A BRANCH-scoped caller always resolves to
+ * its own branch — it can never receive consolidated data, because
+ * `toWriteScope` pins it before this helper runs.
+ */
+export function optionalReadBranchId(scope: WriteScope): number | null {
+  if (typeof scope.branchId === 'number' && Number.isInteger(scope.branchId) && scope.branchId > 0) {
+    return scope.branchId;
+  }
+  return null;
+}
