@@ -235,6 +235,7 @@
             "unitType": "ITEM",
             "category": "FULL_SERVICE",
             "price": "25000",
+            "branchId": null,
             "isActive": true,
             "tracksStock": false,
             "minStock": 0,
@@ -331,19 +332,19 @@
         "success": true,
         "data": [
           {
-            "id": 440,
-            "serviceId": 5,
-            "branchId": 1,
-            "oldPrice": null,
-            "newPrice": "30000",
-            "changedBy": 1834,
-            "effectiveAt": "2026-12-02T15:18:46.543Z"
+            "id": 976,
+            "serviceId": 2352,
+            "branchId": null,
+            "oldPrice": "9000",
+            "newPrice": "9500",
+            "changedBy": 2,
+            "effectiveAt": "2026-12-05T09:50:33.920Z"
           }
         ],
         "meta": {
           "page": 1,
           "limit": 10,
-          "total": 1,
+          "total": 2,
           "totalPages": 1
         }
       }
@@ -447,43 +448,41 @@
         "success": true,
         "data": [
           {
-            "id": 3097,
+            "id": 3203,
             "branchId": 2,
-            "code": "IST-20261205-001",
+            "code": "IST-20261205-006",
             "businessDate": "2026-12-05",
-            "shiftId": 426,
+            "shiftId": 425,
             "customerId": null,
-            "customerName": "Unit Test Qty",
+            "customerName": "Smoke Nota",
             "customerPhone": null,
-            "status": "DONE",
+            "status": "CANCELLED",
             "isFree": false,
-            "receivedAt": "2026-12-04T17:27:18.386Z",
+            "receivedAt": "2026-12-05T09:50:34.024Z",
             "promisedAt": null,
-            "finishedAt": "2026-12-04T17:27:18.366Z",
+            "finishedAt": null,
             "pickedUpAt": null,
-            "subtotal": "32000",
+            "subtotal": "9500",
             "discount": "0",
-            "total": "32000",
-            "paidAmount": "10000",
-            "bbAmount": "22000",
-            "tenderedAmount": "15000.00",
-            "changeAmount": "5000.00",
+            "total": "9500",
+            "paidAmount": "0",
+            "bbAmount": "9500",
+            "tenderedAmount": null,
+            "changeAmount": null,
             "notes": null,
             "createdById": 2,
             "cashierName": "Admin Istiqomah",
             "items": [
               "..."
             ],
-            "payments": [
-              "..."
-            ]
+            "payments": []
           }
         ],
         "meta": {
           "page": 1,
           "limit": 1,
-          "total": 12,
-          "totalPages": 12
+          "total": 17,
+          "totalPages": 17
         }
       }
     },
@@ -499,55 +498,42 @@
       "response": {
         "success": true,
         "data": {
-          "id": 3097,
+          "id": 3203,
           "branchId": 2,
-          "code": "IST-20261205-001",
+          "code": "IST-20261205-006",
           "businessDate": "2026-12-05",
-          "shiftId": 426,
+          "shiftId": 425,
           "customerId": null,
-          "customerName": "Unit Test Qty",
+          "customerName": "Smoke Nota",
           "customerPhone": null,
-          "status": "DONE",
+          "status": "CANCELLED",
           "isFree": false,
-          "receivedAt": "2026-12-04T17:27:18.386Z",
+          "receivedAt": "2026-12-05T09:50:34.024Z",
           "promisedAt": null,
-          "finishedAt": "2026-12-04T17:27:18.366Z",
+          "finishedAt": null,
           "pickedUpAt": null,
-          "subtotal": "32000",
+          "subtotal": "9500",
           "discount": "0",
-          "total": "32000",
-          "paidAmount": "10000",
-          "bbAmount": "22000",
-          "tenderedAmount": "15000.00",
-          "changeAmount": "5000.00",
+          "total": "9500",
+          "paidAmount": "0",
+          "bbAmount": "9500",
+          "tenderedAmount": null,
+          "changeAmount": null,
           "notes": null,
           "createdById": 2,
           "cashierName": "Admin Istiqomah",
           "items": [
             {
-              "id": 3150,
-              "serviceId": 4,
-              "name": "Cuci Kering",
+              "id": 3267,
+              "serviceId": 2352,
+              "name": "Smoke Branch Svc v2",
               "qty": "1",
-              "unitPrice": "28000",
-              "subtotal": "28000",
+              "unitPrice": "9500",
+              "subtotal": "9500",
               "notes": null
             }
           ],
-          "payments": [
-            {
-              "id": 1541,
-              "method": "CASH",
-              "amount": "10000",
-              "tenderedAmount": "15000",
-              "changeAmount": "5000",
-              "reference": null,
-              "shiftId": 426,
-              "receivedById": 2,
-              "receivedByName": "Admin Istiqomah",
-              "paidAt": "2026-12-04T17:27:18.400Z"
-            }
-          ]
+          "payments": []
         }
       }
     },
@@ -572,44 +558,42 @@
           },
           "customer": null,
           "order": {
-            "id": 3097,
+            "id": 3203,
             "branchId": 2,
-            "code": "IST-20261205-001",
+            "code": "IST-20261205-006",
             "businessDate": "2026-12-05",
-            "shiftId": 426,
+            "shiftId": 425,
             "customerId": null,
-            "customerName": "Unit Test Qty",
+            "customerName": "Smoke Nota",
             "customerPhone": null,
-            "status": "DONE",
+            "status": "CANCELLED",
             "isFree": false,
-            "receivedAt": "2026-12-04T17:27:18.386Z",
+            "receivedAt": "2026-12-05T09:50:34.024Z",
             "promisedAt": null,
-            "finishedAt": "2026-12-04T17:27:18.366Z",
+            "finishedAt": null,
             "pickedUpAt": null,
-            "subtotal": "32000",
+            "subtotal": "9500",
             "discount": "0",
-            "total": "32000",
-            "paidAmount": "10000",
-            "bbAmount": "22000",
-            "tenderedAmount": "15000.00",
-            "changeAmount": "5000.00",
+            "total": "9500",
+            "paidAmount": "0",
+            "bbAmount": "9500",
+            "tenderedAmount": null,
+            "changeAmount": null,
             "notes": null,
             "createdById": 2,
             "cashierName": "Admin Istiqomah",
             "items": [
               "..."
             ],
-            "payments": [
-              "..."
-            ]
+            "payments": []
           },
           "balance": {
-            "total": "32000.00",
-            "paid": "10000.00",
-            "remaining": "22000.00",
+            "total": "9500.00",
+            "paid": "0.00",
+            "remaining": "9500.00",
             "fullyPaid": false
           },
-          "printedAt": "2026-12-04T17:28:15.776Z"
+          "printedAt": "2026-12-05T09:54:44.192Z"
         }
       },
       "notes": "customer is null for a walk-in (no customer row) — order.customerPhone still carries the number snapshotted on the nota, so the WhatsApp button works either way"
@@ -1004,7 +988,7 @@
         "data": {
           "id": 1,
           "freeEvery": 2,
-          "updatedAt": "2026-12-04T17:16:52.148Z",
+          "updatedAt": "2026-12-05T09:54:02.870Z",
           "updatedBy": 1
         }
       }

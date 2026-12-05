@@ -86,6 +86,8 @@ model Branch {
   coinMovements    CoinMovement[]
   servicePrices    BranchServicePrice[]
   priceHistories   PriceHistory[]
+  /// Branch-owned services (Phase 3C) — nullable: NULL = global catalogue row.
+  services         Service[]           @relation("BranchServices")
 
   @@map("branches")
 }
@@ -218,10 +220,15 @@ model Service {
   durationMin Int             @default(0) @map("duration_min")
   /// Row order in the POS picker (Android: urutan).
   sortOrder   Int             @default(0) @map("sort_order")
+  /// Branch-owned (Phase 3C): NULL = the GLOBAL central-office catalogue row
+  /// (the shared price list); non-NULL = that branch's OWN private service.
+  /// `branchId` is derived from the session on the write side, never the body.
+  branchId    Int?            @map("branch_id")
   description String?         @map("description") @db.Text
   createdAt   DateTime        @default(now()) @map("created_at")
   updatedAt   DateTime        @updatedAt @map("updated_at")
 
+  branch          Branch?          @relation("BranchServices", fields: [branchId], references: [id], onDelete: Restrict)
   orderItems     OrderItem[]     @relation("ServiceOrderItems")
   branchStocks   BranchStock[]
   stockMovements StockMovement[]
@@ -231,6 +238,7 @@ model Service {
 
   @@index([category])
   @@index([isActive])
+  @@index([branchId])
   @@map("services")
 }
 

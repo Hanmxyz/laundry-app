@@ -298,7 +298,7 @@ describe('catalogue authorization', () => {
     expect(Array.isArray(services.body.data)).toBe(true);
   }, 30_000);
 
-  it('refuses a BRANCH admin writing a service: superAdminOnly, not a missing grant', async () => {
+  it('refuses a BRANCH admin writing a GLOBAL service: scope rule, not a missing grant', async () => {
     const token = await loginToken(email('branchadmin'), PASSWORD);
 
     const res = await request(app)
@@ -310,13 +310,21 @@ describe('catalogue authorization', () => {
         unitType: 'KG',
         category: 'SELF_SERVICE',
         price: 5000,
+        // Phase 3C: a client-supplied branchId is IGNORED server-side — the
+        // branch role writes branch-scoped rows, never GLOBAL ones. Sending
+        // branchId: null here must therefore NOT be honoured as global.
+        branchId: null,
       });
 
-    expect(res.status).toBe(403);
-    // The role HOLDS canCreate on services, so this message can only come from
-    // the second layer.
-    expect(res.body.error.message).toContain('central administrators');
-    expect(await prisma.service.count({ where: { code: svcCode('DENIED') } })).toBe(0);
+    // Phase 3C: the branch admin CAN now create — but only a BRANCH-owned
+    // row. The service below was smuggled in as global (branchId null in the
+    // body), so the server must have forced the branch onto it instead.
+    expect(res.status).toBe(201);
+    expect(res.body.data.branchId).toBe(fx.branchA);
+    // No GLOBAL row was created.
+    expect(
+      await prisma.service.count({ where: { code: svcCode('DENIED'), branchId: null } })
+    ).toBe(0);
   }, 30_000);
 
   it('refuses a BRANCH admin creating an item service', async () => {
@@ -334,9 +342,14 @@ describe('catalogue authorization', () => {
         tracksStock: true,
       });
 
-    expect(res.status).toBe(403);
-    expect(res.body.error.message).toContain('central administrators');
-    expect(await prisma.service.count({ where: { code: itemCode('DENIED') } })).toBe(0);
+    // Phase 3C: same rule — the branch admin may file an ITEM service, but it
+    // lands as a BRANCH-OWNED row (branch_id forced), never in the global
+    // catalogue.
+    expect(res.status).toBe(201);
+    expect(res.body.data.branchId).toBe(fx.branchA);
+    expect(
+      await prisma.service.count({ where: { code: itemCode('DENIED'), branchId: null } })
+    ).toBe(0);
   }, 30_000);
 
   it('lets a KASIR read /api/services but refuses the write', async () => {

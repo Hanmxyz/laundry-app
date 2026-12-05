@@ -1,21 +1,25 @@
 /**
  * Service (laundry service catalogue) domain types.
  *
- * GLOBAL master data: ONE price list for every branch, owned by the central
- * office. There is deliberately no `branchId` anywhere in this module — a price
- * is not a per-branch value, and the router enforces `superAdminOnly` on writes.
+ * BRANCH-OWNED since Phase 3C: `branchId` is NULL for a GLOBAL central-office
+ * catalogue row (the shared price list, exactly the pre-Phase-3C behaviour) and
+ * NON-NULL for a branch's OWN private service. The write side derives
+ * `branchId` from the SESSION, never from the payload: a BRANCH-scoped caller
+ * is pinned to its own branch, an ALL/super caller writes the global catalogue.
  */
 
 export interface ServiceRecord {
   id: number;
   code: string;
   name: string;
-  /** 'KG' | 'ITEM' | 'COIN' | 'SASET' — kept as a string at the boundary. */
+  /** 'KG' | 'ITEM' | 'COIN' | 'SASET' | 'LOAD' — kept as a string at the boundary. */
   unitType: string;
   /** 'SELF_SERVICE' | 'FULL_SERVICE' | 'EXPRESS' | 'ITEM'. */
   category: string;
   /** DECIMAL(14,2) serialized as a STRING — never a JS float. */
   price: string;
+  /** NULL = the GLOBAL central-office catalogue row; non-null = that branch's own private service. */
+  branchId: number | null;
   isActive: boolean;
   /** TRUE for a stock-tracked ITEM (soap/softener): the shelf count lives in branch_stocks. */
   tracksStock: boolean;
@@ -79,6 +83,13 @@ export interface CreateServiceInput {
   unitType: ServiceUnitType;
   category: ServiceCategoryValue;
   price: number;
+  /**
+   * Branch scoping — DERIVED SERVER-SIDE from the session, never from the body:
+   * NULL = the global central-office catalogue row (ALL/super caller), a branch
+   * id = that branch's own private service (BRANCH-scoped caller, forced to the
+   * caller's branch; any client-supplied branchId is ignored).
+   */
+  branchId?: number | null;
   tracksStock?: boolean;
   minStock?: number;
   coinOut?: number;

@@ -684,10 +684,11 @@ export class PrismaOrderRepository implements OrderRepository {
         id: true,
         name: true,
         unitType: true,
+        category: true,
         isActive: true,
         tracksStock: true,
         coinOut: true,
-        category: true,
+        branchId: true,
       },
     });
 
@@ -705,6 +706,15 @@ export class PrismaOrderRepository implements OrderRepository {
       if (!service.isActive) {
         throw new ValidationError(
           `Service "${service.name}" is INACTIVE and cannot be sold on a new nota.`
+        );
+      }
+      // Phase 3C: a branch-owned service is sellable ONLY in its own branch.
+      // The POS picker already hides other branches' rows, but the write side
+      // must hold on its own — a crafted nota must not sell another branch's
+      // private line.
+      if (service.branchId != null && service.branchId !== input.branchId) {
+        throw new ValidationError(
+          `Service "${service.name}" belongs to another branch and cannot be sold on this nota.`
         );
       }
       if (service.unitType !== 'KG' && !/^\d+$/.test(item.qty)) {
@@ -770,6 +780,7 @@ export class PrismaOrderRepository implements OrderRepository {
         isActive: true,
         tracksStock: true,
         coinOut: true,
+        branchId: true,
       },
     });
 
@@ -836,6 +847,14 @@ export class PrismaOrderRepository implements OrderRepository {
       if (!service.isActive) {
         throw new ValidationError(
           `Service "${service.name}" is INACTIVE and cannot be sold on a new nota.`
+        );
+      }
+
+      // Phase 3C: a branch-owned service is sellable ONLY in its own branch —
+      // same rule as resolveFreeLines, on the paid path.
+      if (service.branchId != null && service.branchId !== input.branchId) {
+        throw new ValidationError(
+          `Service "${service.name}" belongs to another branch and cannot be sold on this nota.`
         );
       }
 

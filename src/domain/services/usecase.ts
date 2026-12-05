@@ -1,4 +1,4 @@
-import { ConflictError, NotFoundError, ValidationError } from '../../config/errors';
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../../config/errors';
 import { PaginationParams } from '../../utils/pagination';
 import {
   CreateServiceInput,
@@ -24,19 +24,30 @@ function assertPositivePrice(price: number): void {
   }
 }
 
-/** GET /api/services — global list, no tenant scope to apply. */
+/** GET /api/services — list. `branchVisibility` (a branch id) filters a
+ * BRANCH-scoped caller down to GLOBAL rows + its OWN rows. */
 export class ListServicesUsecase {
   constructor(private readonly repo: ServiceRepository) {}
 
-  execute(params: PaginationParams): Promise<ServiceListResult> {
-    return this.repo.findMany(params);
+  execute(params: PaginationParams, branchVisibility?: number): Promise<ServiceListResult> {
+    return this.repo.findMany(params, branchVisibility);
   }
 }
+
+/**
+ * Who is writing. `GLOBAL` = the ALL/super caller (branch_id NULL, exactly the
+ * pre-Phase-3C behaviour). `BRANCH` = a branch-scoped caller writing its OWN
+ * private row — the branch id is FORCED to the caller's branch; a client body
+ * can never choose it.
+ */
+export type ServiceWriteScope =
+  | { kind: 'GLOBAL' }
+  | { kind: 'BRANCH'; branchId: number };
 
 export class CreateServiceUsecase {
   constructor(private readonly repo: ServiceRepository) {}
 
-  async execute(input: CreateServiceInput): Promise<ServiceRecord> {
+  async execute(input: CreateServiceInput, scope: ServiceWriteScope): Promise<ServiceRecord> {
     const code = normalizeServiceCode(input.code);
 
     assertPositivePrice(input.price);
@@ -54,16 +65,32 @@ export class CreateServiceUsecase {
       throw new ConflictError(`Service code "${code}" is already in use`);
     }
 
-    return this.repo.create({ ...input, code });
+    // branchId comes from the SESSION scope, never from the payload — a body
+    // value is silently overwritten, not trusted.
+    return this.repo.create({ ...input, code, branchId: scope.kind === 'GLOBAL' ? null : scope.branchId });
   }
 }
 
 export class UpdateServiceUsecase {
   constructor(private readonly repo: ServiceRepository) {}
 
-  async execute(id: number, input: UpdateServiceInput, actorId?: number | null): Promise<ServiceRecord> {
+  async execute(
+    id: number,
+    input: UpdateServiceInput,
+    actorId?: number | null,
+    scope: ServiceWriteScope = { kind: 'GLOBAL' }
+  ): Promise<ServiceRecord> {
     const existing = await this.repo.findById(id);
     if (!existing) throw new NotFoundError('Service');
+
+    // Phase 3C ownership: a BRANCH-scoped caller may only touch rows whose
+    // branch_id equals ITS branch. A GLOBAL row (branch_id null) or another
+    // branch's private row is central-office territory — 403 either way.
+    if (scope.kind === 'BRANCH' && existing.branchId !== scope.branchId) {
+      throw new ForbiddenError(
+        'This service is not owned by your branch. Only the central office manages global or other branches\' services.'
+      );
+    }
 
     const next: UpdateServiceInput = { ...input };
 
@@ -103,9 +130,17 @@ export class UpdateServiceUsecase {
 export class SetServiceStatusUsecase {
   constructor(private readonly repo: ServiceRepository) {}
 
-  async execute(id: number, status: ServiceStatus): Promise<ServiceRecord> {
+  async execute(id: number, status: ServiceStatus, scope: ServiceWriteScope = { kind: 'GLOBAL' }): Promise<ServiceRecord> {
     const existing = await this.repo.findById(id);
     if (!existing) throw new NotFoundError('Service');
+
+    // Same Phase 3C ownership rule as PUT: a BRANCH-scoped caller may only
+    // retire/reactivate its OWN rows.
+    if (scope.kind === 'BRANCH' && existing.branchId !== scope.branchId) {
+      throw new ForbiddenError(
+        'This service is not owned by your branch. Only the central office manages global or other branches\' services.'
+      );
+    }
 
     return this.repo.setStatus(id, status);
   }

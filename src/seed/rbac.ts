@@ -105,6 +105,14 @@ export const RBAC_MATRIX: readonly RoleGrantMatrix[] = [
       // No canDelete anywhere in this matrix. Removing a master row that a
       // transaction already points at destroys the audit trail, so the write
       // side always deactivates (status -> INACTIVE) instead of deleting.
+      // The branch admin manages its own payroll. No canDelete anywhere —
+      // deactivation (status -> INACTIVE) keeps the audit trail intact.
+      employees: { canCreate: true, canUpdate: true },
+      // Branch-owned services: the branch may create/update its OWN private
+      // service rows (branch_id = its branch). The router enforces the
+      // ownership server-side — a GLOBAL row is still central-office-only,
+      // so this grant alone never opens the shared catalogue.
+      services: { canCreate: true, canUpdate: true },
       customers: { canCreate: true, canUpdate: true },
       orders: { canCreate: true, canUpdate: true },
       payments: { canCreate: true },

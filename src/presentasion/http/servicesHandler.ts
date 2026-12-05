@@ -3,12 +3,15 @@
  *
  * Thin handlers: validate `:id`, call one usecase, return the envelope.
  * Authorization lives in the router. No `resolveScope` — the service catalogue
- * is GLOBAL master data with no branch_id.
+ * is global-readable; a BRANCH-scoped caller's visibility (GLOBAL + own rows)
+ * is derived in `serviceWriteScope`/`serviceBranchVisibility` below straight
+ * from `req.user`, which `checkPermission` has already authenticated.
  */
 import { Request, Response, NextFunction } from 'express';
 import {
   CreateServiceUsecase,
   ListServicesUsecase,
+  ServiceWriteScope,
   SetServiceStatusUsecase,
   UpdateServiceUsecase,
 } from '../../domain/services/usecase';
@@ -22,11 +25,43 @@ import type {
 import { getPaginationMeta, parsePagination, PaginationQuery } from '../../utils/pagination';
 import { parseIdParam } from '../../utils/params';
 import { createdResponse, paginatedResponse, successResponse } from '../../utils/response';
+import { ForbiddenError } from '../../config/errors';
 
 const listServicesUsecase = new ListServicesUsecase(servicesRepository);
 const createServiceUsecase = new CreateServiceUsecase(servicesRepository);
 const updateServiceUsecase = new UpdateServiceUsecase(servicesRepository);
 const setServiceStatusUsecase = new SetServiceStatusUsecase(servicesRepository);
+
+/**
+ * Who is writing. An ALL-scoped (or super) caller writes the GLOBAL catalogue
+ * (branch_id null — exactly the pre-Phase-3C behaviour). A BRANCH-scoped caller
+ * is pinned to its own branch; a client-supplied `branchId` body value is
+ * IGNORED — it never reaches the usecase.
+ */
+function serviceWriteScope(req: Request): ServiceWriteScope {
+  if (req.user?.scopeType === 'BRANCH') {
+    if (req.user.branchId == null) {
+      throw new ForbiddenError(
+        'This account is branch-scoped but has no branch assigned. An administrator ' +
+          'must assign a branch before this account can be used.'
+      );
+    }
+    return { kind: 'BRANCH', branchId: req.user.branchId };
+  }
+  return { kind: 'GLOBAL' };
+}
+
+/** A BRANCH-scoped reader sees GLOBAL rows + its OWN rows only. */
+function serviceBranchVisibility(req: Request): number | undefined {
+  if (req.user?.scopeType !== 'BRANCH') return undefined;
+  if (req.user.branchId == null) {
+    throw new ForbiddenError(
+      'This account is branch-scoped but has no branch assigned. An administrator ' +
+        'must assign a branch before this account can be used.'
+    );
+  }
+  return req.user.branchId;
+}
 
 export const listServices = async (
   req: Request,
@@ -42,7 +77,10 @@ export const listServices = async (
       [...SERVICE_FILTER_FIELDS]
     );
 
-    const { items, total } = await listServicesUsecase.execute(params);
+    const { items, total } = await listServicesUsecase.execute(
+      params,
+      serviceBranchVisibility(req)
+    );
 
     return void paginatedResponse(res, items, getPaginationMeta(params, total));
   } catch (err) {
@@ -56,7 +94,12 @@ export const createService = async (
   next: NextFunction
 ): Promise<void> => {
   try {
-    const row = await createServiceUsecase.execute(req.body as CreateServicePayload);
+    // branchId is NEVER taken from the body: the scope alone decides whether
+    // the row is GLOBAL (ALL/super caller) or the caller's OWN branch row.
+    const row = await createServiceUsecase.execute(
+      req.body as CreateServicePayload,
+      serviceWriteScope(req)
+    );
     return void createdResponse(res, row, 'Service created');
   } catch (err) {
     next(err);
@@ -73,7 +116,8 @@ export const updateService = async (
     const row = await updateServiceUsecase.execute(
       id,
       req.body as UpdateServicePayload,
-      req.user?.id ?? null
+      req.user?.id ?? null,
+      serviceWriteScope(req)
     );
     return void successResponse(res, row, 'Service updated');
   } catch (err) {
@@ -89,7 +133,7 @@ export const setServiceStatus = async (
   try {
     const id = parseIdParam(req.params.id, 'service id');
     const { status } = req.body as ServiceStatusPayload;
-    const row = await setServiceStatusUsecase.execute(id, status);
+    const row = await setServiceStatusUsecase.execute(id, status, serviceWriteScope(req));
     return void successResponse(res, row, `Service is now ${status}`);
   } catch (err) {
     next(err);

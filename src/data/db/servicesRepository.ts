@@ -23,6 +23,7 @@ interface ServiceRow {
   unitType: string;
   category: string;
   price: { toString(): string };
+  branchId: number | null;
   isActive: boolean;
   tracksStock: boolean;
   minStock: number;
@@ -47,6 +48,7 @@ function toRecord(row: ServiceRow): ServiceRecord {
     unitType: row.unitType,
     category: row.category,
     price: row.price.toString(),
+    branchId: row.branchId,
     isActive: row.isActive,
     tracksStock: row.tracksStock,
     minStock: row.minStock,
@@ -68,12 +70,18 @@ function parseIsActive(raw: unknown): boolean | undefined {
 }
 
 export class PrismaServiceRepository implements ServiceRepository {
-  async findMany(params: PaginationParams): Promise<ServiceListResult> {
+  async findMany(params: PaginationParams, branchVisibility?: number): Promise<ServiceListResult> {
     const scoped = clampSortField(params, SERVICE_SORT_FIELDS, 'id');
 
     // Active services only by default. `isActive` is whitelisted, so
     // `?isActive=false` merges on top of this base and reopens retired rows.
     const where = buildWhereFilter(scoped, { isActive: true });
+
+    // Phase 3C branch visibility: a BRANCH-scoped caller sees the GLOBAL
+    // catalogue (branch_id null) + its OWN rows — never another branch's.
+    if (branchVisibility !== undefined) {
+      where.OR = [{ branchId: null }, { branchId: branchVisibility }];
+    }
 
     const requested = parseIsActive(
       params.filters?.isActive ?? params.filters?.isactive
@@ -108,6 +116,9 @@ export class PrismaServiceRepository implements ServiceRepository {
         // toFixed(2) keeps the DECIMAL(14,2) scale instead of relying on float
         // formatting.
         price: input.price.toFixed(2),
+        // Phase 3C: NULL = global catalogue row, non-null = a branch's own
+        // private service. The value is derived from the session scope.
+        branchId: input.branchId ?? null,
         description: input.description ?? null,
         isActive: true,
         tracksStock: input.tracksStock ?? false,
