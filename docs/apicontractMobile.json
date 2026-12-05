@@ -593,7 +593,7 @@
             "remaining": "9500.00",
             "fullyPaid": false
           },
-          "printedAt": "2026-12-05T09:54:44.192Z"
+          "printedAt": "2026-12-05T10:11:50.955Z"
         }
       },
       "notes": "customer is null for a walk-in (no customer row) — order.customerPhone still carries the number snapshotted on the nota, so the WhatsApp button works either way"
