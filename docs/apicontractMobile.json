@@ -127,6 +127,44 @@
         ]
       }
     },
+    "pegawai": {
+      "url": "http://localhost:3100/api/employees",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        }
+      },
+      "response": {
+        "success": true,
+        "data": [],
+        "meta": {
+          "page": 1,
+          "limit": 10,
+          "total": 0,
+          "totalPages": 0
+        }
+      }
+    },
+    "pegawai_create": {
+      "url": "http://localhost:3100/api/employees",
+      "method": "POST",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        },
+        "body": {
+          "code": "EMP-010",
+          "name": "Suki Junior",
+          "phone": "081277778888",
+          "position": "Operator",
+          "joinedAt": "2026-01-01"
+        }
+      },
+      "notes": "Branch-scoped write: branchId comes from the session (a body branchId is 400 — forbiddenBranchId). ADMIN_CABANG holds canCreate/canUpdate. code unique per branch; phone optional Indonesian-normalised; address/position optional; joinedAt cannot be in the future. Update: PUT /api/employees/:id (at least one field). Retirement: PATCH /api/employees/:id/status {status: INACTIVE} — there is NO delete route."
+    },
     "branches": {
       "url": "http://localhost:3100/api/branches",
       "method": "GET",
@@ -254,6 +292,39 @@
           "totalPages": 2
         }
       }
+    },
+    "layanan_create": {
+      "url": "http://localhost:3100/api/services",
+      "method": "POST",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        },
+        "body": {
+          "code": "SPESIAL-LOKAL",
+          "name": "Cuci Sepatu Lokal",
+          "unitType": "PCS",
+          "category": "FULL_SERVICE",
+          "price": 15000
+        }
+      },
+      "notes": "Scope-enforced write: a BRANCH caller gets branchId forced from its session (any body branchId is ignored) — the row is that branch private service; an ALL/super caller writes the GLOBAL catalogue (branchId null). branchId is NEVER read from the body. Same schema for everyone; tracksStock/minStock/coinOut/durationMin/sortOrder/description optional."
+    },
+    "layanan_update": {
+      "url": "http://localhost:3100/api/services/:id",
+      "method": "PUT",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        },
+        "body": {
+          "name": "Cuci Sepatu Lokal v2",
+          "price": 17000
+        }
+      },
+      "notes": "A BRANCH caller may only update its OWN rows (branch_id = its branch); a global or another branch row is 403 \"not owned by your branch\". A base-price change is appended to price-histories. Deactivate: PATCH /api/services/:id/status {status: INACTIVE} — same ownership rule."
     },
     "hargaOutlet_resolved": {
       "url": "http://localhost:3100/api/services/prices/resolved",
@@ -593,7 +664,7 @@
             "remaining": "9500.00",
             "fullyPaid": false
           },
-          "printedAt": "2026-12-05T13:17:04.389Z"
+          "printedAt": "2026-12-05T13:29:07.243Z"
         }
       },
       "notes": "customer is null for a walk-in (no customer row) — order.customerPhone still carries the number snapshotted on the nota, so the WhatsApp button works either way"

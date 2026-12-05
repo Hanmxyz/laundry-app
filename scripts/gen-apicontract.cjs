@@ -94,6 +94,7 @@ function screen(url, method, request, response) {
   // ---- data collection ----
   const me = await api('GET', '/api/auth/me', { token });
   const roles = await api('GET', '/api/roles', { token });
+  const employees = await api('GET', '/api/employees', { token, branchId: branch.id });
   const cats = await api('GET', '/api/categories', { token });
   const units = await api('GET', '/api/units', { token });
   const services = await api('GET', '/api/services', { token });
@@ -146,6 +147,18 @@ function screen(url, method, request, response) {
 
       roles: screen('/api/roles', 'GET', { header: { Authorization: 'Bearer <token>' } }, roles.json),
 
+      pegawai: screen('/api/employees', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, employees.json),
+
+      pegawai_create: {
+        url: BASE + '/api/employees',
+        method: 'POST',
+        request: {
+          header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
+          body: { code: 'EMP-010', name: 'Suki Junior', phone: '081277778888', position: 'Operator', joinedAt: '2026-01-01' },
+        },
+        notes: 'Branch-scoped write: branchId comes from the session (a body branchId is 400 — forbiddenBranchId). ADMIN_CABANG holds canCreate/canUpdate. code unique per branch; phone optional Indonesian-normalised; address/position optional; joinedAt cannot be in the future. Update: PUT /api/employees/:id (at least one field). Retirement: PATCH /api/employees/:id/status {status: INACTIVE} — there is NO delete route.',
+      },
+
       branches: screen('/api/branches', 'GET', { header: { Authorization: 'Bearer <token>' } }, branches.json),
 
       // ---- kasir catalogue ----
@@ -153,6 +166,26 @@ function screen(url, method, request, response) {
       units: screen('/api/units', 'GET', { header: { Authorization: 'Bearer <token>' } }, units.json),
 
       services: screen('/api/services', 'GET', { header: { Authorization: 'Bearer <token>' } }, services.json),
+
+      layanan_create: {
+        url: BASE + '/api/services',
+        method: 'POST',
+        request: {
+          header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
+          body: { code: 'SPESIAL-LOKAL', name: 'Cuci Sepatu Lokal', unitType: 'PCS', category: 'FULL_SERVICE', price: 15000 },
+        },
+        notes: 'Scope-enforced write: a BRANCH caller gets branchId forced from its session (any body branchId is ignored) — the row is that branch private service; an ALL/super caller writes the GLOBAL catalogue (branchId null). branchId is NEVER read from the body. Same schema for everyone; tracksStock/minStock/coinOut/durationMin/sortOrder/description optional.',
+      },
+
+      layanan_update: {
+        url: BASE + '/api/services/:id',
+        method: 'PUT',
+        request: {
+          header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
+          body: { name: 'Cuci Sepatu Lokal v2', price: 17000 },
+        },
+        notes: 'A BRANCH caller may only update its OWN rows (branch_id = its branch); a global or another branch row is 403 "not owned by your branch". A base-price change is appended to price-histories. Deactivate: PATCH /api/services/:id/status {status: INACTIVE} — same ownership rule.',
+      },
 
       hargaOutlet_resolved: screen('/api/services/prices/resolved', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, resolved.json),
 
