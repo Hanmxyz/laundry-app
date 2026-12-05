@@ -64,7 +64,14 @@ const forbiddenBranchId = z
   .optional();
 
 export const createCustomerSchema = z.object({
-  code: customerCode,
+  /**
+   * Optional on CREATE: when omitted the server generates the next free
+   * `CUST-<NNN>` for the branch. An explicit code is still honoured and
+   * validated exactly as before (min 1, letters/digits/dashes, stored
+   * upper-case, 409 on a per-branch duplicate) — only the ABSENT key
+   * triggers auto-generation; an empty/whitespace string stays a 400.
+   */
+  code: customerCode.optional(),
   name: customerName,
   phone: customerPhone,
   address: customerAddress,

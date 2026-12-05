@@ -314,7 +314,7 @@ function screen(url, method, request, response) {
         url: BASE + '/api/customers',
         method: 'POST',
         request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': customerBranch.id }, body: { name: 'Bu Sari', phone: '081234567890', isMember: true } },
-        notes: 'Branch-owned. Update: PUT /api/customers/:id; deactivate: PATCH /api/customers/:id/status {isActive:false}.',
+        notes: 'Branch-owned. code optional: omitted -> server generates next free CUST-NNN per branch; explicit code still validated (letters/digits/dashes, upper-cased, 409 on duplicate per branch). Update: PUT /api/customers/:id; deactivate: PATCH /api/customers/:id/status {isActive:false}.',
       },
 
       loyalty_settings: screen('/api/loyalty-settings', 'GET', { header: { Authorization: 'Bearer <token>' } }, loyaltySettings.json),

@@ -593,7 +593,7 @@
             "remaining": "9500.00",
             "fullyPaid": false
           },
-          "printedAt": "2026-12-05T12:32:07.743Z"
+          "printedAt": "2026-12-05T13:11:19.825Z"
         }
       },
       "notes": "customer is null for a walk-in (no customer row) — order.customerPhone still carries the number snapshotted on the nota, so the WhatsApp button works either way"
@@ -974,7 +974,7 @@
         "meta": {
           "page": 1,
           "limit": 10,
-          "total": 4,
+          "total": 6,
           "totalPages": 1
         }
       }
@@ -993,7 +993,7 @@
           "isMember": true
         }
       },
-      "notes": "Branch-owned. Update: PUT /api/customers/:id; deactivate: PATCH /api/customers/:id/status {isActive:false}."
+      "notes": "Branch-owned. code optional: omitted -> server generates next free CUST-NNN per branch; explicit code still validated (letters/digits/dashes, upper-cased, 409 on duplicate per branch). Update: PUT /api/customers/:id; deactivate: PATCH /api/customers/:id/status {isActive:false}."
     },
     "loyalty_settings": {
       "url": "http://localhost:3100/api/loyalty-settings",
@@ -1008,7 +1008,7 @@
         "data": {
           "id": 1,
           "freeEvery": 2,
-          "updatedAt": "2026-12-05T09:54:02.870Z",
+          "updatedAt": "2026-12-05T13:07:17.800Z",
           "updatedBy": 1
         }
       }

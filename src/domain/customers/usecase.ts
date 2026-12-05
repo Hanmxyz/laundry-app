@@ -74,15 +74,9 @@ export class CreateCustomerUsecase {
    */
   async execute(payload: Omit<CreateCustomerInput, 'branchId'>, scope: WriteScope): Promise<CustomerRecord> {
     const branchId = requireWriteBranchId(scope, 'creating a customer');
-    const code = normalizeCodeOrThrow(payload.code);
 
-    if (await this.repository.existsByCode(branchId, code)) {
-      throw new ConflictError(`Customer code ${code} already exists in this branch`);
-    }
-
-    return this.repository.create({
+    const baseInput = {
       branchId,
-      code,
       name: payload.name.trim(),
       phone: normalizePhoneOrThrow(payload.phone),
       address: payload.address ?? null,
@@ -90,7 +84,39 @@ export class CreateCustomerUsecase {
       // Wave 11: the member flag defaults to false — registering alone does
       // not put a customer on the loyalty punch-card.
       isMember: payload.isMember === true,
-    });
+    };
+
+    // EXPLICIT code: the classic path — normalise, then refuse a per-branch
+    // duplicate with a 409 before the write.
+    if (payload.code !== undefined) {
+      const code = normalizeCodeOrThrow(payload.code);
+      if (await this.repository.existsByCode(branchId, code)) {
+        throw new ConflictError(`Customer code ${code} already exists in this branch`);
+      }
+      return this.repository.create({ ...baseInput, code });
+    }
+
+    // OMITTED code: the server mints the next free `CUST-<NNN>` for this
+    // branch. Two devices may read the same MAX at once, so the create is
+    // retried on the unique violation (P2002) — the same pattern as the
+    // orderRepository becomeMember walk-in flow — re-generating the code on
+    // every attempt.
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const code = await this.repository.nextFreeCode(branchId);
+      try {
+        return await this.repository.create({ ...baseInput, code });
+      } catch (err) {
+        // On the LAST attempt the collision is re-thrown as the translated
+        // conflict (the repository already maps P2002 to a 409); anything
+        // that is not a unique violation is never swallowed.
+        if (attempt === 4 || !(err instanceof ConflictError)) throw err;
+      }
+    }
+
+    // Unreachable: the fifth attempt either returns or throws above.
+    throw new ConflictError(
+      'Could not allocate the next customer code: another device kept taking it. Try again.'
+    );
   }
 }
 

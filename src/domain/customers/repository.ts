@@ -45,4 +45,12 @@ export interface CustomerRepository {
    * branchId argument is what makes CUST-001 legal in two branches at once.
    */
   existsByCode(branchId: number, code: string, exceptId?: number): Promise<boolean>;
+
+  /**
+   * The next free `CUST-<NNN>` for the branch: reads the highest existing
+   * `CUST-*` code and returns MAX+1 padded to three digits (CUST-001 when
+   * none exists). Callers must still retry the create on a unique violation,
+   * because two devices may read the same MAX at once.
+   */
+  nextFreeCode(branchId: number): Promise<string>;
 }

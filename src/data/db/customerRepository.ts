@@ -104,7 +104,10 @@ export class PrismaCustomerRepository implements CustomerRepository {
       const row = await prisma.customer.create({
         data: {
           branchId: input.branchId,
-          code: input.code,
+          // Optional since the server can generate it: default here is a
+          // placeholder the usecase never relies on (it always supplies a
+          // code — explicit or generated — before calling create).
+          code: input.code ?? '',
           name: input.name,
           phone: input.phone ?? null,
           address: input.address ?? null,
@@ -153,6 +156,26 @@ export class PrismaCustomerRepository implements CustomerRepository {
       select: { id: true },
     });
     return found !== null;
+  }
+
+  async nextFreeCode(branchId: number): Promise<string> {
+    // Same lookup as the orderRepository becomeMember walk-in flow: the
+    // highest CUST-* code in THIS branch (codes are unique per branch), the
+    // numeric suffix parsed and incremented, padded to three digits. The
+    // caller retries on P2002 — two devices may read the same MAX at once.
+    // A branch may also hold EXPLICIT codes like `CUST-B19B92D1` (an
+    // operator-typed code that merely happens to start with CUST-); those
+    // sort AHEAD of the numeric series but carry no parsable suffix, so the
+    // scan skips them instead of collapsing to CUST-001 and colliding.
+    const candidates = await prisma.customer.findMany({
+      where: { branchId, code: { startsWith: 'CUST-' } },
+      orderBy: { code: 'desc' },
+      select: { code: true },
+      take: 50,
+    });
+    const numeric = candidates.find((row) => /^CUST-\d+$/.test(row.code));
+    const lastSeq = numeric ? Number.parseInt(numeric.code.slice('CUST-'.length), 10) : 0;
+    return `CUST-${String(lastSeq + 1).padStart(3, '0')}`;
   }
 }
 

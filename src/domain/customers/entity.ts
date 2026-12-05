@@ -66,7 +66,8 @@ export interface CustomerListResult {
 /** Row the repository writes. `branchId` is resolved from the SESSION. */
 export interface CreateCustomerInput {
   branchId: number;
-  code: string;
+  /** Optional: omitted means the server generates the next free CUST-NNN. */
+  code?: string;
   name: string;
   phone?: string | null;
   address?: string | null;
