@@ -593,7 +593,7 @@
             "remaining": "9500.00",
             "fullyPaid": false
           },
-          "printedAt": "2026-12-05T13:11:19.825Z"
+          "printedAt": "2026-12-05T13:17:04.389Z"
         }
       },
       "notes": "customer is null for a walk-in (no customer row) — order.customerPhone still carries the number snapshotted on the nota, so the WhatsApp button works either way"
@@ -958,23 +958,23 @@
         "success": true,
         "data": [
           {
-            "id": 2,
+            "id": 1313,
             "branchId": 2,
-            "code": "CUST-002",
-            "name": "Budi Santoso",
-            "phone": "081298765432",
-            "address": "Jl. Merdeka No. 45",
+            "code": "CUST-007",
+            "name": "Auto 2",
+            "phone": "081234569998",
+            "address": null,
             "notes": null,
             "status": "ACTIVE",
-            "isMember": true,
-            "createdAt": "2026-11-26T10:04:27.570Z",
-            "updatedAt": "2026-11-27T13:55:14.804Z"
+            "isMember": false,
+            "createdAt": "2026-12-05T13:14:31.435Z",
+            "updatedAt": "2026-12-05T13:14:31.435Z"
           }
         ],
         "meta": {
           "page": 1,
           "limit": 10,
-          "total": 6,
+          "total": 8,
           "totalPages": 1
         }
       }
@@ -1008,7 +1008,7 @@
         "data": {
           "id": 1,
           "freeEvery": 2,
-          "updatedAt": "2026-12-05T13:07:17.800Z",
+          "updatedAt": "2026-12-05T13:13:34.629Z",
           "updatedBy": 1
         }
       }
@@ -1038,7 +1038,7 @@
       "response": {
         "success": true,
         "data": {
-          "customerId": 2,
+          "customerId": 1313,
           "qualifiedCount": 0,
           "freeEvery": 2,
           "freeSlotsAvailable": 0
