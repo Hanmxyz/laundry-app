@@ -310,6 +310,20 @@ function screen(url, method, request, response) {
 
       laporanStokItem: screen('/api/reports/stock-items?from=2026-12-01&to=2026-12-31', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, stockItems.json),
 
+      laporanStokItem_all: {
+        url: BASE + '/api/reports/stock-items?from=2026-12-01&to=2026-12-31',
+        method: 'GET',
+        request: { header: { Authorization: 'Bearer <token>' } },
+        notes: 'CONSOLIDATED (owner only, ALL scope): omit X-Branch-Id -> report across EVERY branch. data.branchId null + branchName "ALL BRANCHES"; each row carries branchId/branchName (row identity: date+shift+branch); Excel twin adds a Branch column and the title "STOCK ITEM REPORT - ALL BRANCHES ...". Branch-scoped callers are always pinned to their own branch.',
+      },
+
+      rekapShift_all: {
+        url: BASE + '/api/reports/shift-recap?date=2026-12-02&shiftTemplateId=1',
+        method: 'GET',
+        request: { header: { Authorization: 'Bearer <token>' } },
+        notes: 'CONSOLIDATED (owner only, ALL scope): omit X-Branch-Id -> summary.branchId null (consolidated) and per-cashier rows tagged branchId/branchName; the shiftTemplateId still identifies one template (its own branch), while orders/payments/expenses aggregate without the branch constraint.',
+      },
+
       laporanStokItem_excel: {
         url: BASE + '/api/reports/stock-items/excel?from=2026-12-01&to=2026-12-31',
         method: 'GET',
@@ -319,6 +333,13 @@ function screen(url, method, request, response) {
 
       // ---- stock & coins ----
       stok: screen('/api/branch-stocks', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, stocks.json),
+
+      stok_all: {
+        url: BASE + '/api/branch-stocks',
+        method: 'GET',
+        request: { header: { Authorization: 'Bearer <token>' } },
+        notes: 'CONSOLIDATED (owner only, ALL scope): omit X-Branch-Id -> matrix across every branch; rows gain branchId + branchName. Same for /movements and /coin-movements (+/balance aggregated). PUT opname (write) still 400 without an explicit branch.',
+      },
 
       mutasiStok: screen('/api/branch-stocks/movements', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, stockMovements.json),
 

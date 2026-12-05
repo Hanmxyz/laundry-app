@@ -664,7 +664,7 @@
             "remaining": "9500.00",
             "fullyPaid": false
           },
-          "printedAt": "2026-12-05T13:56:56.391Z"
+          "printedAt": "2026-12-05T15:04:35.256Z"
         }
       },
       "notes": "customer is null for a walk-in (no customer row) — order.customerPhone still carries the number snapshotted on the nota, so the WhatsApp button works either way"
@@ -888,6 +888,26 @@
         }
       }
     },
+    "laporanStokItem_all": {
+      "url": "http://localhost:3100/api/reports/stock-items?from=2026-12-01&to=2026-12-31",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>"
+        }
+      },
+      "notes": "CONSOLIDATED (owner only, ALL scope): omit X-Branch-Id -> report across EVERY branch. data.branchId null + branchName \"ALL BRANCHES\"; each row carries branchId/branchName (row identity: date+shift+branch); Excel twin adds a Branch column and the title \"STOCK ITEM REPORT - ALL BRANCHES ...\". Branch-scoped callers are always pinned to their own branch."
+    },
+    "rekapShift_all": {
+      "url": "http://localhost:3100/api/reports/shift-recap?date=2026-12-02&shiftTemplateId=1",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>"
+        }
+      },
+      "notes": "CONSOLIDATED (owner only, ALL scope): omit X-Branch-Id -> summary.branchId null (consolidated) and per-cashier rows tagged branchId/branchName; the shiftTemplateId still identifies one template (its own branch), while orders/payments/expenses aggregate without the branch constraint."
+    },
     "laporanStokItem_excel": {
       "url": "http://localhost:3100/api/reports/stock-items/excel?from=2026-12-01&to=2026-12-31",
       "method": "GET",
@@ -927,6 +947,16 @@
           }
         ]
       }
+    },
+    "stok_all": {
+      "url": "http://localhost:3100/api/branch-stocks",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>"
+        }
+      },
+      "notes": "CONSOLIDATED (owner only, ALL scope): omit X-Branch-Id -> matrix across every branch; rows gain branchId + branchName. Same for /movements and /coin-movements (+/balance aggregated). PUT opname (write) still 400 without an explicit branch."
     },
     "mutasiStok": {
       "url": "http://localhost:3100/api/branch-stocks/movements",
@@ -1079,7 +1109,7 @@
         "data": {
           "id": 1,
           "freeEvery": 2,
-          "updatedAt": "2026-12-05T13:29:30.764Z",
+          "updatedAt": "2026-12-05T14:09:58.009Z",
           "updatedBy": 1
         }
       }
