@@ -34,6 +34,8 @@ const RUNU = RUN.toUpperCase();
 const PASSWORD = 'EmpAcct!Passw0rd';
 
 const email = (label: string) => `ea.${label}.${RUN}@test.local`;
+/** The LOGIN identity. No '@', so the login endpoint can tell it from an email. */
+const uname = (label: string) => `ea${label}${RUN}`.toLowerCase();
 const empCode = (label: string) => `EA-${label}-${RUNU}`;
 
 /**
@@ -58,9 +60,9 @@ const fx: Partial<Fixtures> = {};
 
 /** Values a later test needs; the temporary password is never logged. */
 const state: {
-  combinedEmail?: string;
+  combinedUsername?: string;
   combinedEmployeeId?: number;
-  generatedEmail?: string;
+  generatedUsername?: string;
   generatedPassword?: string;
 } = {};
 
@@ -111,6 +113,7 @@ beforeAll(async () => {
     prisma.user.create({
       data: {
         name: `EmpAcct ${label}`,
+        username: uname(label),
         email: email(label),
         password: passwordHash,
         status: 'ACTIVE',
@@ -125,7 +128,14 @@ beforeAll(async () => {
 
 afterAll(async () => {
   // Users first: `users.branch_id` is an FK onto branches.
-  await prisma.user.deleteMany({ where: { email: { contains: RUN } } });
+  //
+  // Match on BOTH identities. A counter-provisioned account has `email: null`,
+  // so an email-only cleanup leaks rows — and because the fixture phones are
+  // deterministic, a leaked row makes the NEXT run fail with a 409 on
+  // `users.phone`.
+  await prisma.user.deleteMany({
+    where: { OR: [{ email: { contains: RUN } }, { username: { contains: RUN } }] },
+  });
   await prisma.employee.deleteMany({ where: { code: { contains: RUNU } } });
 
   const roleIds = [fx.roleBranch].filter((id): id is number => typeof id === 'number');
@@ -143,7 +153,7 @@ describe('POST /api/employees with an account block', () => {
   it('creates the employee AND its login, linked by users.employee_id', async () => {
     const token = await loginToken(email('super'));
     const code = empCode('COMBO');
-    const mail = email('combo');
+    const login = uname('combo');
 
     const res = await request(app)
       .post('/api/employees')
@@ -156,7 +166,7 @@ describe('POST /api/employees with an account block', () => {
         position: 'Kasir',
         // No roleId on purpose: the server must resolve the seeder-owned KASIR
         // role by NAME, so a client never hardcodes a per-installation id.
-        account: { email: mail, password: 'ComboPass123' },
+        account: { username: login, password: 'ComboPass123' },
       });
 
     expect(res.status).toBe(201);
@@ -172,7 +182,9 @@ describe('POST /api/employees with an account block', () => {
     expect(employee.code).toBe(code);
     expect(account.employeeId).toBe(employee.id);
     expect(account.branchId).toBe(employee.branchId);
-    expect(account.email).toBe(mail);
+    expect(account.username).toBe(login);
+    // Email is optional on this door: a cashier provisioned at the counter has none.
+    expect(account.email).toBeNull();
     expect((account.role as { name: string }).name).toBe('KASIR');
     // A SUPPLIED password is never echoed back.
     expect(res.body.data.temporaryPassword).toBeUndefined();
@@ -185,7 +197,7 @@ describe('POST /api/employees with an account block', () => {
     const linked = await prisma.user.findUnique({ where: { employeeId: employee.id as number } });
     expect(linked?.id).toBe(account.id);
 
-    state.combinedEmail = mail;
+    state.combinedUsername = login;
     state.combinedEmployeeId = employee.id as number;
   }, 30_000);
 
@@ -193,7 +205,7 @@ describe('POST /api/employees with an account block', () => {
     // A BRANCH-scoped admin, not the super user: the guard that matters here is
     // that a branch caller may provision its own staff without touching a super role.
     const token = await loginToken(email('admina'));
-    const mail = email('gen');
+    const login = uname('gen');
 
     const res = await request(app)
       .post('/api/employees')
@@ -203,7 +215,7 @@ describe('POST /api/employees with an account block', () => {
         name: 'Rina Generated',
         phone: phone(),
         position: 'Kasir',
-        account: { email: mail, roleId: fx.roleKasir },
+        account: { username: login, roleId: fx.roleKasir },
       });
 
     expect(res.status).toBe(201);
@@ -213,18 +225,18 @@ describe('POST /api/employees with an account block', () => {
 
     // The returned password must actually work — a "generated" secret that cannot
     // log in is worse than no provisioning at all.
-    const login = await request(app)
+    const auth = await request(app)
       .post('/api/auth/login')
-      .send({ email: mail, password: res.body.data.temporaryPassword });
+      .send({ username: login, password: res.body.data.temporaryPassword });
 
-    expect(login.status).toBe(200);
-    expect(typeof login.body.data.token).toBe('string');
+    expect(auth.status).toBe(200);
+    expect(typeof auth.body.data.token).toBe('string');
 
-    state.generatedEmail = mail;
+    state.generatedUsername = login;
     state.generatedPassword = res.body.data.temporaryPassword as string;
   }, 30_000);
 
-  it('rolls the employee row back when the account email is already taken — 409, nothing left behind', async () => {
+  it('rolls the employee row back when the account username is already taken — 409, nothing left behind', async () => {
     const token = await loginToken(email('super'));
     const code = empCode('DUP');
     const before = await prisma.employee.count({ where: { code } });
@@ -237,8 +249,8 @@ describe('POST /api/employees with an account block', () => {
         code,
         name: 'Rina Duplicate',
         phone: phone(),
-        // Same address as the account created above.
-        account: { email: state.combinedEmail!, password: 'ComboPass123' },
+        // Same LOGIN as the account created above.
+        account: { username: state.combinedUsername!, password: 'ComboPass123' },
       });
 
     expect(res.status).toBe(409);
@@ -254,7 +266,7 @@ describe('POST /api/employees with an account block', () => {
   it('refuses a super role from a BRANCH-scoped admin — 403, nothing created', async () => {
     const token = await loginToken(email('admina'));
     const code = empCode('ESCALATE');
-    const mail = email('escalate');
+    const login = uname('escalate');
 
     const res = await request(app)
       .post('/api/employees')
@@ -263,14 +275,14 @@ describe('POST /api/employees with an account block', () => {
         code,
         name: 'Rina Escalate',
         phone: phone(),
-        account: { email: mail, password: 'ComboPass123', roleId: fx.roleSuper },
+        account: { username: login, password: 'ComboPass123', roleId: fx.roleSuper },
       });
 
     expect(res.status).toBe(403);
     expect(res.body.success).toBe(false);
 
     expect(await prisma.employee.count({ where: { code } })).toBe(0);
-    expect(await prisma.user.count({ where: { email: mail } })).toBe(0);
+    expect(await prisma.user.count({ where: { username: login } })).toBe(0);
   }, 30_000);
 
   it('still returns the legacy bare-employee body when no account is sent', async () => {
@@ -304,7 +316,7 @@ describe('POST /api/users with employeeId', () => {
   it('binds a new account to an existing employee and inherits its branch', async () => {
     const token = await loginToken(email('super'));
     const code = empCode('LINK');
-    const mail = email('link');
+    const login = uname('link');
 
     const employee = await prisma.employee.create({
       data: { branchId: fx.branchA!, code, name: 'Rina Link', phone: phone(), status: 'ACTIVE' },
@@ -315,7 +327,8 @@ describe('POST /api/users with employeeId', () => {
       .set('Authorization', `Bearer ${token}`)
       .send({
         name: 'Rina Link',
-        email: mail,
+        username: login,
+        email: email('link'),
         roleId: fx.roleBranch,
         // `branchId` deliberately omitted: it must default to the employee's.
         employeeId: employee.id,
@@ -339,6 +352,7 @@ describe('POST /api/users with employeeId', () => {
       .set('Authorization', `Bearer ${token}`)
       .send({
         name: 'Rina Second Login',
+        username: uname('second'),
         email: email('second'),
         roleId: fx.roleBranch,
         employeeId,
@@ -353,7 +367,7 @@ describe('POST /api/users with employeeId', () => {
     // The caller is pinned to branch A; the employee lives in branch B.
     const token = await loginToken(email('admina'));
     const code = empCode('FOREIGN');
-    const mail = email('foreign');
+    const login = uname('foreign');
 
     const foreign = await prisma.employee.create({
       data: { branchId: fx.branchB!, code, name: 'Rina Foreign', phone: phone(), status: 'ACTIVE' },
@@ -362,11 +376,11 @@ describe('POST /api/users with employeeId', () => {
     const res = await request(app)
       .post('/api/users')
       .set('Authorization', `Bearer ${token}`)
-      .send({ name: 'Rina Foreign', email: mail, roleId: fx.roleBranch, employeeId: foreign.id });
+      .send({ name: 'Rina Foreign', username: login, roleId: fx.roleBranch, employeeId: foreign.id });
 
     // 404, not 403: a 403 would confirm the id exists in another tenant.
     expect(res.status).toBe(404);
-    expect(await prisma.user.count({ where: { email: mail } })).toBe(0);
+    expect(await prisma.user.count({ where: { username: login } })).toBe(0);
     expect(await prisma.user.count({ where: { employeeId: foreign.id } })).toBe(0);
   }, 30_000);
 });
@@ -383,11 +397,11 @@ describe('POST /api/users with employeeId', () => {
 // ────────────────────────────────────────────────────────────────────────────
 describe('employee reads carry the derived account link', () => {
   /** Branch-A employee WITH a login, and one WITHOUT — the two shapes the list must tell apart. */
-  const link: { withAccountId?: number; withoutAccountId?: number; accountEmail?: string } = {};
+  const link: { withAccountId?: number; withoutAccountId?: number; accountUsername?: string } = {};
 
   beforeAll(async () => {
     const token = await loginToken(email('super'));
-    const mail = email('readlink');
+    const login = uname('readlink');
 
     const provisioned = await request(app)
       .post('/api/employees')
@@ -398,12 +412,12 @@ describe('employee reads carry the derived account link', () => {
         name: 'Rina Readlink',
         phone: phone(),
         position: 'Kasir',
-        account: { email: mail, password: 'ComboPass123' },
+        account: { username: login, password: 'ComboPass123' },
       });
 
     expect(provisioned.status).toBe(201);
     link.withAccountId = provisioned.body.data.employee.id as number;
-    link.accountEmail = mail;
+    link.accountUsername = login;
 
     const bare = await prisma.employee.create({
       data: {
@@ -438,10 +452,12 @@ describe('employee reads carry the derived account link', () => {
 
     expect(linked!.hasAccount).toBe(true);
     expect(typeof linked!.accountId).toBe('number');
-    expect(linked!.accountEmail).toBe(link.accountEmail);
+    expect(linked!.accountUsername).toBe(link.accountUsername);
+    expect(linked!.accountEmail).toBeNull();
 
     expect(bare!.hasAccount).toBe(false);
     expect(bare!.accountId).toBeNull();
+    expect(bare!.accountUsername).toBeNull();
     expect(bare!.accountEmail).toBeNull();
 
     // The link must point at the REAL users row, not at a copy of the email.
@@ -461,7 +477,8 @@ describe('employee reads carry the derived account link', () => {
 
     expect(linked.status).toBe(200);
     expect(linked.body.data.hasAccount).toBe(true);
-    expect(linked.body.data.accountEmail).toBe(link.accountEmail);
+    expect(linked.body.data.accountUsername).toBe(link.accountUsername);
+    expect(linked.body.data.accountEmail).toBeNull();
     expect(typeof linked.body.data.accountId).toBe('number');
 
     const bare = await request(app)
@@ -472,6 +489,7 @@ describe('employee reads carry the derived account link', () => {
     expect(bare.status).toBe(200);
     expect(bare.body.data.hasAccount).toBe(false);
     expect(bare.body.data.accountId).toBeNull();
+    expect(bare.body.data.accountUsername).toBeNull();
     expect(bare.body.data.accountEmail).toBeNull();
   }, 30_000);
 });
@@ -487,7 +505,7 @@ describe('employee reads carry the derived account link', () => {
 describe('POST /api/users: the linked employee owns name and phone', () => {
   it('inherits both when the client omits them', async () => {
     const token = await loginToken(email('super'));
-    const mail = email('inherit');
+    const login = uname('inherit');
     const employeePhone = phone();
 
     const employee = await prisma.employee.create({
@@ -503,7 +521,7 @@ describe('POST /api/users: the linked employee owns name and phone', () => {
     const res = await request(app)
       .post('/api/users')
       .set('Authorization', `Bearer ${token}`)
-      .send({ email: mail, roleId: fx.roleBranch, employeeId: employee.id });
+      .send({ username: login, roleId: fx.roleBranch, employeeId: employee.id });
 
     expect(res.status).toBe(201);
     expect(res.body.data.user.name).toBe('Rina Inherit');
@@ -517,7 +535,7 @@ describe('POST /api/users: the linked employee owns name and phone', () => {
 
   it('refuses a DIFFERENT name with a 400 naming both values, and creates no row', async () => {
     const token = await loginToken(email('super'));
-    const mail = email('mismatch');
+    const login = uname('mismatch');
 
     const employee = await prisma.employee.create({
       data: {
@@ -534,7 +552,7 @@ describe('POST /api/users: the linked employee owns name and phone', () => {
       .set('Authorization', `Bearer ${token}`)
       .send({
         name: 'Rina Ketikan',
-        email: mail,
+        username: login,
         roleId: fx.roleBranch,
         employeeId: employee.id,
       });
@@ -547,24 +565,24 @@ describe('POST /api/users: the linked employee owns name and phone', () => {
     expect(res.body.error.message).toContain('Rina Ketikan');
 
     // Nothing written — the account was never created for either name.
-    expect(await prisma.user.count({ where: { email: mail } })).toBe(0);
+    expect(await prisma.user.count({ where: { username: login } })).toBe(0);
     expect(await prisma.user.count({ where: { employeeId: employee.id } })).toBe(0);
   }, 30_000);
 
   it('requires a name when no employeeId is supplied — 400, not a 500', async () => {
     const token = await loginToken(email('super'));
-    const mail = email('noname');
+    const login = uname('noname');
 
     const res = await request(app)
       .post('/api/users')
       .set('Authorization', `Bearer ${token}`)
       // No name and no employeeId: the schema lets it through so the usecase can
       // answer with a message that says what is missing.
-      .send({ email: mail, roleId: fx.roleBranch });
+      .send({ username: login, roleId: fx.roleBranch });
 
     expect(res.status).toBe(400);
     expect(res.body.success).toBe(false);
     expect(res.body.error.message).toContain('name is required when employeeId is not supplied');
-    expect(await prisma.user.count({ where: { email: mail } })).toBe(0);
+    expect(await prisma.user.count({ where: { username: login } })).toBe(0);
   }, 30_000);
 });

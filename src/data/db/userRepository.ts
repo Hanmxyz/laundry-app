@@ -31,6 +31,7 @@ export const USER_LIST_SELECT = {
   branchId: true,
   employeeId: true,
   name: true,
+  username: true,
   email: true,
   phone: true,
   status: true,
@@ -49,6 +50,7 @@ export function mapUser(row: UserRow): UserRecord {
     branchId: row.branchId,
     employeeId: row.employeeId,
     name: row.name,
+    username: row.username,
     email: row.email,
     phone: row.phone,
     status: row.status,
@@ -91,6 +93,7 @@ export class PrismaUserRepository implements UserRepository {
       const row = await prisma.user.create({
         data: {
           name: input.name,
+          username: input.username,
           email: input.email,
           password: input.password,
           phone: input.phone ?? null,
@@ -107,7 +110,7 @@ export class PrismaUserRepository implements UserRepository {
       return mapUser(row);
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
-        // Three UNIQUE columns can collide here. Naming the RIGHT one matters:
+        // Four UNIQUE columns can collide here. Naming the RIGHT one matters:
         // a duplicate employee link is a 409 the operator can fix by editing the
         // form, while a duplicate email is a different mistake entirely. The
         // employee_id race (two creates for one employee) is a plain 409, never
@@ -125,6 +128,9 @@ export class PrismaUserRepository implements UserRepository {
         }
         if (/phone/.test(index)) {
           throw new ConflictError('A user with that phone number already exists');
+        }
+        if (/username/.test(index)) {
+          throw new ConflictError('That username is already taken');
         }
         throw new ConflictError('A user with that email address already exists');
       }
@@ -209,6 +215,13 @@ export class PrismaUserRepository implements UserRepository {
 
   async existsByEmail(email: string, exceptId?: number): Promise<boolean> {
     const row = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+    if (!row) return false;
+    return exceptId === undefined ? true : row.id !== exceptId;
+  }
+
+  /** Same probe for the login identity itself. */
+  async existsByUsername(username: string, exceptId?: number): Promise<boolean> {
+    const row = await prisma.user.findUnique({ where: { username }, select: { id: true } });
     if (!row) return false;
     return exceptId === undefined ? true : row.id !== exceptId;
   }

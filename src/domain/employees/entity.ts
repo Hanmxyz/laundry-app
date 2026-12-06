@@ -56,7 +56,14 @@ export interface EmployeeRecord {
   hasAccount: boolean;
   /** `users.id` of the linked login, or null when the employee has none. */
   accountId: number | null;
-  /** `users.email` of the linked login, or null when the employee has none. */
+  /** `users.username` of the linked login — the identity the person logs in with. */
+  accountUsername: string | null;
+  /**
+   * `users.email` of the linked login. NULL for every account created through
+   * the employee endpoint, and for any row that predates the username
+   * migration that had no address. Kept in the payload because the Android
+   * employee screen already renders it.
+   */
   accountEmail: string | null;
 }
 
@@ -127,7 +134,8 @@ export interface UpdateEmployeeInput {
 
 /** Payload side of the optional account: `roleId` may be omitted (defaults to KASIR). */
 export interface EmployeeAccountInput {
-  email: string;
+  /** Normalised by the usecase before it reaches the repository. */
+  username: string;
   /** Plaintext at this layer; hashed before MySQL ever sees it. */
   password?: string;
   /** Omitted -> the usecase resolves the seeder-owned default role by NAME. */
@@ -136,7 +144,7 @@ export interface EmployeeAccountInput {
 
 /** What the repository writes: the role has already been RESOLVED by the usecase. */
 export interface EmployeeAccountRow {
-  email: string;
+  username: string;
   /** Plaintext; the repository hashes it BEFORE the transaction opens (bcrypt is CPU work). */
   password?: string;
   roleId: number;

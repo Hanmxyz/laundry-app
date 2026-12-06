@@ -46,8 +46,34 @@ export interface EmployeeRepository {
 
   update(id: number, input: UpdateEmployeeInput): Promise<EmployeeRecord>;
 
-  /** Flip ACTIVE <-> INACTIVE. No physical delete exists in this module. */
+  /**
+   * Flip ACTIVE <-> INACTIVE **and carry the linked login with it**.
+   *
+   * A payroll row that says INACTIVE while its login still authenticates is a
+   * fired cashier with a working app; the account is therefore updated in the
+   * SAME transaction, and deactivation bumps `users.token_version` so tokens
+   * already issued stop verifying on their next request.
+   */
   setStatus(id: number, status: EmployeeStatus): Promise<EmployeeRecord>;
+
+  /**
+   * Delete the employee row AND its login, atomically.
+   *
+   * Only called after `countAccountHistory` returned 0 — the caller owns that
+   * check, because refusing is a business rule (409) and this method is pure
+   * persistence.
+   */
+  deleteWithAccount(id: number): Promise<void>;
+
+  /**
+   * How many rows in OTHER tables point at this login.
+   *
+   * `users` is the FK target of eight audit tables (expenses, shift closures,
+   * coin movements, void requests, price histories, branch service prices,
+   * loyalty settings). Deleting a login that any of them references would either
+   * fail on the constraint or — worse, with a cascade — erase the trail.
+   */
+  countAccountHistory(accountId: number): Promise<number>;
 
   /** Per-branch code probe; `exceptId` excludes the row being edited. */
   existsByCode(branchId: number, code: string, exceptId?: number): Promise<boolean>;

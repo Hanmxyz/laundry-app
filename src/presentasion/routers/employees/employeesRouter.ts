@@ -5,12 +5,15 @@ import { validateBody } from '../../../middleware/validate';
 import {
   createEmployeeSchema,
   employeeStatusSchema,
+  resetEmployeePasswordSchema,
   updateEmployeeSchema,
 } from '../../../domain/employees/validation';
 import {
   createEmployee,
+  deleteEmployee,
   getEmployee,
   listEmployees,
+  resetEmployeePassword,
   setEmployeeStatus,
   updateEmployee,
 } from '../../http/employeeHandler';
@@ -50,13 +53,42 @@ router.put(
   updateEmployee
 );
 
-/** The ONLY retirement path: there is no DELETE route in this family. */
 router.patch(
   '/:id/status',
   ...checkPermission('employees', 'canUpdate'),
   ...resolveScope,
   validateBody(employeeStatusSchema),
   setEmployeeStatus
+);
+
+/**
+ * Password reset for the employee's LOGIN, addressed by employee id.
+ *
+ * `canUpdate` on `employees` is the right grant: whoever may edit the payroll
+ * row already controls this person's employment. The super-role guard lives in
+ * the shared `ResetPasswordUsecase`, so this route cannot reset a central-office
+ * account from a branch session.
+ */
+router.put(
+  '/:id/password',
+  ...checkPermission('employees', 'canUpdate'),
+  ...resolveScope,
+  validateBody(resetEmployeePasswordSchema),
+  resetEmployeePassword
+);
+
+/**
+ * Delete a person who never worked here.
+ *
+ * Guarded by `canDelete`, which ADMIN_CABANG holds for `employees` only (see the
+ * RBAC matrix). The usecase answers 409 — not 500 — when the login has any
+ * history, because the correct action then is a status flip, not a delete.
+ */
+router.delete(
+  '/:id',
+  ...checkPermission('employees', 'canDelete'),
+  ...resolveScope,
+  deleteEmployee
 );
 
 export default router;

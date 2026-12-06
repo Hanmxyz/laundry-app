@@ -41,6 +41,9 @@ export interface UserRepository {
   /** Unique-email probe; `exceptId` lets a future update ignore its own row. */
   existsByEmail(email: string, exceptId?: number): Promise<boolean>;
 
+  /** Unique-username probe — the login identity, checked before every insert. */
+  existsByUsername(username: string, exceptId?: number): Promise<boolean>;
+
   /**
    * Employee lookup for the optional `employeeId` link.
    *

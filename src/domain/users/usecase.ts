@@ -1,6 +1,7 @@
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../../config/errors';
 import { PaginationParams } from '../../utils/pagination';
 import { generateTemporaryPassword, hashPassword } from '../../utils/password';
+import { normalizeUsernameOrThrow } from '../shared/username';
 import {
   CallerScope,
   CreateUserInput as CreateUserRow,
@@ -18,7 +19,14 @@ export interface CreateUserCommand {
    * name. Without `employeeId` the usecase still demands it (400).
    */
   name?: string;
-  email: string;
+  /**
+   * The login identity. Required unless `employeeId` is given — binding a login
+   * to an existing payroll row is a separate, narrower door that provisions the
+   * account from the employee.
+   */
+  username?: string;
+  /** Optional from the username migration onward. */
+  email?: string | null;
   password?: string;
   phone?: string;
   roleId: number;
@@ -106,7 +114,7 @@ export class GetUserUsecase {
  *   2. a BRANCH-scoped caller may only create inside its own branch;
  *   3. a BRANCH-scoped caller may never grant a super role (`is_super`), which
  *      would let a branch admin escalate itself to the central office;
- *   4. emails are unique;
+ *   4. usernames are unique (and emails, when present, are unique too);
  *   5. an optional `employeeId` must exist INSIDE the caller's effective branch
  *      (404 otherwise) and must not already own a login (409);
  *   6. with `employeeId` the payroll row is AUTHORITATIVE for name and phone —
@@ -260,8 +268,22 @@ export class CreateUserUsecase {
     // super login must be told 403, not 400 about a name it should not have sent.
     const identity = resolveAccountIdentity(command, linkedEmployee);
 
-    const email = command.email.trim().toLowerCase();
-    if (await this.repo.existsByEmail(email)) {
+    // ── Identity: username is the login, email is optional metadata ─────────
+    // Both are UNIQUE in MySQL, so both are pre-checked here to answer with a
+    // readable 409 instead of a raw constraint error. The pre-check is a
+    // courtesy, not the guarantee — the index is what holds under concurrency,
+    // and the repository maps its P2002 to the same 409.
+    if (isOmitted(command.username)) {
+      throw new ValidationError('username is required');
+    }
+    const username = normalizeUsernameOrThrow(command.username);
+
+    if (await this.repo.existsByUsername(username)) {
+      throw new ConflictError(`Username "${username}" is already taken`);
+    }
+
+    const email = isOmitted(command.email) ? null : command.email.trim().toLowerCase();
+    if (email !== null && (await this.repo.existsByEmail(email))) {
       throw new ConflictError(`Email "${email}" is already registered`);
     }
 
@@ -272,6 +294,7 @@ export class CreateUserUsecase {
 
     const row: CreateUserRow = {
       name: identity.name,
+      username,
       email,
       password: await hashPassword(plain),
       phone: identity.phone,

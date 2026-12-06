@@ -126,6 +126,7 @@ export const createUser = async (
     const result = await createUserUsecase.execute(
       {
         name: payload.name,
+        username: payload.username,
         email: payload.email,
         password: payload.password,
         phone: payload.phone,

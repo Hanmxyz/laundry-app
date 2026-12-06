@@ -39,6 +39,10 @@ function redact(key, value) {
   if (typeof value !== 'string' || value === '') return undefined;
   if (key === 'token' || key === 'refreshToken') return '<jwt>';
   if (key === 'email' || /Email$/.test(key)) return '<email>';
+  // The login identity, not a credential — redacted for a different reason: the
+  // generator mints a fresh fixture username on every run, and a document that
+  // churns on every regeneration produces a diff nobody reads.
+  if (key === 'username' || /Username$/.test(key)) return '<username>';
   if (key === 'password') return '<password>';
   // Returned exactly once on the 201 of POST /api/users — a real credential.
   if (key === 'temporaryPassword') return '<temporary-password>';
@@ -194,6 +198,9 @@ function screen(url, method, request, response, opts) {
 
   const stamp = Date.now().toString(36);
   const doorEmail = `contract.users.${stamp}@example.com`;
+  // The LOGIN identity for the users-door fixture. No '@': the client must be
+  // able to tell a username from an email at the login screen.
+  const doorUsername = `contractuser${stamp}`;
   // `users.phone` is UNIQUE, so the fixture employee needs its own number.
   const doorPhone = `0812${String(Date.now()).slice(-8)}`;
 
@@ -206,6 +213,7 @@ function screen(url, method, request, response, opts) {
   // of the derived link — `hasAccount: true` on this row and `hasAccount: false`
   // on the row above — and a single fixture can only show one of them.
   const acctEmail = `contract.empacct.${stamp}@example.com`;
+  const acctUsername = `contractkasir${stamp}`;
   const acctPhone = `0813${String(Date.now()).slice(-8)}`;
   let empWithAccount = { status: 0, json: { note: 'employee+account fixture could not be created' } };
   let empWithAccountRequest = null;
@@ -219,6 +227,9 @@ function screen(url, method, request, response, opts) {
   // Declared here, assigned inside the try below — once all three fixtures exist
   // and BEFORE the `finally` deletes them.
   let employees = { status: 0, json: { note: 'employee fixtures could not be created' } };
+  let empPasswordReset = { status: 0, json: { note: 'password-reset replay could not run' } };
+  let empStatus = { status: 0, json: { note: 'status replay could not run' } };
+  let empDelete = { status: 0, json: { note: 'delete replay could not run' } };
 
   try {
     const emp = await api('POST', '/api/employees', {
@@ -238,7 +249,12 @@ function screen(url, method, request, response, opts) {
       // exactly the shape the mobile screen sends.
       usersDoorRequest = {
         header: { Authorization: 'Bearer <token>' },
-        body: { email: doorEmail, roleId: kasirRole?.id, employeeId: doorEmployeeId },
+        body: {
+          username: doorUsername,
+          email: doorEmail,
+          roleId: kasirRole?.id,
+          employeeId: doorEmployeeId,
+        },
       };
       usersDoor = await api('POST', '/api/users', { token, body: usersDoorRequest.body });
     }
@@ -254,7 +270,9 @@ function screen(url, method, request, response, opts) {
         name: 'Rina Kasir Kontrak',
         phone: acctPhone,
         position: 'Kasir',
-        account: { email: acctEmail, roleId: kasirRole?.id },
+        // `username`, never `email`: the account block is STRICT and answers 400
+        // on an `email` key, because one account must not be addressable two ways.
+        account: { username: acctUsername, roleId: kasirRole?.id },
       },
     };
     empWithAccount = await api('POST', '/api/employees', {
@@ -276,6 +294,34 @@ function screen(url, method, request, response, opts) {
     // defect this block exists to fix. Two rows now demonstrate both states of
     // the derived link in the contract itself.
     employees = await api('GET', '/api/employees', { token, branchId: branch.id });
+
+    // ---- the lifecycle routes, REPLAYED against the same fixtures ----
+    // Every one of these returns a body the client has to parse, and a typed-out
+    // example is exactly the kind of thing that drifts. Order matters: the list
+    // above must be captured BEFORE the delete, and the reset runs on the
+    // employee that has a login (the one without returns 404).
+    if (acctEmployeeId) {
+      empPasswordReset = await api('PUT', `/api/employees/${acctEmployeeId}/password`, {
+        token,
+        branchId: branch.id,
+        body: {},
+      });
+    }
+
+    if (empNoAccountId) {
+      // No login on this row, so flipping it touches nothing that can sign in.
+      empStatus = await api('PATCH', `/api/employees/${empNoAccountId}/status`, {
+        token,
+        branchId: branch.id,
+        body: { status: 'INACTIVE' },
+      });
+      // Deleted LAST: a row that never worked a shift is the only deletable case
+      // (anything with history answers 409), and this fixture is exactly that.
+      empDelete = await api('DELETE', `/api/employees/${empNoAccountId}`, {
+        token,
+        branchId: branch.id,
+      });
+    }
   } finally {
     try {
       // Prisma 7 has no built-in connector: the client needs a driver adapter,
@@ -323,7 +369,17 @@ function screen(url, method, request, response, opts) {
         status_codes: { 400: 'validation', 401: 'auth', 403: 'permission', 404: 'not found or cross-branch', 409: 'conflict' },
       },
 
-      login: screen('/api/auth/login', 'POST', { body: { email: '<email>', password: '<password>' } }, login.json),
+      /**
+       * `username` FIRST, `email` still accepted for accounts created before the
+       * username migration. Both are shown so the Android client does not have to
+       * guess which one this build wants: send `username`, fall back to `email`
+       * only for a legacy account. When both are present the server uses
+       * `username` and ignores `email`.
+       */
+      login: {
+        ...screen('/api/auth/login', 'POST', { body: { username: '<username>', password: '<password>' } }, login.json),
+        notes: 'Body is { username, password }. `email` is still accepted and means the same thing, for accounts provisioned before usernames existed; when BOTH are sent, `username` wins and `email` is ignored. A wrong username and a wrong password are the same 401 — the server never says which one was wrong. data.token is a 7-day JWT carried as `Authorization: Bearer <token>`; it is in the JSON body, not a cookie. data.user.username is the identity to display; data.user.email may be null for a staff account.',
+      },
 
       me: screen('/api/auth/me', 'GET', { header: { Authorization: 'Bearer <token>' } }, me.json),
 
@@ -334,7 +390,7 @@ function screen(url, method, request, response, opts) {
         method: 'GET',
         request: trim({ header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }),
         response: trim(employees.json, 0, 2),
-        notes: 'Branch-scoped list (X-Branch-Id; a BRANCH caller is pinned to its own branch). Every row carries the DERIVED login link, which is NOT a column on employees — it is read from users.employee_id in one extra query for the whole page: hasAccount (boolean), accountId (users.id or null), accountEmail (users.email or null). Use hasAccount to decide whether the row shows "buat akun" or "kelola akun"; never infer it from the name/phone, which also live on standalone accounts. GET /api/employees/:id returns the same three fields. Filters: ?search= (code/name/phone/position), ?status=ACTIVE|INACTIVE|PENDING, ?page=&limit= (max 100).',
+        notes: 'Branch-scoped list (X-Branch-Id; a BRANCH caller is pinned to its own branch). Every row carries the DERIVED login link, which is NOT a column on employees — it is read from users.employee_id in one extra query for the whole page: hasAccount (boolean), accountId (users.id or null), accountUsername (users.username or null), accountEmail (users.email or null — NULL on a staff account is normal, not a bug). Use hasAccount to decide whether the row offers the create-login action or the manage-login action; never infer it from the name/phone, which also live on standalone accounts. GET /api/employees/:id returns the same four fields. Filters: ?search= (code/name/phone/position), ?status=ACTIVE|INACTIVE|PENDING, ?page=&limit= (max 100).',
       },
 
       pegawai_create: {
@@ -344,7 +400,7 @@ function screen(url, method, request, response, opts) {
           header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
           body: { code: 'EMP-010', name: 'Suki Junior', phone: '081277778888', position: 'Operator', joinedAt: '2026-01-01' },
         },
-        notes: 'Branch-scoped write: branchId comes from the session (a body branchId is 400 — forbiddenBranchId). ADMIN_CABANG holds canCreate/canUpdate. code unique per branch; phone optional Indonesian-normalised; address/position optional; joinedAt cannot be in the future. WITHOUT the account block this is an employee record only — a person on the payroll who cannot log in. Response data is the bare employee row. Update: PUT /api/employees/:id (at least one field). Retirement: PATCH /api/employees/:id/status {status: INACTIVE} — there is NO delete route.',
+        notes: 'Branch-scoped write: branchId comes from the session (a body branchId is 400 — forbiddenBranchId). ADMIN_CABANG holds canCreate/canUpdate/canDelete on this menu. code unique per branch; phone optional Indonesian-normalised; address/position optional; joinedAt cannot be in the future. WITHOUT the account block this is an employee record only — a person on the payroll who cannot log in. Response data is the bare employee row, byte-identical to what the same create returned before logins existed. Update: PUT /api/employees/:id (at least one field). Status: PATCH /api/employees/:id/status {status: ACTIVE|INACTIVE|PENDING}. Delete: DELETE /api/employees/:id — see pegawai_delete, it is refused once the login has history.',
       },
 
       pegawai_create_with_account: {
@@ -352,7 +408,44 @@ function screen(url, method, request, response, opts) {
         method: 'POST',
         request: trim(empWithAccountRequest),
         response: trim(empWithAccount.json),
-        notes: 'OPT-IN login provisioning: the optional `account` block creates the employee AND its user in ONE transaction, so a rejected account (duplicate email -> 409) leaves NO employee row behind. Response data is { employee, account, temporaryPassword? } — REPLAYED above, not hand-written, and it omits account.password on purpose: that is the path where the server generates one and returns it as temporaryPassword EXACTLY ONCE (a client MUST show it on the 201 screen; it is never returned again). Supply account.password and it is hashed and not echoed, so temporaryPassword is absent. account.roleId is optional — omitted resolves the KASIR role BY NAME; a roleId that names no role is a 400. account.branchId is refused (400) — the login inherits the employee branch from the session. A BRANCH-scoped caller can never grant an is_super role (403). The 201 `employee` carries hasAccount:true plus accountId/accountEmail, so a client can update its list without refetching. users.employee_id is UNIQUE: one login per employee, and POST /api/users with employeeId links one to an employee created earlier.',
+        notes: 'OPT-IN login provisioning: the optional `account` block creates the employee AND its user in ONE transaction, so a rejected account leaves NO employee row behind. account is { username, password?, roleId? }. USERNAME IS THE IDENTITY: there is no account.email — sending one is a 400, not a silent drop, because an account addressable two ways is an account whose login screen cannot be written. Username rules: 3-32 chars, lowercase a-z 0-9 . _ -, must start and end alphanumeric; the server normalises case and answers 409 if it is taken. Response data is { employee, account, temporaryPassword? } — REPLAYED above, not hand-written. It omits account.password on purpose: omitting password is the path where the server generates one and returns it as temporaryPassword EXACTLY ONCE (a client MUST show it on the 201 screen; it is never returned again). Supply account.password and it is hashed and not echoed, so temporaryPassword is absent. account.roleId is optional — omitted resolves the KASIR role BY NAME; a roleId that names no role is a 500 ROLE_MISSING. account.branchId is refused (400) — the login inherits the employee branch from the session. A BRANCH-scoped caller can never grant an is_super role (403). The 201 `employee` carries hasAccount:true plus accountId/accountUsername, so a client can update its list without refetching. users.employee_id is UNIQUE: one login per employee, and POST /api/users with employeeId links one to an employee created earlier.',
+      },
+
+      /**
+       * The three lifecycle routes the employee screen drives. All three are
+       * REPLAYED against the throwaway fixtures above, for the same reason the
+       * create is: a typed-out example is a guess that stops matching the code.
+       * `:id` is ALWAYS the employee id — never the users.id — because that is
+       * the id the employee list hands the client.
+       */
+      pegawai_status: {
+        url: BASE + '/api/employees/:id/status',
+        method: 'PATCH',
+        request: trim({
+          header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
+          body: { status: 'INACTIVE' },
+        }),
+        response: trim(empStatus.json),
+        notes: 'body { status: ACTIVE|INACTIVE|PENDING }. Status is NOT just a payroll flag: INACTIVE also flips the linked login to INACTIVE and bumps its token_version, so a JWT minted while the person was employed stops working immediately instead of living out its 7 days. ACTIVE turns the login back on. The employee row is never removed by this route, so history survives. A foreign-branch employee is 404, never 403.',
+      },
+
+      pegawai_reset_password: {
+        url: BASE + '/api/employees/:id/password',
+        method: 'PUT',
+        request: trim({
+          header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
+          body: {},
+        }),
+        response: trim(empPasswordReset.json),
+        notes: 'Reset the login password of an employee, addressed by EMPLOYEE id — the owner holds employees.id, not users.id, which is why PUT /api/users/:id/password is the wrong door for this screen. Body is {} (or { password } to choose one). Empty body: the server generates a temporary password and returns it as data.temporaryPassword EXACTLY ONCE — show it on the result screen, it is never retrievable again. Supplied password: hashed, never echoed, and data.temporaryPassword is absent. Either way token_version is bumped, so every session issued before the reset is dead. 404 when the employee has no login at all — use POST /api/users with employeeId to create one first.',
+      },
+
+      pegawai_delete: {
+        url: BASE + '/api/employees/:id',
+        method: 'DELETE',
+        request: trim({ header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }),
+        response: trim(empDelete.json),
+        notes: 'Removes the employee AND its login in one transaction. HARD delete, and deliberately narrow: if the login has recorded anything (expenses, shift closures, coin movements, void requests, price histories, service prices, loyalty settings) the server answers 409 and deletes nothing — a delete would null the audit trail, and the right action there is PATCH status INACTIVE, not a purge. So a 409 on this screen is expected behaviour, not a failure: show the operator the option to deactivate instead. Deleting an employee with no login is fine. Foreign-branch employee is 404, never 403. Guarded by canDelete on the employees menu, which ADMIN_CABANG holds.',
       },
 
       users: {
@@ -369,10 +462,10 @@ function screen(url, method, request, response, opts) {
         // Trimmed even though it is a REQUEST: the replayed body carries the
         // fixture's real email, and this document is git-tracked.
         request: trim(
-          usersDoorRequest || { header: { Authorization: 'Bearer <token>' }, body: { email: '<email>', roleId: 4, employeeId: 1 } }
+          usersDoorRequest || { header: { Authorization: 'Bearer <token>' }, body: { username: '<username>', roleId: 4, employeeId: 1 } }
         ),
         response: trim(usersDoor.json),
-        notes: 'THE EMPLOYEE IS AUTHORITATIVE FOR name AND phone when employeeId is supplied. Omit both and they are INHERITED from the payroll row (this example does exactly that); send the employee exact values and they are accepted; send a DIFFERENT value and the request is a 400 naming both values — a silent override would hide a client bug (a stale list, a wrong row in the picker). Consequence: name is OPTIONAL in the body only because of this door — with NO employeeId a missing name is still a 400 "name is required when employeeId is not supplied". branchId is also inherited from the employee (an explicit disagreeing branchId is 400); an ALL-scope caller may pass branchId: null to create a central-office account instead. email is unique (409). password is optional: omitted -> the server generates one and returns it as temporaryPassword EXACTLY ONCE on the 201 (show it to the operator; it is never returned again), supplied -> it is not echoed. employeeId must exist inside the caller effective branch (404, never 403) and must not already own a login (409). Response data is { user, temporaryPassword? }.',
+        notes: 'THE EMPLOYEE IS AUTHORITATIVE FOR name AND phone when employeeId is supplied. Omit both and they are INHERITED from the payroll row (this example does exactly that); send the employee exact values and they are accepted; send a DIFFERENT value and the request is a 400 naming both values — a silent override would hide a client bug (a stale list, a wrong row in the picker). Consequence: name is OPTIONAL in the body only because of this door — with NO employeeId a missing name is still a 400 "name is required when employeeId is not supplied". branchId is also inherited from the employee (an explicit disagreeing branchId is 400); an ALL-scope caller may pass branchId: null to create a central-office account instead. username is REQUIRED and unique (409); it is the login identity, 3-32 chars lowercase a-z 0-9 . _ -, and it is what the Android login screen sends. email is OPTIONAL and may be null — a staff account does not need one. password is optional: omitted -> the server generates one and returns it as temporaryPassword EXACTLY ONCE on the 201 (show it to the operator; it is never returned again), supplied -> it is not echoed. employeeId must exist inside the caller effective branch (404, never 403) and must not already own a login (409). Response data is { user, temporaryPassword? }.',
       },
 
       branches: screen('/api/branches', 'GET', { header: { Authorization: 'Bearer <token>' } }, branches.json),

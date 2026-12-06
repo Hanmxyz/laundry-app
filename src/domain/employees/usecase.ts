@@ -9,7 +9,9 @@
  *   * a phone, when given, is normalised to canonical 08xx before it is stored;
  *   * `joinedAt`, when given, may not be in the future;
  *   * a row outside the caller's scope is a 404 (never a 403);
- *   * there is no delete — retirement is a status flip;
+ *   * DELETE is allowed only while the linked login has NO history; otherwise the
+ *     person is retired with a status flip, because a delete would null out the
+ *     audit rows that name them;
  *   * an OPTIONAL `account` block provisions a login in the same transaction,
  *     and a BRANCH-scoped caller may never attach a super role to it.
  */
@@ -17,6 +19,13 @@ import { AppError, ConflictError, ForbiddenError, NotFoundError, ValidationError
 import { PaginationParams } from '../../utils/pagination';
 import { normalizeIndonesianPhone } from '../shared/phone';
 import { requireWriteBranchId, WriteScope } from '../shared/tenant';
+import { normalizeUsernameOrThrow } from '../shared/username';
+import { CallerScope } from '../users/entity';
+import {
+  ResetPasswordCommand,
+  ResetPasswordResult,
+  ResetPasswordUsecase,
+} from '../users/usecase';
 import {
   CreateEmployeeInput,
   CreateEmployeeWithAccountResult,
@@ -175,7 +184,7 @@ export class CreateEmployeeUsecase {
     return this.repository.createWithAccount({
       ...employee,
       account: {
-        email: payload.account.email.trim().toLowerCase(),
+        username: normalizeUsernameOrThrow(payload.account.username),
         password: payload.account.password,
         roleId: role.id,
       },
@@ -229,5 +238,75 @@ export class SetEmployeeStatusUsecase {
     if (!existing) throw new NotFoundError('Employee');
 
     return this.repository.setStatus(id, status);
+  }
+}
+
+/**
+ * DELETE /api/employees/:id — remove a person who never worked here.
+ *
+ * The distinction this class exists to enforce: an employee with HISTORY is
+ * never deleted, because every audit row that names their login is
+ * `ON DELETE SET NULL` — the delete would succeed and quietly erase who took
+ * the money. Such a person is retired with `PATCH .../status` instead, and the
+ * 409 message says so.
+ *
+ * Order matters: the scoped lookup answers "does this row exist for me" (404 for
+ * another branch, never 403), then the history probe answers "may it be
+ * deleted" (409).
+ */
+export class DeleteEmployeeUsecase {
+  constructor(private readonly repository: EmployeeRepository) {}
+
+  async execute(id: number, scope: WriteScope): Promise<void> {
+    const branchId = requireWriteBranchId(scope, 'deleting an employee');
+
+    const existing = await this.repository.findByIdScoped(id, { branchId });
+    if (!existing) throw new NotFoundError('Employee');
+
+    if (existing.accountId !== null) {
+      const history = await this.repository.countAccountHistory(existing.accountId);
+      if (history > 0) {
+        throw new ConflictError(
+          'This employee has transaction history (shifts, expenses or coin movements) and cannot be deleted. ' +
+            'Set the status to INACTIVE instead — the record stays auditable.'
+        );
+      }
+    }
+
+    await this.repository.deleteWithAccount(id);
+  }
+}
+
+/**
+ * PUT /api/employees/:id/password — administrative reset for the linked login.
+ *
+ * Deliberately expressed in EMPLOYEE ids: the owner's screen knows the payroll
+ * row, not `users.id`, and making them discover the account id first is the kind
+ * of step that ends with a reset applied to the wrong person. The actual work is
+ * delegated to `ResetPasswordUsecase`, so the branch guard, the super guard and
+ * the token-version bump cannot drift between the two entry points.
+ */
+export class ResetEmployeePasswordUsecase {
+  constructor(
+    private readonly repository: EmployeeRepository,
+    private readonly resetPassword: ResetPasswordUsecase
+  ) {}
+
+  async execute(
+    id: number,
+    command: ResetPasswordCommand,
+    scope: WriteScope,
+    caller: CallerScope
+  ): Promise<ResetPasswordResult> {
+    const branchId = requireWriteBranchId(scope, 'resetting an employee password');
+
+    const existing = await this.repository.findByIdScoped(id, { branchId });
+    if (!existing) throw new NotFoundError('Employee');
+
+    if (existing.accountId === null) {
+      throw new NotFoundError('Employee login account');
+    }
+
+    return this.resetPassword.execute(existing.accountId, command, caller);
   }
 }

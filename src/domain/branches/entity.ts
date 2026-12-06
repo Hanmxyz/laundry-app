@@ -61,6 +61,11 @@ export interface UpdateBranchInput {
 export interface ProvisionBranchAdminInput {
   name: string;
   email: string;
+  /**
+   * Login identity for the branch admin. Omitted -> derived from the email's
+   * local part, which is what the central office already types.
+   */
+  username?: string;
   phone?: string | null;
   /** Omitted -> the server generates a temporary password and returns it once. */
   password?: string;
@@ -75,7 +80,8 @@ export interface CreateBranchWithAdminInput {
 export interface ProvisionedAdminRecord {
   id: number;
   name: string;
-  email: string;
+  username: string | null;
+  email: string | null;
   branchId: number | null;
   roleId: number | null;
   status: string;

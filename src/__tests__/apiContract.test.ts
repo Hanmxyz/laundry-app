@@ -13,6 +13,9 @@
  *      ever showed.
  *   2. Redaction matched the KEY `email` exactly, so `accountEmail` carried real
  *      fixture addresses into a public repository.
+ *   3. The employee screen shipped with only a create and a status flip in the
+ *      contract, while the server had grown DELETE and a password reset — a
+ *      client written from this file would have had no delete and no reset.
  *
  * These assertions read the committed artifact, not the generator: they cannot
  * tell you the generator is correct, only that the file it produced is safe to
@@ -109,6 +112,66 @@ describe('docs/apicontractMobile.json', () => {
     expect(Number(voided.qris)).toBe(0);
     expect(Number(voided.bb)).toBe(0);
     expect(Object.keys(voided.quantities as object).length).toBeGreaterThan(0);
+  });
+
+  it('documents login by username, with email as the legacy fallback', () => {
+    // The Android login screen sends ONE identifier. If the contract still shows
+    // `email` as the primary field, a client will keep sending an address for
+    // accounts that no longer have one.
+    expect(contract.login.request.body.username).toBe('<username>');
+    expect(contract.login.request.body.password).toBe('<password>');
+    expect(contract.login.notes).toContain('email');
+    expect(contract.login.response.data.user).toHaveProperty('username');
+  });
+
+  it('redacts fixture usernames instead of leaking them', () => {
+    // The generator mints a fresh `contractuser<stamp>` on every run. Redaction
+    // is what keeps this document stable across regenerations.
+    expect(raw).not.toMatch(/contract(?:user|kasir)[a-z0-9]{6,}/);
+  });
+
+  it('documents the account username on the employee list, null included', () => {
+    const rows: Array<Record<string, unknown>> = contract.pegawai.response.data;
+
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(row).toHaveProperty('accountUsername');
+
+    const linked = rows.find((row) => row.hasAccount === true)!;
+    const unlinked = rows.find((row) => row.hasAccount === false)!;
+
+    expect(linked.accountUsername).toBe('<username>');
+    expect(unlinked.accountUsername).toBeNull();
+  });
+
+  it('documents the account block as username-only', () => {
+    const account = contract.pegawai_create_with_account.request.body.account;
+
+    expect(account).toHaveProperty('username');
+    expect(account.username).toBe('<username>');
+    // The block is strict: an `email` key is a 400, so it must not appear in the
+    // request example at all.
+    expect(account).not.toHaveProperty('email');
+  });
+
+  it('documents the three lifecycle routes with replayed bodies', () => {
+    const status = contract.pegawai_status;
+    const reset = contract.pegawai_reset_password;
+    const del = contract.pegawai_delete;
+
+    expect(status.url).toContain('/api/employees/:id/status');
+    expect(status.method).toBe('PATCH');
+    expect(status.request.body.status).toBe('INACTIVE');
+    expect(status.response.data.status).toBe('INACTIVE');
+
+    expect(reset.url).toContain('/api/employees/:id/password');
+    expect(reset.method).toBe('PUT');
+    expect(reset.response.data.temporaryPassword).toBe('<temporary-password>');
+
+    expect(del.url).toContain('/api/employees/:id');
+    expect(del.method).toBe('DELETE');
+    // Replayed, so it proves the route answered rather than describing it.
+    expect(del.response.success).toBe(true);
+    expect(typeof del.response.data.id).toBe('number');
   });
 
   it('points the report screens at real routes', () => {

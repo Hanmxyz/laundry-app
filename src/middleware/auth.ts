@@ -27,7 +27,10 @@ import { prisma } from '../config/database';
 export interface SessionUser {
   id: number;
   name: string;
-  email: string;
+  /** Login identity; NULL on rows that predate the username migration. */
+  username: string | null;
+  /** Optional — a counter-provisioned cashier has no address. */
+  email: string | null;
   /** NULL = central office (no branch). */
   branchId: number | null;
   roleId: number | null;
@@ -101,6 +104,7 @@ export const authenticate = async (
       select: {
         id: true,
         name: true,
+        username: true,
         email: true,
         branchId: true,
         roleId: true,
@@ -125,6 +129,7 @@ export const authenticate = async (
     req.user = {
       id: user.id,
       name: user.name,
+      username: user.username,
       email: user.email,
       branchId: user.branchId,
       roleId: user.roleId,

@@ -7,9 +7,27 @@
  * the value through so the usecase can answer with a 403 instead of a 400.
  */
 import { z } from 'zod';
+import { USERNAME_MAX, USERNAME_MIN, USERNAME_RULE } from '../shared/username';
 
 const userName = z.string().trim().min(1, 'Name is required').max(120);
-const userEmail = z.string().trim().email('A valid email address is required').max(190);
+/**
+ * Optional from the username migration onward: a staff account is addressed by
+ * `username`. When an address IS given it must still be a real one, because the
+ * column is nullable, not unvalidated.
+ */
+const userEmail = z
+  .string()
+  .trim()
+  .max(190)
+  .email('A valid email address is required')
+  .nullable()
+  .optional();
+const userUsername = z
+  .string()
+  .trim()
+  .min(USERNAME_MIN, USERNAME_RULE)
+  .max(USERNAME_MAX, USERNAME_RULE)
+  .regex(/^[a-z0-9](?:[a-z0-9._-]{1,30}[a-z0-9])$/i, USERNAME_RULE);
 const userPhone = z.string().trim().max(32).optional();
 const userPassword = z.string().min(8, 'Password must be at least 8 characters').max(72);
 
@@ -24,6 +42,8 @@ export const createUserSchema = z.object({
    * every other validation error into the same message.
    */
   name: userName.optional(),
+  /** The login identity. Required unless `employeeId` supplies an account. */
+  username: userUsername.optional(),
   email: userEmail,
   password: userPassword.optional(),
   phone: userPhone,

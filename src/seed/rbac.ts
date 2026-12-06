@@ -102,12 +102,15 @@ export const RBAC_MATRIX: readonly RoleGrantMatrix[] = [
     role: 'ADMIN_CABANG',
     grants: readAllWithWrites({
       users: { canCreate: true, canUpdate: true },
-      // No canDelete anywhere in this matrix. Removing a master row that a
+      // No canDelete anywhere else in this matrix: removing a master row that a
       // transaction already points at destroys the audit trail, so the write
-      // side always deactivates (status -> INACTIVE) instead of deleting.
-      // The branch admin manages its own payroll. No canDelete anywhere —
-      // deactivation (status -> INACTIVE) keeps the audit trail intact.
-      employees: { canCreate: true, canUpdate: true },
+      // side deactivates (status -> INACTIVE) instead of deleting.
+      //
+      // `employees` is the ONE exception, and only because the row itself has
+      // no dependents: the audit trail hangs off the LOGIN, not the payroll row.
+      // The usecase still refuses (409) the moment that login recorded anything,
+      // so this grant can only ever remove a person who never worked a shift.
+      employees: { canCreate: true, canUpdate: true, canDelete: true },
       // Branch-owned services: the branch may create/update its OWN private
       // service rows (branch_id = its branch). The router enforces the
       // ownership server-side — a GLOBAL row is still central-office-only,

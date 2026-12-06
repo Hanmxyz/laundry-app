@@ -42,12 +42,20 @@ const FILTERABLE_STATUSES = new Set(['ACTIVE', 'INACTIVE', 'PENDING']);
 // ────────────────────────────────────────────────────────────────────────────
 
 /** An employee row as MySQL returns it: the record WITHOUT the derived fields. */
-type EmployeeRow = Omit<EmployeeRecord, 'hasAccount' | 'accountId' | 'accountEmail'>;
+type EmployeeRow = Omit<
+  EmployeeRecord,
+  'hasAccount' | 'accountId' | 'accountUsername' | 'accountEmail'
+>;
 
-/** The only columns the link needs; `id` and `email` are all a client acts on. */
+/**
+ * The only columns the link needs. `username` is the identity the operator
+ * hands to the cashier; `email` stays because a legacy account has one and the
+ * Android screen already renders it.
+ */
 interface AccountLink {
   id: number;
-  email: string;
+  username: string | null;
+  email: string | null;
 }
 
 /**
@@ -60,6 +68,7 @@ function withAccountLink(row: EmployeeRow, account: AccountLink | null | undefin
     ...row,
     hasAccount: account != null,
     accountId: account?.id ?? null,
+    accountUsername: account?.username ?? null,
     accountEmail: account?.email ?? null,
   };
 }
@@ -76,13 +85,19 @@ async function withAccountLinks(rows: EmployeeRow[]): Promise<EmployeeRecord[]> 
 
   const links = await prisma.user.findMany({
     where: { employeeId: { in: rows.map((row) => row.id) } },
-    select: { id: true, employeeId: true, email: true },
+    select: { id: true, employeeId: true, username: true, email: true },
   });
 
   // `employeeId` is UNIQUE, so a Map cannot lose a row to a duplicate key.
   const byEmployee = new Map<number, AccountLink>();
   for (const link of links) {
-    if (link.employeeId !== null) byEmployee.set(link.employeeId, { id: link.id, email: link.email });
+    if (link.employeeId !== null) {
+      byEmployee.set(link.employeeId, {
+        id: link.id,
+        username: link.username,
+        email: link.email,
+      });
+    }
   }
 
   return rows.map((row) => withAccountLink(row, byEmployee.get(row.id)));
@@ -92,7 +107,7 @@ async function withAccountLinks(rows: EmployeeRow[]): Promise<EmployeeRecord[]> 
 async function withAccountLinkById(row: EmployeeRow): Promise<EmployeeRecord> {
   const account = await prisma.user.findUnique({
     where: { employeeId: row.id },
-    select: { id: true, email: true },
+    select: { id: true, username: true, email: true },
   });
   return withAccountLink(row, account);
 }
@@ -119,6 +134,11 @@ function translateUniqueViolation(err: unknown): never {
     // column instead of the table name.
     if (/employee_id/.test(index)) {
       throw new ConflictError('That employee already has a login account');
+    }
+    // `username` is matched BEFORE `email`: it is the identity this endpoint
+    // creates, so it is the collision an operator is far more likely to hit.
+    if (/username/.test(index)) {
+      throw new ConflictError('That username is already taken');
     }
     if (/email/.test(index)) {
       throw new ConflictError('A user with that email address already exists');
@@ -228,9 +248,78 @@ export class PrismaEmployeeRepository implements EmployeeRepository {
     }
   }
 
+  /**
+   * Retirement carries the login with it — see the interface note.
+   *
+   * Both rows move inside ONE transaction so there is no window in which the
+   * payroll row says INACTIVE while the account still authenticates. On
+   * deactivation `token_version` is incremented, which is what actually kills
+   * the access tokens already on the cashier's phone: `authenticate` compares
+   * the claim against the column on every request.
+   */
   async setStatus(id: number, status: EmployeeStatus): Promise<EmployeeRecord> {
-    const row = await prisma.employee.update({ where: { id }, data: { status } });
+    const row = await prisma.$transaction(async (tx) => {
+      const employee = await tx.employee.update({ where: { id }, data: { status } });
+
+      const linked = await tx.user.findUnique({
+        where: { employeeId: id },
+        select: { id: true },
+      });
+
+      if (linked) {
+        await tx.user.update({
+          where: { id: linked.id },
+          data:
+            status === 'ACTIVE'
+              ? { status: 'ACTIVE' }
+              : { status: 'INACTIVE', tokenVersion: { increment: 1 } },
+        });
+      }
+
+      return employee;
+    });
+
     return withAccountLinkById(row as EmployeeRow);
+  }
+
+  /**
+   * Delete the payroll row and its login together.
+   *
+   * The login goes FIRST: `users.employee_id` carries no foreign key, so the
+   * order is not enforced — but if the second statement fails, an orphan LOGIN
+   * is far more visible (and more dangerous) than an orphan payroll row, and the
+   * caller has already proved there is no history pointing at it.
+   */
+  async deleteWithAccount(id: number): Promise<void> {
+    await prisma.$transaction(async (tx) => {
+      await tx.user.deleteMany({ where: { employeeId: id } });
+      await tx.employee.delete({ where: { id } });
+    });
+  }
+
+  /**
+   * Count the audit rows that reference this login.
+   *
+   * Every FK here is `ON DELETE SET NULL`, so a delete would NOT fail — it would
+   * silently erase who recorded an expense or closed a shift. That is why this
+   * is a count across all eight relations rather than a "try the delete and see"
+   * probe.
+   */
+  async countAccountHistory(accountId: number): Promise<number> {
+    const [expenses, closures, coins, voidRequests, prices, servicePrices, loyalty] =
+      await Promise.all([
+        prisma.expense.count({ where: { recordedBy: accountId } }),
+        prisma.shiftClosure.count({ where: { closedBy: accountId } }),
+        prisma.coinMovement.count({ where: { actorId: accountId } }),
+        prisma.voidRequest.count({
+          where: { OR: [{ requestedBy: accountId }, { decidedBy: accountId }] },
+        }),
+        prisma.priceHistory.count({ where: { changedBy: accountId } }),
+        prisma.branchServicePrice.count({ where: { updatedBy: accountId } }),
+        prisma.loyaltySettings.count({ where: { updatedBy: accountId } }),
+      ]);
+
+    return expenses + closures + coins + voidRequests + prices + servicePrices + loyalty;
   }
 
   async existsByCode(branchId: number, code: string, exceptId?: number): Promise<boolean> {
@@ -270,7 +359,7 @@ export class PrismaEmployeeRepository implements EmployeeRepository {
    *      place: the return value, which only the 201 response reads. It is never
    *      stored in plaintext and never logged;
    *   3. any throw inside the callback aborts the transaction, so a duplicate
-   *      email (or phone, or employee link) leaves NO employee row behind. That
+   *      username (or phone, or employee link) leaves NO employee row behind. That
    *      is the whole reason both inserts share a transaction instead of being
    *      two calls from the usecase;
    *   4. the account row copies name/phone/branch from the employee rather than
@@ -306,7 +395,11 @@ export class PrismaEmployeeRepository implements EmployeeRepository {
         const account = await tx.user.create({
           data: {
             name: employee.name,
-            email: input.account.email,
+            username: input.account.username,
+            // Deliberately NULL: a counter-provisioned account is identified by
+            // its username, and inventing an address here would be a lie that
+            // later reads as a real mailbox.
+            email: null,
             // `users.phone` is UNIQUE and nullable. Copying the payroll phone is
             // intentional (one person, one number) — a collision surfaces as a
             // 409 naming the phone, which is a real duplicate-person signal.
@@ -323,6 +416,7 @@ export class PrismaEmployeeRepository implements EmployeeRepository {
         return {
           employee: withAccountLink(employee as EmployeeRow, {
             id: account.id,
+            username: account.username,
             email: account.email,
           }),
           account: mapUser(account),

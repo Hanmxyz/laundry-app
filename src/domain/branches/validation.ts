@@ -56,6 +56,8 @@ export const branchStatusSchema = z.object({
 export const branchAdminSchema = z.object({
   name: z.string().trim().min(1, 'Admin name is required').max(120),
   email: z.string().trim().email('A valid email address is required'),
+  /** Omitted -> derived from the email local part. */
+  username: z.string().trim().optional(),
   phone: z.string().trim().max(32).optional(),
   password: z.string().min(8, 'Password must be at least 8 characters').max(72).optional(),
 });

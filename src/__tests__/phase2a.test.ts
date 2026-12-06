@@ -20,6 +20,8 @@ const PASSWORD = 'Phase2A!Passw0rd';
 const ROTATED_PASSWORD = 'Phase2A!Rotated9';
 
 const email = (label: string) => `p2.${label}.${RUN}@test.local`;
+/** The login identity. Derived from the same label so a fixture is easy to trace. */
+const uname = (label: string) => `p2${label}${RUN}`.toLowerCase();
 const code = (label: string) => `BR-P2-${label}-${RUNU}`;
 
 interface Fixtures {
@@ -327,6 +329,7 @@ describe('POST /api/users', () => {
       .set('Authorization', `Bearer ${token}`)
       .send({
         name: 'Cross Tenant Kasir',
+        username: uname('crossbranch'),
         email: email('crossbranch'),
         roleId: fx.roleKasir,
         branchId: fx.branchB,
@@ -344,6 +347,7 @@ describe('POST /api/users', () => {
       .set('Authorization', `Bearer ${token}`)
       .send({
         name: 'Central Account Attempt',
+        username: uname('central'),
         email: email('central'),
         roleId: fx.roleKasir,
         branchId: null,
@@ -361,6 +365,7 @@ describe('POST /api/users', () => {
       .set('Authorization', `Bearer ${token}`)
       .send({
         name: 'Escalation Attempt',
+        username: uname('escalate'),
         email: email('escalate'),
         roleId: fx.roleSuper,
         branchId: fx.branchA,
@@ -379,6 +384,7 @@ describe('POST /api/users', () => {
       .set('Authorization', `Bearer ${token}`)
       .send({
         name: 'Own Branch Kasir',
+        username: uname('kasirA'),
         email: email('kasirA'),
         roleId: fx.roleKasir,
         branchId: fx.branchA,
@@ -401,6 +407,25 @@ describe('POST /api/users', () => {
     state.kasirPassword = temporaryPassword;
   }, 30_000);
 
+  it('returns 409 for a duplicate username', async () => {
+    const token = await loginToken(email('adminA'), PASSWORD);
+
+    const res = await request(app)
+      .post('/api/users')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        name: 'Duplicate Username',
+        username: uname('kasirA'),
+        email: email('kasirAdup'),
+        roleId: fx.roleKasir,
+        branchId: fx.branchA,
+      });
+
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toContain('Username');
+    expect(await prisma.user.count({ where: { email: email('kasirAdup') } })).toBe(0);
+  }, 30_000);
+
   it('returns 409 for a duplicate email', async () => {
     const token = await loginToken(email('adminA'), PASSWORD);
 
@@ -409,12 +434,14 @@ describe('POST /api/users', () => {
       .set('Authorization', `Bearer ${token}`)
       .send({
         name: 'Duplicate Email',
+        username: uname('kasirAdup'),
         email: email('kasirA'),
         roleId: fx.roleKasir,
         branchId: fx.branchA,
       });
 
     expect(res.status).toBe(409);
+    expect(res.body.error.message).toContain('Email');
     expect(await prisma.user.count({ where: { email: email('kasirA') } })).toBe(1);
   }, 30_000);
 });

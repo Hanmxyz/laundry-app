@@ -25,7 +25,10 @@ export interface UserRecord {
   branchId: number | null;
   employeeId: number | null;
   name: string;
-  email: string;
+  /** Login identity. NULL only on rows that predate the username migration. */
+  username: string | null;
+  /** Optional — a counter-provisioned cashier has no address. */
+  email: string | null;
   phone: string | null;
   status: string;
   roleId: number | null;
@@ -45,10 +48,18 @@ export interface UserRecord {
  * ON TOP of the injected scope, silently overriding it — the exact cross-tenant
  * read this whole design exists to prevent.
  */
-export const USER_FILTER_FIELDS = ['name', 'email', 'status', 'roleId'] as const;
+export const USER_FILTER_FIELDS = ['name', 'username', 'email', 'status', 'roleId'] as const;
 
 /** Sort keys accepted on GET /api/users; anything else falls back to `id`. */
-export const USER_SORT_FIELDS = ['id', 'name', 'email', 'status', 'createdAt', 'updatedAt'] as const;
+export const USER_SORT_FIELDS = [
+  'id',
+  'name',
+  'username',
+  'email',
+  'status',
+  'createdAt',
+  'updatedAt',
+] as const;
 
 export interface UserListParams extends PaginationParams {}
 
@@ -83,7 +94,10 @@ export interface CallerScope {
 /** Row written by the repository. `password` is ALREADY a bcrypt hash here. */
 export interface CreateUserInput {
   name: string;
-  email: string;
+  /** The login identity; the usecase normalises it before it reaches here. */
+  username: string;
+  /** Optional. Never synthesised from the username — a fake address is a lie. */
+  email: string | null;
   password: string;
   phone?: string | null;
   roleId: number;

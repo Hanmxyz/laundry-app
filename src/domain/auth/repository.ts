@@ -8,6 +8,8 @@ export interface AuthRepository {
   /** Full row including the password hash and refresh token. */
   findUserByEmail(email: string): Promise<UserWithSecret | null>;
   /** Full row including the password hash and refresh token. */
+  findUserByUsername(username: string): Promise<UserWithSecret | null>;
+  /** Full row including the password hash and refresh token. */
   findUserById(id: number): Promise<UserWithSecret | null>;
   saveRefreshToken(userId: number, token: string): Promise<void>;
   /**

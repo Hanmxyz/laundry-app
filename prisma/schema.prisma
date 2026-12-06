@@ -144,7 +144,11 @@ model User {
   branchId     Int?     @map("branch_id") // NULL = central office (no branch)
   employeeId   Int?     @unique @map("employee_id")
   name         String   @map("name")
-  email        String   @unique @map("email")
+  /// Login identity. NULL only on rows that predate the username migration.
+  username     String?  @unique @map("username")
+  /// Optional from the username migration onward: a laundry owner should never
+  /// have to invent an address for a cashier.
+  email        String?  @unique @map("email")
   phone        String?  @unique @map("phone")
   password     String   @map("password")
   status       Status   @default(ACTIVE) @map("status")

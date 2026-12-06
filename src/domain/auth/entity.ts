@@ -26,7 +26,10 @@ export type ScopeType = 'ALL' | 'BRANCH';
 export interface AuthUser {
   id: number;
   name: string;
-  email: string;
+  /** Login identity. NULL on rows that predate the username migration. */
+  username: string | null;
+  /** Optional: a cashier provisioned at the counter has no address. */
+  email: string | null;
   branchId: number | null;
   branch: BranchOption | null;
   roleId: number | null;
@@ -44,7 +47,9 @@ export interface UserWithSecret extends AuthUser {
 }
 
 export interface LoginRequest {
-  email: string;
+  /** At least one of the two identities is required; `username` wins when both are sent. */
+  username?: string;
+  email?: string;
   password: string;
 }
 

@@ -22,16 +22,26 @@ import {
 
 /**
  * The ONE message used for every rejected credential. It must not vary with
- * whether the email exists, whether the password matched, or whether the row is
- * inactive — otherwise the login endpoint becomes an account-enumeration oracle.
+ * whether the identifier exists, whether the password matched, or whether the
+ * row is inactive — otherwise the login endpoint becomes an
+ * account-enumeration oracle.
+ *
+ * It names BOTH identities on purpose: a cashier logs in with a username and
+ * would read "invalid email" as a bug in the app.
  */
-const INVALID_CREDENTIALS = 'Invalid email or password';
+const INVALID_CREDENTIALS = 'Invalid username/email or password';
 
 export class AuthUsecase {
   constructor(private readonly repo: AuthRepository) {}
 
   async login(input: LoginRequest): Promise<LoginResult> {
-    const user = await this.repo.findUserByEmail(input.email);
+    // `username` wins when both are sent: it is the identity this API creates,
+    // and a client that fills both fields is asking to be taken at its newest
+    // word. Resolution happens here, not in the repository, so the branch is
+    // visible to whoever reads the login flow.
+    const user = input.username
+      ? await this.repo.findUserByUsername(input.username.trim().toLowerCase())
+      : await this.repo.findUserByEmail((input.email as string).trim().toLowerCase());
     if (!user) throw new UnauthorizedError(INVALID_CREDENTIALS);
 
     const passwordMatches = await bcrypt.compare(input.password, user.password);
@@ -133,6 +143,7 @@ export class AuthUsecase {
     return {
       id: user.id,
       name: user.name,
+      username: user.username,
       email: user.email,
       branchId: user.branchId,
       branch: user.branch,

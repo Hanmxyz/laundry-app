@@ -11,6 +11,7 @@
  */
 import { z } from 'zod';
 import { normalizeIndonesianPhone, PHONE_MAX_DIGITS, PHONE_MIN_DIGITS } from '../shared/phone';
+import { USERNAME_MAX, USERNAME_MIN, USERNAME_RULE } from '../shared/username';
 
 const employeeCode = z
   .string()
@@ -71,11 +72,28 @@ const forbiddenBranchId = z
  * have to hardcode a role id that may differ per installation.
  */
 const employeeAccount = z.object({
-  email: z.string().trim().email('A valid email address is required').max(190),
+  /**
+   * The login identity. `email` is deliberately ABSENT: the account is created
+   * with a username only, and accepting an email here would let one account be
+   * addressed two ways — the exact ambiguity `users.username` exists to remove.
+   * A client that still sends `email` gets a 400 naming this field.
+   */
+  username: z
+    .string()
+    .trim()
+    .min(USERNAME_MIN, USERNAME_RULE)
+    .max(USERNAME_MAX, USERNAME_RULE)
+    .regex(/^[a-z0-9](?:[a-z0-9._-]{1,30}[a-z0-9])$/i, USERNAME_RULE),
   password: z.string().min(8, 'Password must be at least 8 characters').max(72).optional(),
   roleId: z.number().int().positive('roleId must be a positive integer').optional(),
   branchId: forbiddenBranchId,
-});
+  /**
+   * STRICT on purpose: `email` is not merely unused here, it is REFUSED. Zod
+   * strips unknown keys by default, and a silently dropped `email` would answer
+   * 201 while the client believes it stored an address — the account then has
+   * none, and the operator finds out at the login screen.
+   */
+}).strict();
 
 export const createEmployeeSchema = z.object({
   code: employeeCode,
@@ -103,11 +121,22 @@ export const updateEmployeeSchema = z
     message: 'At least one field must be supplied',
   });
 
-/** The ONLY retirement path — there is no DELETE route in this family. */
 export const employeeStatusSchema = z.object({
   status: z.enum(['ACTIVE', 'INACTIVE']),
+});
+
+/**
+ * PUT /api/employees/:id/password — administrative reset for the linked login.
+ *
+ * An empty body is legal and is the normal case: the server generates a
+ * temporary password and returns it exactly once. Supplying one means the
+ * operator already chose it, so nothing is echoed back.
+ */
+export const resetEmployeePasswordSchema = z.object({
+  password: z.string().min(8, 'Password must be at least 8 characters').max(72).optional(),
 });
 
 export type CreateEmployeePayload = z.infer<typeof createEmployeeSchema>;
 export type UpdateEmployeePayload = z.infer<typeof updateEmployeeSchema>;
 export type EmployeeStatusPayload = z.infer<typeof employeeStatusSchema>;
+export type ResetEmployeePasswordPayload = z.infer<typeof resetEmployeePasswordSchema>;

@@ -10,6 +10,7 @@ import { AuthUser, BranchOption, RoleSummary, ScopeType, UserWithSecret } from '
 const USER_SELECT = {
   id: true,
   name: true,
+  username: true,
   email: true,
   branchId: true,
   roleId: true,
@@ -24,7 +25,8 @@ const USER_SELECT = {
 type SelectedUser = {
   id: number;
   name: string;
-  email: string;
+  username: string | null;
+  email: string | null;
   branchId: number | null;
   roleId: number | null;
   status: string;
@@ -38,6 +40,16 @@ type SelectedUser = {
 export class PrismaAuthRepository implements AuthRepository {
   async findUserByEmail(email: string): Promise<UserWithSecret | null> {
     const row = await prisma.user.findUnique({ where: { email }, select: USER_SELECT });
+    return row ? toUserWithSecret(row) : null;
+  }
+
+  /**
+   * The identity a cashier actually has. `username` is UNIQUE, so this is the
+   * same single-row lookup `findUserByEmail` performs — no scan, no fallback
+   * chain, and no chance of two accounts answering one identifier.
+   */
+  async findUserByUsername(username: string): Promise<UserWithSecret | null> {
+    const row = await prisma.user.findUnique({ where: { username }, select: USER_SELECT });
     return row ? toUserWithSecret(row) : null;
   }
 
@@ -91,6 +103,7 @@ function toUserWithSecret(row: SelectedUser): UserWithSecret {
   const user: AuthUser = {
     id: row.id,
     name: row.name,
+    username: row.username,
     email: row.email,
     branchId: row.branchId,
     branch: row.branch,

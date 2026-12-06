@@ -14,16 +14,22 @@
 import { Request, Response, NextFunction } from 'express';
 import {
   CreateEmployeeUsecase,
+  DeleteEmployeeUsecase,
   GetEmployeeUsecase,
   ListEmployeesUsecase,
+  ResetEmployeePasswordUsecase,
   SetEmployeeStatusUsecase,
   UpdateEmployeeUsecase,
 } from '../../domain/employees/usecase';
 import { employeeRepository } from '../../data/db/employeeRepository';
+import { userRepository } from '../../data/db/userRepository';
+import { ResetPasswordUsecase } from '../../domain/users/usecase';
+import type { CallerScope } from '../../domain/users/entity';
 import { EMPLOYEE_FILTER_FIELDS } from '../../domain/employees/entity';
 import type {
   CreateEmployeePayload,
   EmployeeStatusPayload,
+  ResetEmployeePasswordPayload,
   UpdateEmployeePayload,
 } from '../../domain/employees/validation';
 import { toWriteScope, WriteScope } from '../../domain/shared/tenant';
@@ -37,6 +43,11 @@ const getEmployeeUsecase = new GetEmployeeUsecase(employeeRepository);
 const createEmployeeUsecase = new CreateEmployeeUsecase(employeeRepository);
 const updateEmployeeUsecase = new UpdateEmployeeUsecase(employeeRepository);
 const setEmployeeStatusUsecase = new SetEmployeeStatusUsecase(employeeRepository);
+const deleteEmployeeUsecase = new DeleteEmployeeUsecase(employeeRepository);
+const resetEmployeePasswordUsecase = new ResetEmployeePasswordUsecase(
+  employeeRepository,
+  new ResetPasswordUsecase(userRepository)
+);
 
 /**
  * The branch a WRITE may target, taken from the SESSION only.
@@ -51,6 +62,23 @@ function writeScope(req: Request): WriteScope {
     { scopeType: req.user.scopeType, branchId: req.user.branchId },
     req.effectiveBranchId ?? null
   );
+}
+
+/**
+ * The caller as the USERS domain expects it, derived from the session.
+ *
+ * The employee password reset delegates to `ResetPasswordUsecase`, which guards
+ * branch scope and super-role escalation on this shape — building it from
+ * `req.user` (and never from the body) is what keeps that guard meaningful.
+ */
+function callerScope(req: Request): CallerScope {
+  if (!req.user) throw new UnauthorizedError();
+  return {
+    userId: req.user.id,
+    scopeType: req.user.scopeType,
+    branchId: req.user.branchId,
+    effectiveBranchId: req.effectiveBranchId ?? null,
+  };
 }
 
 export const listEmployees = async (
@@ -156,6 +184,62 @@ export const setEmployeeStatus = async (
     const { status } = req.body as EmployeeStatusPayload;
     const row = await setEmployeeStatusUsecase.execute(id, status, writeScope(req));
     return void successResponse(res, row, `Employee is now ${status}`);
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * PUT /api/employees/:id/password
+ *
+ * The temporary password is in THIS response and nowhere else: it is generated,
+ * hashed, and only the plaintext copy in the body remains. A later read can
+ * never reproduce it, which is why the message tells the operator to deliver it
+ * now.
+ */
+export const resetEmployeePassword = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const id = parseIdParam(req.params.id, 'employee id');
+    const command = (req.body ?? {}) as ResetEmployeePasswordPayload;
+
+    const result = await resetEmployeePasswordUsecase.execute(
+      id,
+      command,
+      writeScope(req),
+      callerScope(req)
+    );
+
+    return void successResponse(
+      res,
+      result,
+      result.temporaryPassword
+        ? 'Password reset. The temporary password is shown once — deliver it now.'
+        : 'Password reset'
+    );
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * DELETE /api/employees/:id — 200 with an explicit body.
+ *
+ * A 204 would leave the Android client parsing an empty response and guessing;
+ * the envelope is the same shape every other write returns.
+ */
+export const deleteEmployee = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const id = parseIdParam(req.params.id, 'employee id');
+    await deleteEmployeeUsecase.execute(id, writeScope(req));
+    return void successResponse(res, { id }, 'Employee deleted');
   } catch (err) {
     next(err);
   }

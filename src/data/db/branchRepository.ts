@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database';
-import { AppError, ConflictError } from '../../config/errors';
+import { AppError, ConflictError, ValidationError } from '../../config/errors';
+import { normalizeUsername } from '../../domain/shared/username';
 import { BranchRepository } from '../../domain/branches/repository';
 import {
   BRANCH_SORT_FIELDS,
@@ -27,6 +28,7 @@ const ADMIN_CABANG_ROLE = 'ADMIN_CABANG';
 const ADMIN_SELECT = {
   id: true,
   name: true,
+  username: true,
   email: true,
   branchId: true,
   roleId: true,
@@ -158,6 +160,17 @@ export class PrismaBranchRepository implements BranchRepository {
     if (!plainPassword) throw new AppError(500, 'A password could not be determined', 'PASSWORD_ERROR');
     const passwordHash = await hashPassword(plainPassword);
 
+    // The admin needs a LOGIN IDENTITY, not just an address. Deriving it from
+    // the email's local part means the central office keeps typing what it
+    // already types; an unusable local part is a 400 here rather than a NULL
+    // username that cannot sign in later.
+    const username = normalizeUsername(input.admin.username ?? input.admin.email.split('@')[0]);
+    if (username === null) {
+      throw new ValidationError(
+        'A valid admin username could not be derived from the email address. Send admin.username explicitly.'
+      );
+    }
+
     try {
       return await prisma.$transaction(async (tx) => {
         const role = await tx.role.findUnique({
@@ -188,6 +201,7 @@ export class PrismaBranchRepository implements BranchRepository {
         const admin = await tx.user.create({
           data: {
             name: input.admin.name,
+            username,
             email: input.admin.email,
             phone: input.admin.phone ?? null,
             password: passwordHash,
