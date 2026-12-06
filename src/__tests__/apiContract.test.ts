@@ -130,6 +130,21 @@ describe('docs/apicontractMobile.json', () => {
     expect(raw).not.toMatch(/contract(?:user|kasir)[a-z0-9]{6,}/);
   });
 
+  it('carries no fixture-generated id, timestamp or code', () => {
+    // Regeneration must be IDEMPOTENT. The generator mints a fresh employee code,
+    // phone and stamp on every run, and the server assigns a new id and
+    // createdAt/updatedAt to each fixture row. Before those values were
+    // stabilized at the document level, two runs of the SAME code against the
+    // SAME database produced a ~31-path diff — and a real contract change was
+    // invisible inside that churn. `trim` now rewrites them to placeholders, so
+    // none of the generated shapes may survive into the artifact.
+    expect(raw).not.toMatch(/EMP-(?:API|ACCT|NOACC)-[A-Z0-9]{5,}/);
+    expect(raw).not.toMatch(/081[23]\d{8}/);
+    // Every timestamp is the ONE placeholder. A live instant means the trim walk
+    // stopped stabilizing it, and the next regeneration will churn.
+    expect(raw).not.toMatch(/"(?:createdAt|updatedAt|printedAt)":\s*"(?!2026-01-01T00:00:00\.000Z)/);
+  });
+
   it('documents the account username on the employee list, null included', () => {
     const rows: Array<Record<string, unknown>> = contract.pegawai.response.data;
 
@@ -172,6 +187,43 @@ describe('docs/apicontractMobile.json', () => {
     // Replayed, so it proves the route answered rather than describing it.
     expect(del.response.success).toBe(true);
     expect(typeof del.response.data.id).toBe('number');
+  });
+
+  it('documents the self-service password door as a separate screen', () => {
+    // Two password doors, two screens. A client written from `pegawai_reset_password`
+    // alone would send an operator-only PUT from the cashier's profile page, which
+    // needs a menu grant the cashier does not have.
+    const change = contract.auth_change_password;
+
+    expect(change.url).toContain('/api/auth/change-password');
+    expect(change.method).toBe('POST');
+    // The caller is the session, so the body carries PROOF, not an id.
+    expect(change.request.body).toHaveProperty('currentPassword');
+    expect(change.request.body).toHaveProperty('newPassword');
+    expect(change.request.body).not.toHaveProperty('id');
+    // A fresh pair, redacted like every other JWT in this document.
+    expect(change.response.data.token).toBe('<jwt>');
+    expect(change.response.data.refreshToken).toBe('<jwt>');
+
+    // The two facts a client cannot guess: no permission needed, and the token
+    // it is holding dies the moment this returns.
+    expect(change.notes).toContain('NO MENU PERMISSION IS REQUIRED');
+    expect(change.notes).toMatch(/FRESH \{ token, refreshToken \}/);
+    expect(change.notes).toContain('token_version');
+
+    // And the reset screen must promise the username default, or an operator
+    // will read the returned value as an unguessable random string.
+    expect(contract.pegawai_reset_password.notes).toContain('IS THE ACCOUNT USERNAME');
+  });
+
+  it('documents the joinedAt window, not a "no future date" ceiling', () => {
+    // A hire date is a PLAN: a client that reads "cannot be in the future" will
+    // block the ordinary case of onboarding someone before their first shift.
+    const notes: string = contract.pegawai_create.notes;
+
+    expect(notes).toMatch(/2000-01-01/);
+    expect(notes).toMatch(/180 days/);
+    expect(notes).not.toContain('joinedAt cannot be in the future');
   });
 
   it('points the report screens at real routes', () => {

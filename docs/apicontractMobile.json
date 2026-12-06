@@ -110,6 +110,28 @@
         }
       }
     },
+    "auth_change_password": {
+      "url": "http://localhost:3100/api/auth/change-password",
+      "method": "POST",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>"
+        },
+        "body": {
+          "currentPassword": "<password>",
+          "newPassword": "<password>"
+        }
+      },
+      "response": {
+        "success": true,
+        "message": "Password changed successfully",
+        "data": {
+          "token": "<jwt>",
+          "refreshToken": "<jwt>"
+        }
+      },
+      "notes": "Body is { currentPassword, newPassword }. NO MENU PERMISSION IS REQUIRED — any logged-in account may change its OWN password; there is no id in the body, the account is taken from the session. newPassword is 8-72 characters (400 below 8, and 400 when it is IDENTICAL to currentPassword). A wrong currentPassword is 401 \"Current password is incorrect\" — named, not generic, because the caller already holds a valid session for this account. The response returns a FRESH { token, refreshToken } pair because token_version is bumped in the same write: the token this request arrived on is DEAD immediately (a following GET /api/auth/me with it answers 401) and every other device is signed out, so the client MUST replace its stored token with data.token. The refresh token is rotated too. Use this for the profile screen; use PUT /api/employees/:id/password only when an OPERATOR resets someone else."
+    },
     "roles": {
       "url": "http://localhost:3100/api/roles",
       "method": "GET",
@@ -143,36 +165,36 @@
         "success": true,
         "data": [
           {
-            "id": 521,
+            "id": 1,
             "branchId": 1,
-            "code": "EMP-NOACC-MXBZMVJU",
+            "code": "EMP-<code>",
             "name": "Ahmad Tanpa Akun",
             "phone": null,
             "address": null,
             "position": "Helper",
             "joinedAt": null,
             "status": "ACTIVE",
-            "createdAt": "2026-12-06T15:20:09.177Z",
-            "updatedAt": "2026-12-06T15:20:09.177Z",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-01T00:00:00.000Z",
             "hasAccount": false,
             "accountId": null,
             "accountUsername": null,
             "accountEmail": null
           },
           {
-            "id": 519,
+            "id": 1,
             "branchId": 1,
-            "code": "EMP-API-MXBZMVJU",
+            "code": "EMP-<code>",
             "name": "Karyawan Contoh Kontrak",
-            "phone": "081270409018",
+            "phone": "<phone>",
             "address": null,
             "position": "Kasir",
             "joinedAt": null,
             "status": "ACTIVE",
-            "createdAt": "2026-12-06T15:20:09.024Z",
-            "updatedAt": "2026-12-06T15:20:09.024Z",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-01T00:00:00.000Z",
             "hasAccount": true,
-            "accountId": 7178,
+            "accountId": 1,
             "accountUsername": "<username>",
             "accountEmail": "<email>"
           }
@@ -197,12 +219,12 @@
         "body": {
           "code": "EMP-010",
           "name": "Suki Junior",
-          "phone": "081277778888",
+          "phone": "<phone>",
           "position": "Operator",
           "joinedAt": "2026-01-01"
         }
       },
-      "notes": "Branch-scoped write: branchId comes from the session (a body branchId is 400 — forbiddenBranchId). ADMIN_CABANG holds canCreate/canUpdate/canDelete on this menu. code unique per branch; phone optional Indonesian-normalised; address/position optional; joinedAt cannot be in the future. WITHOUT the account block this is an employee record only — a person on the payroll who cannot log in. Response data is the bare employee row, byte-identical to what the same create returned before logins existed. Update: PUT /api/employees/:id (at least one field). Status: PATCH /api/employees/:id/status {status: ACTIVE|INACTIVE|PENDING}. Delete: DELETE /api/employees/:id — see pegawai_delete, it is refused once the login has history."
+      "notes": "Branch-scoped write: branchId comes from the session (a body branchId is 400 — forbiddenBranchId). ADMIN_CABANG holds canCreate/canUpdate/canDelete on this menu. code unique per branch; phone optional Indonesian-normalised; address/position optional; joinedAt must fall within [2000-01-01, today + 180 days] (UTC day precision): a hire date is a plan, so a future onboarding date is accepted, but an implausible one is a 400. WITHOUT the account block this is an employee record only — a person on the payroll who cannot log in. Response data is the bare employee row, byte-identical to what the same create returned before logins existed. Update: PUT /api/employees/:id (at least one field). Status: PATCH /api/employees/:id/status {status: ACTIVE|INACTIVE|PENDING}. Delete: DELETE /api/employees/:id — see pegawai_delete, it is refused once the login has history."
     },
     "pegawai_create_with_account": {
       "url": "http://localhost:3100/api/employees",
@@ -213,13 +235,13 @@
           "X-Branch-Id": 1
         },
         "body": {
-          "code": "EMP-ACCT-MXBZMVJU",
+          "code": "EMP-<code>",
           "name": "Rina Kasir Kontrak",
-          "phone": "081370409018",
+          "phone": "<phone>",
           "position": "Kasir",
           "account": {
             "username": "<username>",
-            "roleId": 4
+            "roleId": 1
           }
         }
       },
@@ -228,41 +250,41 @@
         "message": "Employee and login account created. T...",
         "data": {
           "employee": {
-            "id": 520,
+            "id": 1,
             "branchId": 1,
-            "code": "EMP-ACCT-MXBZMVJU",
+            "code": "EMP-<code>",
             "name": "Rina Kasir Kontrak",
-            "phone": "081370409018",
+            "phone": "<phone>",
             "address": null,
             "position": "Kasir",
             "joinedAt": null,
             "status": "ACTIVE",
-            "createdAt": "2026-12-06T15:20:09.165Z",
-            "updatedAt": "2026-12-06T15:20:09.165Z",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-01T00:00:00.000Z",
             "hasAccount": true,
-            "accountId": 7179,
+            "accountId": 1,
             "accountUsername": "<username>",
             "accountEmail": null
           },
           "account": {
-            "id": 7179,
+            "id": 1,
             "branchId": 1,
-            "employeeId": 520,
+            "employeeId": 1,
             "name": "Rina Kasir Kontrak",
             "username": "<username>",
             "email": null,
-            "phone": "081370409018",
+            "phone": "<phone>",
             "status": "ACTIVE",
-            "roleId": 4,
-            "createdAt": "2026-12-06T15:20:09.167Z",
-            "updatedAt": "2026-12-06T15:20:09.167Z",
+            "roleId": 1,
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-01T00:00:00.000Z",
             "branch": {
               "id": 1,
               "code": "BR-CENTRAL",
               "name": "Central Office"
             },
             "role": {
-              "id": 4,
+              "id": 1,
               "name": "KASIR",
               "isSuper": false,
               "scopeType": "BRANCH"
@@ -289,17 +311,17 @@
         "success": true,
         "message": "Employee is now INACTIVE",
         "data": {
-          "id": 521,
+          "id": 1,
           "branchId": 1,
-          "code": "EMP-NOACC-MXBZMVJU",
+          "code": "EMP-<code>",
           "name": "Ahmad Tanpa Akun",
           "phone": null,
           "address": null,
           "position": "Helper",
           "joinedAt": null,
           "status": "INACTIVE",
-          "createdAt": "2026-12-06T15:20:09.177Z",
-          "updatedAt": "2026-12-06T15:20:09.267Z",
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
           "hasAccount": false,
           "accountId": null,
           "accountUsername": null,
@@ -325,7 +347,7 @@
           "temporaryPassword": "<temporary-password>"
         }
       },
-      "notes": "Reset the login password of an employee, addressed by EMPLOYEE id — the owner holds employees.id, not users.id, which is why PUT /api/users/:id/password is the wrong door for this screen. Body is {} (or { password } to choose one). Empty body: the server generates a temporary password and returns it as data.temporaryPassword EXACTLY ONCE — show it on the result screen, it is never retrievable again. Supplied password: hashed, never echoed, and data.temporaryPassword is absent. Either way token_version is bumped, so every session issued before the reset is dead. 404 when the employee has no login at all — use POST /api/users with employeeId to create one first."
+      "notes": "Reset the login password of an employee, addressed by EMPLOYEE id — the owner holds employees.id, not users.id, which is why PUT /api/users/:id/password is the wrong door for this screen. Body is {} (or { password } to choose one). EMPTY BODY: the new password IS THE ACCOUNT USERNAME — the operator can simply tell the cashier \"your password is your username\", which is why this route no longer mints a random string. It is returned as data.temporaryPassword EXACTLY ONCE (show it on the result screen; it is never retrievable again) and equals the username shown on the employee row as accountUsername. A generated 24-character value is used ONLY for an account with no username (a row predating the username migration). Supplied password: hashed, never echoed, and data.temporaryPassword is absent. Either way token_version is bumped, so every session issued before the reset is dead. 404 when the employee has no login at all — use POST /api/users with employeeId to create one first. The cashier can then change it themselves via auth_change_password, which needs their current password and no menu permission."
     },
     "pegawai_delete": {
       "url": "http://localhost:3100/api/employees/:id",
@@ -340,7 +362,7 @@
         "success": true,
         "message": "Employee deleted",
         "data": {
-          "id": 521
+          "id": 1
         }
       },
       "notes": "Removes the employee AND its login in one transaction. HARD delete, and deliberately narrow: if the login has recorded anything (expenses, shift closures, coin movements, void requests, price histories, service prices, loyalty settings) the server answers 409 and deletes nothing — a delete would null the audit trail, and the right action there is PATCH status INACTIVE, not a purge. So a 409 on this screen is expected behaviour, not a failure: show the operator the option to deactivate instead. Deleting an employee with no login is fine. Foreign-branch employee is 404, never 403. Guarded by canDelete on the employees menu, which ADMIN_CABANG holds."
@@ -356,37 +378,12 @@
       },
       "response": {
         "success": true,
-        "data": [
-          {
-            "id": 7177,
-            "branchId": 1,
-            "employeeId": 517,
-            "name": "Rina Kasir Kontrak",
-            "username": "<username>",
-            "email": null,
-            "phone": "081370346037",
-            "status": "ACTIVE",
-            "roleId": 4,
-            "createdAt": "2026-12-06T15:19:06.209Z",
-            "updatedAt": "2026-12-06T15:19:06.309Z",
-            "branch": {
-              "id": 1,
-              "code": "BR-CENTRAL",
-              "name": "Central Office"
-            },
-            "role": {
-              "id": 4,
-              "name": "KASIR",
-              "isSuper": false,
-              "scopeType": "BRANCH"
-            }
-          }
-        ],
+        "data": [],
         "meta": {
           "page": 1,
           "limit": 10,
-          "total": 1,
-          "totalPages": 1
+          "total": 0,
+          "totalPages": 0
         }
       },
       "notes": "Staff login directory (accounts, not payroll rows — GET /api/employees is the payroll). employeeId is the link back to the employee row and is null for a standalone account; branchId is null for a central-office account. This is the screen that answers \"which employee already has a login\" from the account side, while the employee list answers it from the payroll side (hasAccount)."
@@ -401,8 +398,8 @@
         "body": {
           "username": "<username>",
           "email": "<email>",
-          "roleId": 4,
-          "employeeId": 519
+          "roleId": 1,
+          "employeeId": 1
         }
       },
       "response": {
@@ -410,24 +407,24 @@
         "message": "User created. Deliver the temporary p...",
         "data": {
           "user": {
-            "id": 7178,
+            "id": 1,
             "branchId": 1,
-            "employeeId": 519,
+            "employeeId": 1,
             "name": "Karyawan Contoh Kontrak",
             "username": "<username>",
             "email": "<email>",
-            "phone": "081270409018",
+            "phone": "<phone>",
             "status": "ACTIVE",
-            "roleId": 4,
-            "createdAt": "2026-12-06T15:20:09.095Z",
-            "updatedAt": "2026-12-06T15:20:09.095Z",
+            "roleId": 1,
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-01T00:00:00.000Z",
             "branch": {
               "id": 1,
               "code": "BR-CENTRAL",
               "name": "Central Office"
             },
             "role": {
-              "id": 4,
+              "id": 1,
               "name": "KASIR",
               "isSuper": false,
               "scopeType": "BRANCH"
@@ -459,8 +456,8 @@
             "status": "ACTIVE",
             "openTime": null,
             "closeTime": null,
-            "createdAt": "2026-11-23T08:55:32.371Z",
-            "updatedAt": "2026-12-06T15:13:55.359Z"
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-01T00:00:00.000Z"
           }
         ],
         "meta": {
@@ -483,13 +480,13 @@
         "success": true,
         "data": [
           {
-            "id": 2,
+            "id": 1,
             "code": "AKSESORIS",
             "name": "Aksesoris",
             "description": "Accessories and consumables sold at t...",
             "status": "ACTIVE",
-            "createdAt": "2026-11-26T07:03:24.874Z",
-            "updatedAt": "2026-12-06T15:13:55.403Z"
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-01T00:00:00.000Z"
           }
         ],
         "meta": {
@@ -516,8 +513,8 @@
             "code": "KG",
             "name": "Kilogram",
             "status": "ACTIVE",
-            "createdAt": "2026-11-26T07:03:24.852Z",
-            "updatedAt": "2026-12-06T15:13:55.381Z"
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-01T00:00:00.000Z"
           }
         ],
         "meta": {
@@ -540,7 +537,7 @@
         "success": true,
         "data": [
           {
-            "id": 5,
+            "id": 1,
             "code": "BEDCOVER",
             "name": "Bed Cover",
             "unitType": "ITEM",
@@ -554,8 +551,8 @@
             "durationMin": 0,
             "sortOrder": 0,
             "description": "Per piece",
-            "createdAt": "2026-11-26T07:03:24.908Z",
-            "updatedAt": "2026-12-06T15:13:55.443Z"
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-01T00:00:00.000Z"
           }
         ],
         "meta": {
@@ -613,7 +610,7 @@
         "message": "Resolved prices fetched",
         "data": [
           {
-            "serviceId": 5,
+            "serviceId": 1,
             "code": "BEDCOVER",
             "name": "Bed Cover",
             "unitType": "ITEM",
@@ -639,11 +636,11 @@
         "message": "Branch prices fetched",
         "data": [
           {
-            "id": 185,
+            "id": 1,
             "branchId": 1,
-            "serviceId": 5,
+            "serviceId": 1,
             "price": "30000",
-            "updatedAt": "2026-12-02T15:18:46.541Z"
+            "updatedAt": "2026-01-01T00:00:00.000Z"
           }
         ]
       }
@@ -676,13 +673,13 @@
         "success": true,
         "data": [
           {
-            "id": 976,
-            "serviceId": 2352,
+            "id": 1,
+            "serviceId": 1,
             "branchId": null,
             "oldPrice": "9000",
             "newPrice": "9500",
             "changedBy": 2,
-            "effectiveAt": "2026-12-05T09:50:33.920Z"
+            "effectiveAt": "2026-01-01T00:00:00.000Z"
           }
         ],
         "meta": {
@@ -706,7 +703,7 @@
         "success": true,
         "data": [
           {
-            "id": 55,
+            "id": 1,
             "name": "W6-DISKON-KG-MX37JWAJ2I85",
             "type": "PERSENTASE",
             "value": "10",
@@ -785,24 +782,24 @@
       "request": {
         "header": {
           "Authorization": "Bearer <token>",
-          "X-Branch-Id": 2
+          "X-Branch-Id": 1
         }
       },
       "response": {
         "success": true,
         "data": [
           {
-            "id": 3203,
-            "branchId": 2,
+            "id": 1,
+            "branchId": 1,
             "code": "IST-20261205-006",
             "businessDate": "2026-12-05",
-            "shiftId": 425,
+            "shiftId": 1,
             "customerId": null,
             "customerName": "Smoke Nota",
             "customerPhone": null,
             "status": "CANCELLED",
             "isFree": false,
-            "receivedAt": "2026-12-05T09:50:34.024Z",
+            "receivedAt": "2026-01-01T00:00:00.000Z",
             "promisedAt": null,
             "finishedAt": null,
             "pickedUpAt": null,
@@ -814,7 +811,7 @@
             "tenderedAmount": null,
             "changeAmount": null,
             "notes": null,
-            "createdById": 2,
+            "createdById": 1,
             "cashierName": "Admin Istiqomah",
             "items": [
               "..."
@@ -836,23 +833,23 @@
       "request": {
         "header": {
           "Authorization": "Bearer <token>",
-          "X-Branch-Id": 2
+          "X-Branch-Id": 1
         }
       },
       "response": {
         "success": true,
         "data": {
-          "id": 3203,
-          "branchId": 2,
+          "id": 1,
+          "branchId": 1,
           "code": "IST-20261205-006",
           "businessDate": "2026-12-05",
-          "shiftId": 425,
+          "shiftId": 1,
           "customerId": null,
           "customerName": "Smoke Nota",
           "customerPhone": null,
           "status": "CANCELLED",
           "isFree": false,
-          "receivedAt": "2026-12-05T09:50:34.024Z",
+          "receivedAt": "2026-01-01T00:00:00.000Z",
           "promisedAt": null,
           "finishedAt": null,
           "pickedUpAt": null,
@@ -864,12 +861,12 @@
           "tenderedAmount": null,
           "changeAmount": null,
           "notes": null,
-          "createdById": 2,
+          "createdById": 1,
           "cashierName": "Admin Istiqomah",
           "items": [
             {
-              "id": 3267,
-              "serviceId": 2352,
+              "id": 1,
+              "serviceId": 1,
               "name": "Smoke Branch Svc v2",
               "qty": "1",
               "unitPrice": "9500",
@@ -887,14 +884,14 @@
       "request": {
         "header": {
           "Authorization": "Bearer <token>",
-          "X-Branch-Id": 2
+          "X-Branch-Id": 1
         }
       },
       "response": {
         "success": true,
         "data": {
           "branch": {
-            "id": 2,
+            "id": 1,
             "code": "BR-ISTIQOMAH",
             "name": "Istiqomah",
             "address": "Istiqomah branch",
@@ -902,17 +899,17 @@
           },
           "customer": null,
           "order": {
-            "id": 3203,
-            "branchId": 2,
+            "id": 1,
+            "branchId": 1,
             "code": "IST-20261205-006",
             "businessDate": "2026-12-05",
-            "shiftId": 425,
+            "shiftId": 1,
             "customerId": null,
             "customerName": "Smoke Nota",
             "customerPhone": null,
             "status": "CANCELLED",
             "isFree": false,
-            "receivedAt": "2026-12-05T09:50:34.024Z",
+            "receivedAt": "2026-01-01T00:00:00.000Z",
             "promisedAt": null,
             "finishedAt": null,
             "pickedUpAt": null,
@@ -924,7 +921,7 @@
             "tenderedAmount": null,
             "changeAmount": null,
             "notes": null,
-            "createdById": 2,
+            "createdById": 1,
             "cashierName": "Admin Istiqomah",
             "items": [
               "..."
@@ -937,7 +934,7 @@
             "remaining": "9500.00",
             "fullyPaid": false
           },
-          "printedAt": "2026-12-06T15:20:08.947Z"
+          "printedAt": "2026-01-01T00:00:00.000Z"
         }
       },
       "notes": "customer is null for a walk-in (no customer row) — order.customerPhone still carries the number snapshotted on the nota, so the WhatsApp button works either way"
@@ -1167,19 +1164,19 @@
       "request": {
         "header": {
           "Authorization": "Bearer <token>",
-          "X-Branch-Id": 2
+          "X-Branch-Id": 1
         }
       },
       "response": {
         "success": true,
         "data": {
-          "branchId": 2,
+          "branchId": 1,
           "branchName": "Istiqomah",
           "from": "2026-12-02",
           "to": "2026-12-04",
           "itemServices": [
             {
-              "id": 1008,
+              "id": 1,
               "code": "SABUN",
               "name": "Sabun"
             }
@@ -1191,7 +1188,7 @@
               "name": "Cuci Kering Lipat"
             },
             {
-              "id": 2,
+              "id": 1,
               "code": "CUCI",
               "name": "Cuci Saja"
             }
@@ -1199,11 +1196,11 @@
           "rows": [
             {
               "date": "2026-12-02",
-              "shiftId": 426,
+              "shiftId": 1,
               "shiftName": "MALAM",
-              "branchId": 2,
+              "branchId": 1,
               "branchName": "Istiqomah",
-              "cashierUserId": 1953,
+              "cashierUserId": 1,
               "cashierName": "Suki",
               "cash": "84500.00",
               "qris": "0.00",
@@ -1250,11 +1247,11 @@
             },
             {
               "date": "2026-12-03",
-              "shiftId": 424,
+              "shiftId": 1,
               "shiftName": "PAGI",
-              "branchId": 2,
+              "branchId": 1,
               "branchName": "Istiqomah",
-              "cashierUserId": 1953,
+              "cashierUserId": 1,
               "cashierName": "Suki",
               "cash": "198500.00",
               "qris": "0.00",
@@ -1303,18 +1300,18 @@
           "groups": [
             {
               "date": "2026-12-02",
-              "shiftId": 426,
+              "shiftId": 1,
               "shiftName": "MALAM",
-              "branchId": 2,
+              "branchId": 1,
               "branchName": "Istiqomah",
               "cashierRows": [
                 {
                   "date": "2026-12-02",
-                  "shiftId": 426,
+                  "shiftId": 1,
                   "shiftName": "MALAM",
-                  "branchId": 2,
+                  "branchId": 1,
                   "branchName": "Istiqomah",
-                  "cashierUserId": 1953,
+                  "cashierUserId": 1,
                   "cashierName": "Suki",
                   "cash": "84500.00",
                   "qris": "0.00",
@@ -1327,9 +1324,9 @@
               ],
               "subtotal": {
                 "date": "2026-12-02",
-                "shiftId": 426,
+                "shiftId": 1,
                 "shiftName": "MALAM",
-                "branchId": 2,
+                "branchId": 1,
                 "branchName": "Istiqomah",
                 "cash": "84500.00",
                 "qris": "0.00",
@@ -1352,18 +1349,18 @@
             },
             {
               "date": "2026-12-03",
-              "shiftId": 424,
+              "shiftId": 1,
               "shiftName": "PAGI",
-              "branchId": 2,
+              "branchId": 1,
               "branchName": "Istiqomah",
               "cashierRows": [
                 {
                   "date": "2026-12-03",
-                  "shiftId": 424,
+                  "shiftId": 1,
                   "shiftName": "PAGI",
-                  "branchId": 2,
+                  "branchId": 1,
                   "branchName": "Istiqomah",
-                  "cashierUserId": 1953,
+                  "cashierUserId": 1,
                   "cashierName": "Suki",
                   "cash": "198500.00",
                   "qris": "0.00",
@@ -1376,9 +1373,9 @@
               ],
               "subtotal": {
                 "date": "2026-12-03",
-                "shiftId": 424,
+                "shiftId": 1,
                 "shiftName": "PAGI",
-                "branchId": 2,
+                "branchId": 1,
                 "branchName": "Istiqomah",
                 "cash": "198500.00",
                 "qris": "0.00",
@@ -1550,7 +1547,7 @@
         "message": "Branch stock fetched",
         "data": [
           {
-            "serviceId": 3257,
+            "serviceId": 1,
             "code": "DOWNY",
             "name": "Downy",
             "unitType": "SASET",
@@ -1669,24 +1666,24 @@
       "request": {
         "header": {
           "Authorization": "Bearer <token>",
-          "X-Branch-Id": 2
+          "X-Branch-Id": 1
         }
       },
       "response": {
         "success": true,
         "data": [
           {
-            "id": 1313,
-            "branchId": 2,
+            "id": 1,
+            "branchId": 1,
             "code": "CUST-007",
             "name": "Auto 2",
-            "phone": "081234569998",
+            "phone": "<phone>",
             "address": null,
             "notes": null,
             "status": "ACTIVE",
             "isMember": false,
-            "createdAt": "2026-12-05T13:14:31.435Z",
-            "updatedAt": "2026-12-05T13:14:31.435Z"
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-01T00:00:00.000Z"
           }
         ],
         "meta": {
@@ -1707,7 +1704,7 @@
         },
         "body": {
           "name": "Bu Sari",
-          "phone": "081234567890",
+          "phone": "<phone>",
           "isMember": true
         }
       },
@@ -1726,7 +1723,7 @@
         "data": {
           "id": 1,
           "freeEvery": 2,
-          "updatedAt": "2026-12-06T15:10:25.141Z",
+          "updatedAt": "2026-01-01T00:00:00.000Z",
           "updatedBy": 1
         }
       }
@@ -1750,13 +1747,13 @@
       "request": {
         "header": {
           "Authorization": "Bearer <token>",
-          "X-Branch-Id": 2
+          "X-Branch-Id": 1
         }
       },
       "response": {
         "success": true,
         "data": {
-          "customerId": 1313,
+          "customerId": 1,
           "qualifiedCount": 0,
           "freeEvery": 2,
           "freeSlotsAvailable": 0

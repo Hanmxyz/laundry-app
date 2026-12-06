@@ -44,8 +44,49 @@ function redact(key, value) {
   // churns on every regeneration produces a diff nobody reads.
   if (key === 'username' || /Username$/.test(key)) return '<username>';
   if (key === 'password') return '<password>';
+  // Self-service password change. `currentPassword` is a REAL credential in the
+  // replay — it is the fixture account's username — and `newPassword` is one the
+  // client types, so neither may reach a git-tracked document.
+  if (key === 'currentPassword' || key === 'newPassword') return '<password>';
   // Returned exactly once on the 201 of POST /api/users — a real credential.
   if (key === 'temporaryPassword') return '<temporary-password>';
+  return undefined;
+}
+
+/**
+ * Document-level stabilization for values that are publishable but NEW on every
+ * run: the fixture ids/codes/phones this generator mints, and every id and
+ * timestamp the server assigns.
+ *
+ * Separate concern from `redact` above, deliberately kept out of it: redaction
+ * hides a SECRET (a token, a password, an address); stabilization only makes a
+ * legitimate EXAMPLE reproducible. The reason is the same one already stated for
+ * `username`: a document that churns on every regeneration produces a diff
+ * nobody reads, so a real contract change hides in the noise.
+ *
+ * Applied at the DOCUMENT level, never in the fixtures: `users.phone` and the
+ * employee `code` are UNIQUE in the database, so pinning them would turn a row
+ * left behind by a crashed run into a 409 on the next one. Uniqueness stays in
+ * the DB; only the example value is stabilized.
+ *
+ * Returns `undefined` for "not mine — leave the value alone", so `trim` can tell
+ * a placeholder (which may legitimately be `null`) from a pass-through.
+ */
+function stabilize(key, value) {
+  // Server-assigned auto-increment ids. MUST stay a NUMBER: the client reads
+  // them as numbers (apiContract.test.ts asserts typeof data.id === 'number').
+  if (typeof value === 'number' && (key === 'id' || /Id$/.test(key))) return 1;
+  // Timestamps, but only an ISO INSTANT. A date-only field (`joinedAt:
+  // "2026-01-01"`, `businessDate`) is a real example and is left alone.
+  if (typeof value === 'string' && /At$/.test(key) && /^\d{4}-\d{2}-\d{2}T/.test(value)) {
+    return '2026-01-01T00:00:00.000Z';
+  }
+  // Fixture employee codes only: anchored on the three prefixes this generator
+  // mints, so seeded reference data (EMP-010, CK-Lipat, SMK-BS3) is untouched —
+  // those are real values the client has to see.
+  if (typeof value === 'string' && /^EMP-(?:API|ACCT|NOACC)-[A-Z0-9]+$/.test(value)) return 'EMP-<code>';
+  // Fixture phone numbers: the two doors above mint 0812… / 0813… + 8 digits.
+  if (typeof value === 'string' && /^081[23]\d{8}$/.test(value)) return '<phone>';
   return undefined;
 }
 
@@ -72,7 +113,10 @@ function trim(json, depth = 0, listLimit = 1, maxDepth = 3) {
     // cashierName without any warning). Depth is what bounds the document.
     for (const [k, v] of Object.entries(json)) {
       const hidden = redact(k, v);
-      out[k] = hidden === undefined ? trim(v, depth + 1, listLimit, maxDepth) : hidden;
+      if (hidden !== undefined) { out[k] = hidden; continue; }
+      // Second pass, for a value that is safe to publish but new on every run.
+      const stable = stabilize(k, v);
+      out[k] = stable !== undefined ? stable : trim(v, depth + 1, listLimit, maxDepth);
     }
     return out;
   }
@@ -228,6 +272,7 @@ function screen(url, method, request, response, opts) {
   // and BEFORE the `finally` deletes them.
   let employees = { status: 0, json: { note: 'employee fixtures could not be created' } };
   let empPasswordReset = { status: 0, json: { note: 'password-reset replay could not run' } };
+  let authChangePassword = { status: 0, json: { note: 'change-password replay could not run' } };
   let empStatus = { status: 0, json: { note: 'status replay could not run' } };
   let empDelete = { status: 0, json: { note: 'delete replay could not run' } };
 
@@ -306,6 +351,23 @@ function screen(url, method, request, response, opts) {
         branchId: branch.id,
         body: {},
       });
+
+      // The empty-body reset sets the password to the USERNAME, which is exactly
+      // what lets this replay continue: log in as that account with the username
+      // as its password, then rotate it through the self-service door. Replayed,
+      // never typed out — the two password doors are the part of this contract
+      // most likely to drift apart.
+      const selfLogin = await api('POST', '/api/auth/login', {
+        body: { username: acctUsername, password: acctUsername },
+      });
+      if (selfLogin.json?.data?.token) {
+        authChangePassword = await api('POST', '/api/auth/change-password', {
+          token: selfLogin.json.data.token,
+          body: { currentPassword: acctUsername, newPassword: 'Contract!Passw0rd' },
+        });
+      } else {
+        authChangePassword = selfLogin;
+      }
     }
 
     if (empNoAccountId) {
@@ -342,7 +404,18 @@ function screen(url, method, request, response, opts) {
           connectionLimit: 2,
         }),
       });
-      await db.user.deleteMany({ where: { email: { in: [doorEmail, acctEmail] } } });
+      // Match on USERNAME as well as email: the employee+account door creates
+      // the login with a username and NO email, so an email-only filter matched
+      // nothing and every regeneration left an ACTIVE `contractkasir*` account
+      // behind in the database.
+      await db.user.deleteMany({
+        where: {
+          OR: [
+            { username: { in: [doorUsername, acctUsername] } },
+            { email: { in: [doorEmail, acctEmail] } },
+          ],
+        },
+      });
       if (doorEmployeeId) await db.employee.deleteMany({ where: { id: doorEmployeeId } });
       if (acctEmployeeId) await db.employee.deleteMany({ where: { id: acctEmployeeId } });
       if (empNoAccountId) await db.employee.deleteMany({ where: { id: empNoAccountId } });
@@ -383,6 +456,22 @@ function screen(url, method, request, response, opts) {
 
       me: screen('/api/auth/me', 'GET', { header: { Authorization: 'Bearer <token>' } }, me.json),
 
+      /**
+       * The cashier's OWN password door. Distinct from `pegawai_reset_password`:
+       * that one is an operator resetting someone else and needs `employees`
+       * canUpdate; this one needs nothing but a session and the current password.
+       */
+      auth_change_password: {
+        url: BASE + '/api/auth/change-password',
+        method: 'POST',
+        request: {
+          header: { Authorization: 'Bearer <token>' },
+          body: { currentPassword: '<password>', newPassword: '<password>' },
+        },
+        response: trim(authChangePassword.json),
+        notes: 'Body is { currentPassword, newPassword }. NO MENU PERMISSION IS REQUIRED — any logged-in account may change its OWN password; there is no id in the body, the account is taken from the session. newPassword is 8-72 characters (400 below 8, and 400 when it is IDENTICAL to currentPassword). A wrong currentPassword is 401 "Current password is incorrect" — named, not generic, because the caller already holds a valid session for this account. The response returns a FRESH { token, refreshToken } pair because token_version is bumped in the same write: the token this request arrived on is DEAD immediately (a following GET /api/auth/me with it answers 401) and every other device is signed out, so the client MUST replace its stored token with data.token. The refresh token is rotated too. Use this for the profile screen; use PUT /api/employees/:id/password only when an OPERATOR resets someone else.',
+      },
+
       roles: screen('/api/roles', 'GET', { header: { Authorization: 'Bearer <token>' } }, roles.json),
 
       pegawai: {
@@ -398,9 +487,9 @@ function screen(url, method, request, response, opts) {
         method: 'POST',
         request: {
           header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
-          body: { code: 'EMP-010', name: 'Suki Junior', phone: '081277778888', position: 'Operator', joinedAt: '2026-01-01' },
+          body: { code: 'EMP-010', name: 'Suki Junior', phone: '<phone>', position: 'Operator', joinedAt: '2026-01-01' },
         },
-        notes: 'Branch-scoped write: branchId comes from the session (a body branchId is 400 — forbiddenBranchId). ADMIN_CABANG holds canCreate/canUpdate/canDelete on this menu. code unique per branch; phone optional Indonesian-normalised; address/position optional; joinedAt cannot be in the future. WITHOUT the account block this is an employee record only — a person on the payroll who cannot log in. Response data is the bare employee row, byte-identical to what the same create returned before logins existed. Update: PUT /api/employees/:id (at least one field). Status: PATCH /api/employees/:id/status {status: ACTIVE|INACTIVE|PENDING}. Delete: DELETE /api/employees/:id — see pegawai_delete, it is refused once the login has history.',
+        notes: 'Branch-scoped write: branchId comes from the session (a body branchId is 400 — forbiddenBranchId). ADMIN_CABANG holds canCreate/canUpdate/canDelete on this menu. code unique per branch; phone optional Indonesian-normalised; address/position optional; joinedAt must fall within [2000-01-01, today + 180 days] (UTC day precision): a hire date is a plan, so a future onboarding date is accepted, but an implausible one is a 400. WITHOUT the account block this is an employee record only — a person on the payroll who cannot log in. Response data is the bare employee row, byte-identical to what the same create returned before logins existed. Update: PUT /api/employees/:id (at least one field). Status: PATCH /api/employees/:id/status {status: ACTIVE|INACTIVE|PENDING}. Delete: DELETE /api/employees/:id — see pegawai_delete, it is refused once the login has history.',
       },
 
       pegawai_create_with_account: {
@@ -437,7 +526,7 @@ function screen(url, method, request, response, opts) {
           body: {},
         }),
         response: trim(empPasswordReset.json),
-        notes: 'Reset the login password of an employee, addressed by EMPLOYEE id — the owner holds employees.id, not users.id, which is why PUT /api/users/:id/password is the wrong door for this screen. Body is {} (or { password } to choose one). Empty body: the server generates a temporary password and returns it as data.temporaryPassword EXACTLY ONCE — show it on the result screen, it is never retrievable again. Supplied password: hashed, never echoed, and data.temporaryPassword is absent. Either way token_version is bumped, so every session issued before the reset is dead. 404 when the employee has no login at all — use POST /api/users with employeeId to create one first.',
+        notes: 'Reset the login password of an employee, addressed by EMPLOYEE id — the owner holds employees.id, not users.id, which is why PUT /api/users/:id/password is the wrong door for this screen. Body is {} (or { password } to choose one). EMPTY BODY: the new password IS THE ACCOUNT USERNAME — the operator can simply tell the cashier "your password is your username", which is why this route no longer mints a random string. It is returned as data.temporaryPassword EXACTLY ONCE (show it on the result screen; it is never retrievable again) and equals the username shown on the employee row as accountUsername. A generated 24-character value is used ONLY for an account with no username (a row predating the username migration). Supplied password: hashed, never echoed, and data.temporaryPassword is absent. Either way token_version is bumped, so every session issued before the reset is dead. 404 when the employee has no login at all — use POST /api/users with employeeId to create one first. The cashier can then change it themselves via auth_change_password, which needs their current password and no menu permission.',
       },
 
       pegawai_delete: {
@@ -692,7 +781,7 @@ function screen(url, method, request, response, opts) {
       pelanggan_create: {
         url: BASE + '/api/customers',
         method: 'POST',
-        request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': customerBranch.id }, body: { name: 'Bu Sari', phone: '081234567890', isMember: true } },
+        request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': customerBranch.id }, body: { name: 'Bu Sari', phone: '<phone>', isMember: true } },
         notes: 'Branch-owned. code optional: omitted -> server generates next free CUST-NNN per branch; explicit code still validated (letters/digits/dashes, upper-cased, 409 on duplicate per branch). Update: PUT /api/customers/:id; deactivate: PATCH /api/customers/:id/status {isActive:false}.',
       },
 
