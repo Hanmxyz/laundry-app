@@ -14,12 +14,32 @@ const userPhone = z.string().trim().max(32).optional();
 const userPassword = z.string().min(8, 'Password must be at least 8 characters').max(72);
 
 export const createUserSchema = z.object({
-  name: userName,
+  /**
+   * OPTIONAL at the schema level, MANDATORY in practice unless `employeeId` is
+   * given. A client that binds a new login to an existing employee already
+   * named the person by sending that id — making it repeat the name would be a
+   * second source of truth for the same field. The usecase enforces the rule
+   * (`name is required when employeeId is not supplied`, a 400) because zod
+   * cannot express "required unless another key is present" without turning
+   * every other validation error into the same message.
+   */
+  name: userName.optional(),
   email: userEmail,
   password: userPassword.optional(),
   phone: userPhone,
   roleId: z.number().int().positive('roleId must be a positive integer'),
   branchId: z.number().int().positive('branchId must be a positive integer').nullable().optional(),
+  /**
+   * Optional link to an existing employee. The employee must live in the
+   * caller's effective branch (404 otherwise) and must not already have a login
+   * (409). When `branchId` is omitted, the account inherits the employee's
+   * branch — the branch always comes from a server-side source.
+   *
+   * The employee is also AUTHORITATIVE for `name` and `phone`: omit both to
+   * inherit them, or send the employee's exact values. A different value is a
+   * 400 rather than a silent override.
+   */
+  employeeId: z.number().int().positive('employeeId must be a positive integer').optional(),
 });
 
 export const resetPasswordSchema = z.object({

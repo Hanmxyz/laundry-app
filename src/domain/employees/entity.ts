@@ -13,7 +13,16 @@
  *
  * Like customers, an employee is TENANT-SCOPED: it belongs to exactly ONE
  * branch, and `code` is unique PER BRANCH.
+ *
+ * ── THE LINK IS OPT-IN ──────────────────────────────────────────────────────
+ * The default above still holds: creating an employee creates NO login. But a
+ * caller may now ask for both rows at once by sending an `account` block to
+ * POST /api/employees, and `POST /api/users` may bind an account to an existing
+ * employee with `employeeId`. Either way the link lands in `users.employee_id`,
+ * so an employee with no account stays the normal case rather than the only one.
+ * ────────────────────────────────────────────────────────────────────────────
  */
+import type { RoleSummary, UserRecord } from '../users/entity';
 
 export interface EmployeeRecord {
   id: number;
@@ -31,6 +40,24 @@ export interface EmployeeRecord {
   status: string;
   createdAt: Date;
   updatedAt: Date;
+
+  // ── DERIVED, not columns ────────────────────────────────────────────────
+  // These three are read from `users.employee_id`, NOT from the `employees`
+  // table. There is deliberately no Prisma relation between the two models:
+  // adding one would force a foreign-key migration on an unmanaged database
+  // for a field the API can compose with one extra indexed lookup.
+  //
+  // They exist because the Android client has to render "sudah punya akun" on
+  // the employee list, and `users.employee_id` is invisible from this side of
+  // the link. `hasAccount` is the boolean the UI switches on; the id and email
+  // are what the "kelola akun" action needs without a second round-trip.
+  // ────────────────────────────────────────────────────────────────────────
+  /** True when a `users` row points at this employee (`users.employee_id`). */
+  hasAccount: boolean;
+  /** `users.id` of the linked login, or null when the employee has none. */
+  accountId: number | null;
+  /** `users.email` of the linked login, or null when the employee has none. */
+  accountEmail: string | null;
 }
 
 /**
@@ -82,3 +109,55 @@ export interface UpdateEmployeeInput {
   position?: string | null;
   joinedAt?: Date | null;
 }
+
+// ────────────────────────────────────────────────────────────────────────────
+// Combined provisioning: employee + login account
+//
+// The `account` block is the OPT-IN half of the "employees is not users" rule.
+// Absent -> the legacy employee-only write. Present -> the employee row AND its
+// `users` row are created in ONE transaction, with `users.employee_id` set, so a
+// half-provisioned staff member (a payroll row nobody can log in as, or a login
+// with no person behind it) cannot exist.
+//
+// The account speaks the USERS module's vocabulary (`UserRecord`, `RoleSummary`)
+// on purpose: the 201 body carries a real user row and the escalation guard
+// needs the same role fields the users usecase reads. Re-declaring those shapes
+// here would let the two drift apart.
+// ────────────────────────────────────────────────────────────────────────────
+
+/** Payload side of the optional account: `roleId` may be omitted (defaults to KASIR). */
+export interface EmployeeAccountInput {
+  email: string;
+  /** Plaintext at this layer; hashed before MySQL ever sees it. */
+  password?: string;
+  /** Omitted -> the usecase resolves the seeder-owned default role by NAME. */
+  roleId?: number;
+}
+
+/** What the repository writes: the role has already been RESOLVED by the usecase. */
+export interface EmployeeAccountRow {
+  email: string;
+  /** Plaintext; the repository hashes it BEFORE the transaction opens (bcrypt is CPU work). */
+  password?: string;
+  roleId: number;
+}
+
+/** Employee row + the account to attach to it, written atomically. */
+export interface CreateEmployeeWithAccountInput extends CreateEmployeeInput {
+  account: EmployeeAccountRow;
+}
+
+/**
+ * The combined 201 body: `{ employee, account, temporaryPassword? }`.
+ *
+ * `temporaryPassword` is present ONLY when the server generated it, and only in
+ * this one response — it is never stored in plaintext and never returned again.
+ */
+export interface CreateEmployeeWithAccountResult {
+  employee: EmployeeRecord;
+  account: UserRecord;
+  temporaryPassword?: string;
+}
+
+/** Re-exported for the repository interface: role lookup shape for the account guard. */
+export type EmployeeAccountRole = RoleSummary;

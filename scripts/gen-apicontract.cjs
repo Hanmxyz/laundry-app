@@ -26,9 +26,37 @@ async function api(method, url, { token, body, branchId } = {}) {
   return { status: res.status, json };
 }
 
-function trim(json, depth = 0) {
+/**
+ * Placeholder for a value that must never reach a git-tracked document.
+ *
+ * Matched on the KEY and only when a non-empty string is actually present, so a
+ * legitimately null field stays null: `accountEmail` is null on an employee with
+ * no login, and rewriting that to "<email>" would document a non-nullable field
+ * that the API does not return. Suffix match on `Email` because `accountEmail`
+ * carries the same address as `email` under a different name.
+ */
+function redact(key, value) {
+  if (typeof value !== 'string' || value === '') return undefined;
+  if (key === 'token' || key === 'refreshToken') return '<jwt>';
+  if (key === 'email' || /Email$/.test(key)) return '<email>';
+  if (key === 'password') return '<password>';
+  // Returned exactly once on the 201 of POST /api/users — a real credential.
+  if (key === 'temporaryPassword') return '<temporary-password>';
+  return undefined;
+}
+
+/**
+ * @param listLimit how many elements of a top-level array to keep. One is the
+ *   default because most screens only need to prove the row SHAPE. The employee
+ *   list is the exception: it is the one screen whose rows differ in a boolean
+ *   that a client must branch on (`hasAccount`), so one sample would document
+ *   only half the contract.
+ */
+function trim(json, depth = 0, listLimit = 1) {
   if (json === null || json === undefined) return json;
-  if (Array.isArray(json)) return json.length ? [trim(json[0], depth + 1)] : [];
+  if (Array.isArray(json)) {
+    return json.slice(0, listLimit).map((item) => trim(item, depth + 1, listLimit));
+  }
   if (typeof json === 'object') {
     if (depth > 3) return '...';
     const out = {};
@@ -36,12 +64,8 @@ function trim(json, depth = 0) {
     // response has ~27 keys, so a 20-key slice truncated changeAmount and
     // cashierName without any warning). Depth is what bounds the document.
     for (const [k, v] of Object.entries(json)) {
-      // Never let a credential, a JWT or a real account identifier reach a
-      // git-tracked document — placeholders only.
-      if (k === 'token' || k === 'refreshToken') out[k] = '<jwt>';
-      else if (k === 'email') out[k] = '<email>';
-      else if (k === 'password') out[k] = '<password>';
-      else out[k] = trim(v, depth + 1);
+      const hidden = redact(k, v);
+      out[k] = hidden === undefined ? trim(v, depth + 1, listLimit) : hidden;
     }
     return out;
   }
@@ -94,7 +118,11 @@ function screen(url, method, request, response) {
   // ---- data collection ----
   const me = await api('GET', '/api/auth/me', { token });
   const roles = await api('GET', '/api/roles', { token });
-  const employees = await api('GET', '/api/employees', { token, branchId: branch.id });
+  // `employees` is captured AFTER the fixture block below, so the payroll list
+  // example actually CONTAINS a row with a login and a row without one. Captured
+  // here it came back as `data: []` (branch 1 has no seeded staff) and the notes
+  // promised three fields no example ever showed.
+
   const cats = await api('GET', '/api/categories', { token });
   const units = await api('GET', '/api/units', { token });
   const services = await api('GET', '/api/services', { token });
@@ -127,6 +155,134 @@ function screen(url, method, request, response) {
   const custList = customers; // captured from customerBranch above
   const custToken = { token, branchId: customerBranch.id };
 
+  // ---- the users directory + the `employeeId` door, REPLAYED ----
+  // The contract has to document POST /api/users with employeeId, because that
+  // is the door the Android "buat akun" screen uses. A hand-written example
+  // would drift, so this creates a throwaway employee, binds a real login to it
+  // and captures the actual 201 — then deletes both rows. Without the cleanup
+  // every run would leave a fake person on the dev database.
+  const usersList = await api('GET', '/api/users', { token, branchId: branch.id });
+  const kasirRole =
+    (roles.json?.data || []).find((r) => r.name === 'KASIR') ||
+    (roles.json?.data || []).find((r) => !r.isSuper);
+
+  const stamp = Date.now().toString(36);
+  const doorEmail = `contract.users.${stamp}@example.com`;
+  // `users.phone` is UNIQUE, so the fixture employee needs its own number.
+  const doorPhone = `0812${String(Date.now()).slice(-8)}`;
+
+  let usersDoorRequest = null;
+  let usersDoor = { status: 0, json: { note: 'employee fixture could not be created' } };
+  let doorEmployeeId = null;
+
+  // Second fixture: an employee provisioned WITH its login in one call. Two
+  // fixtures, not one, because the payroll list has to demonstrate BOTH states
+  // of the derived link — `hasAccount: true` on this row and `hasAccount: false`
+  // on the row above — and a single fixture can only show one of them.
+  const acctEmail = `contract.empacct.${stamp}@example.com`;
+  const acctPhone = `0813${String(Date.now()).slice(-8)}`;
+  let empWithAccount = { status: 0, json: { note: 'employee+account fixture could not be created' } };
+  let empWithAccountRequest = null;
+  let acctEmployeeId = null;
+  // Third fixture: an employee with NO login at all. The two above both end up
+  // with one (the users door binds a login to the first), so without this the
+  // payroll list could only ever demonstrate `hasAccount: true`. Default sort is
+  // `name` ascending, so this one is named to land first and the two sampled
+  // rows differ in exactly the boolean the client branches on.
+  let empNoAccountId = null;
+  // Declared here, assigned inside the try below — once all three fixtures exist
+  // and BEFORE the `finally` deletes them.
+  let employees = { status: 0, json: { note: 'employee fixtures could not be created' } };
+
+  try {
+    const emp = await api('POST', '/api/employees', {
+      token,
+      branchId: branch.id,
+      body: {
+        code: `EMP-API-${stamp.toUpperCase()}`,
+        name: 'Karyawan Contoh Kontrak',
+        phone: doorPhone,
+        position: 'Kasir',
+      },
+    });
+    doorEmployeeId = emp.json?.data?.id ?? null;
+
+    if (doorEmployeeId) {
+      // NO name, NO phone, NO branchId: the employee supplies all three. That is
+      // exactly the shape the mobile screen sends.
+      usersDoorRequest = {
+        header: { Authorization: 'Bearer <token>' },
+        body: { email: doorEmail, roleId: kasirRole?.id, employeeId: doorEmployeeId },
+      };
+      usersDoor = await api('POST', '/api/users', { token, body: usersDoorRequest.body });
+    }
+
+    // Replayed, not hand-written: `pegawai_create_with_account` used to carry a
+    // typed-out 201 that nothing ever produced, so a change to the combined body
+    // could not show up in the contract. `password` is omitted on purpose — that
+    // is the path that makes the server generate a temporary password.
+    empWithAccountRequest = {
+      header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
+      body: {
+        code: `EMP-ACCT-${stamp.toUpperCase()}`,
+        name: 'Rina Kasir Kontrak',
+        phone: acctPhone,
+        position: 'Kasir',
+        account: { email: acctEmail, roleId: kasirRole?.id },
+      },
+    };
+    empWithAccount = await api('POST', '/api/employees', {
+      token,
+      branchId: branch.id,
+      body: empWithAccountRequest.body,
+    });
+    acctEmployeeId = empWithAccount.json?.data?.employee?.id ?? null;
+
+    const empNoAccount = await api('POST', '/api/employees', {
+      token,
+      branchId: branch.id,
+      body: { code: `EMP-NOACC-${stamp.toUpperCase()}`, name: 'Ahmad Tanpa Akun', position: 'Helper' },
+    });
+    empNoAccountId = empNoAccount.json?.data?.id ?? null;
+
+    // Captured HERE, inside the try: the `finally` below deletes both fixtures,
+    // so a list taken after it would come back `data: []` — which is exactly the
+    // defect this block exists to fix. Two rows now demonstrate both states of
+    // the derived link in the contract itself.
+    employees = await api('GET', '/api/employees', { token, branchId: branch.id });
+  } finally {
+    try {
+      // Prisma 7 has no built-in connector: the client needs a driver adapter,
+      // built the same way src/config/database.ts builds it (a mariadb pool
+      // object, because MySQL 8's caching_sha2_password needs
+      // allowPublicKeyRetrieval and a DSN string cannot carry that flag).
+      const { PrismaClient } = require('@prisma/client');
+      const { PrismaMariaDb } = require('@prisma/adapter-mariadb');
+      const url = new URL(process.env.DATABASE_URL);
+      const db = new PrismaClient({
+        adapter: new PrismaMariaDb({
+          host: url.hostname,
+          port: Number(url.port || 3306),
+          user: decodeURIComponent(url.username),
+          password: decodeURIComponent(url.password),
+          database: url.pathname.replace(/^\//, ''),
+          allowPublicKeyRetrieval: true,
+          connectionLimit: 2,
+        }),
+      });
+      await db.user.deleteMany({ where: { email: { in: [doorEmail, acctEmail] } } });
+      if (doorEmployeeId) await db.employee.deleteMany({ where: { id: doorEmployeeId } });
+      if (acctEmployeeId) await db.employee.deleteMany({ where: { id: acctEmployeeId } });
+      if (empNoAccountId) await db.employee.deleteMany({ where: { id: empNoAccountId } });
+      await db.$disconnect();
+    } catch (err) {
+      // A dirty dev database must not stop the contract from being written.
+      console.warn('users-door cleanup skipped:', err.message);
+    }
+  }
+  console.log('users door replay:', usersDoor.status, 'employeeId', doorEmployeeId);
+  console.log('employee+account replay:', empWithAccount.status, 'employeeId', acctEmployeeId);
+
   const contract = {
     'API CONTRACT FOR MOBILE': {
       '_conventions': {
@@ -147,7 +303,13 @@ function screen(url, method, request, response) {
 
       roles: screen('/api/roles', 'GET', { header: { Authorization: 'Bearer <token>' } }, roles.json),
 
-      pegawai: screen('/api/employees', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, employees.json),
+      pegawai: {
+        url: BASE + '/api/employees',
+        method: 'GET',
+        request: trim({ header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }),
+        response: trim(employees.json, 0, 2),
+        notes: 'Branch-scoped list (X-Branch-Id; a BRANCH caller is pinned to its own branch). Every row carries the DERIVED login link, which is NOT a column on employees — it is read from users.employee_id in one extra query for the whole page: hasAccount (boolean), accountId (users.id or null), accountEmail (users.email or null). Use hasAccount to decide whether the row shows "buat akun" or "kelola akun"; never infer it from the name/phone, which also live on standalone accounts. GET /api/employees/:id returns the same three fields. Filters: ?search= (code/name/phone/position), ?status=ACTIVE|INACTIVE|PENDING, ?page=&limit= (max 100).',
+      },
 
       pegawai_create: {
         url: BASE + '/api/employees',
@@ -156,7 +318,35 @@ function screen(url, method, request, response) {
           header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
           body: { code: 'EMP-010', name: 'Suki Junior', phone: '081277778888', position: 'Operator', joinedAt: '2026-01-01' },
         },
-        notes: 'Branch-scoped write: branchId comes from the session (a body branchId is 400 — forbiddenBranchId). ADMIN_CABANG holds canCreate/canUpdate. code unique per branch; phone optional Indonesian-normalised; address/position optional; joinedAt cannot be in the future. Update: PUT /api/employees/:id (at least one field). Retirement: PATCH /api/employees/:id/status {status: INACTIVE} — there is NO delete route.',
+        notes: 'Branch-scoped write: branchId comes from the session (a body branchId is 400 — forbiddenBranchId). ADMIN_CABANG holds canCreate/canUpdate. code unique per branch; phone optional Indonesian-normalised; address/position optional; joinedAt cannot be in the future. WITHOUT the account block this is an employee record only — a person on the payroll who cannot log in. Response data is the bare employee row. Update: PUT /api/employees/:id (at least one field). Retirement: PATCH /api/employees/:id/status {status: INACTIVE} — there is NO delete route.',
+      },
+
+      pegawai_create_with_account: {
+        url: BASE + '/api/employees',
+        method: 'POST',
+        request: trim(empWithAccountRequest),
+        response: trim(empWithAccount.json),
+        notes: 'OPT-IN login provisioning: the optional `account` block creates the employee AND its user in ONE transaction, so a rejected account (duplicate email -> 409) leaves NO employee row behind. Response data is { employee, account, temporaryPassword? } — REPLAYED above, not hand-written, and it omits account.password on purpose: that is the path where the server generates one and returns it as temporaryPassword EXACTLY ONCE (a client MUST show it on the 201 screen; it is never returned again). Supply account.password and it is hashed and not echoed, so temporaryPassword is absent. account.roleId is optional — omitted resolves the KASIR role BY NAME; a roleId that names no role is a 400. account.branchId is refused (400) — the login inherits the employee branch from the session. A BRANCH-scoped caller can never grant an is_super role (403). The 201 `employee` carries hasAccount:true plus accountId/accountEmail, so a client can update its list without refetching. users.employee_id is UNIQUE: one login per employee, and POST /api/users with employeeId links one to an employee created earlier.',
+      },
+
+      users: {
+        url: BASE + '/api/users',
+        method: 'GET',
+        request: trim({ header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }),
+        response: trim(usersList.json),
+        notes: 'Staff login directory (accounts, not payroll rows — GET /api/employees is the payroll). employeeId is the link back to the employee row and is null for a standalone account; branchId is null for a central-office account. This is the screen that answers "which employee already has a login" from the account side, while the employee list answers it from the payroll side (hasAccount).',
+      },
+
+      users_create: {
+        url: BASE + '/api/users',
+        method: 'POST',
+        // Trimmed even though it is a REQUEST: the replayed body carries the
+        // fixture's real email, and this document is git-tracked.
+        request: trim(
+          usersDoorRequest || { header: { Authorization: 'Bearer <token>' }, body: { email: '<email>', roleId: 4, employeeId: 1 } }
+        ),
+        response: trim(usersDoor.json),
+        notes: 'THE EMPLOYEE IS AUTHORITATIVE FOR name AND phone when employeeId is supplied. Omit both and they are INHERITED from the payroll row (this example does exactly that); send the employee exact values and they are accepted; send a DIFFERENT value and the request is a 400 naming both values — a silent override would hide a client bug (a stale list, a wrong row in the picker). Consequence: name is OPTIONAL in the body only because of this door — with NO employeeId a missing name is still a 400 "name is required when employeeId is not supplied". branchId is also inherited from the employee (an explicit disagreeing branchId is 400); an ALL-scope caller may pass branchId: null to create a central-office account instead. email is unique (409). password is optional: omitted -> the server generates one and returns it as temporaryPassword EXACTLY ONCE on the 201 (show it to the operator; it is never returned again), supplied -> it is not echoed. employeeId must exist inside the caller effective branch (404, never 403) and must not already own a login (409). Response data is { user, temporaryPassword? }.',
       },
 
       branches: screen('/api/branches', 'GET', { header: { Authorization: 'Bearer <token>' } }, branches.json),

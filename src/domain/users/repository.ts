@@ -40,4 +40,24 @@ export interface UserRepository {
 
   /** Unique-email probe; `exceptId` lets a future update ignore its own row. */
   existsByEmail(email: string, exceptId?: number): Promise<boolean>;
+
+  /**
+   * Employee lookup for the optional `employeeId` link.
+   *
+   * `branchId` is the caller's EFFECTIVE branch; `null` means an ALL-scoped
+   * caller with no branch selected (no branch constraint). A foreign-branch
+   * employee resolves to `null` -> 404, never 403.
+   *
+   * `name` and `phone` come along because the payroll row is the SOURCE OF
+   * TRUTH for them: the usecase inherits both when the client omits them and
+   * refuses a disagreeing explicit value. Returning only `{id, branchId}` would
+   * force the usecase into a second read it cannot scope.
+   */
+  findEmployeeForLink(
+    employeeId: number,
+    branchId: number | null
+  ): Promise<{ id: number; branchId: number; name: string; phone: string | null } | null>;
+
+  /** `users.employee_id` is UNIQUE — probe before the insert for a clean 409. */
+  existsByEmployeeId(employeeId: number): Promise<boolean>;
 }

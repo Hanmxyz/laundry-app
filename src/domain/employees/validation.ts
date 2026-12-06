@@ -58,6 +58,25 @@ const forbiddenBranchId = z
   })
   .optional();
 
+/**
+ * The OPTIONAL login account created alongside the employee.
+ *
+ * `branchId` is refused here too (`z.never().optional()`, the same technique as
+ * the employee half): the account INHERITS the employee's branch, which came
+ * from the session. A nested tenant key would be a second way into the same
+ * cross-tenant write the outer schema already closes.
+ *
+ * `roleId` is optional — when absent the usecase resolves the seeder-owned
+ * `KASIR` role by name, so a caller that just wants "a cashier login" does not
+ * have to hardcode a role id that may differ per installation.
+ */
+const employeeAccount = z.object({
+  email: z.string().trim().email('A valid email address is required').max(190),
+  password: z.string().min(8, 'Password must be at least 8 characters').max(72).optional(),
+  roleId: z.number().int().positive('roleId must be a positive integer').optional(),
+  branchId: forbiddenBranchId,
+});
+
 export const createEmployeeSchema = z.object({
   code: employeeCode,
   name: employeeName,
@@ -65,6 +84,8 @@ export const createEmployeeSchema = z.object({
   address: employeeAddress,
   position: employeePosition,
   joinedAt: employeeJoinedAt,
+  /** Opt-in: present -> employee AND login account, in one transaction. */
+  account: employeeAccount.optional(),
   branchId: forbiddenBranchId,
 });
 

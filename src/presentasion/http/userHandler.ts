@@ -42,6 +42,11 @@ const setUserStatusUsecase = new SetUserStatusUsecase(userRepository);
  *
  * Every write usecase receives this instead of reading `branchId` from the
  * payload, so a branch administrator cannot widen its reach by editing a request.
+ *
+ * `effectiveBranchId` is the branch `resolveScope` resolved for THIS request —
+ * the caller's own branch for a BRANCH account, the `X-Branch-Id` selection for a
+ * central-office account. The optional `employeeId` link needs it to confine the
+ * employee lookup to the branch being worked in.
  */
 function callerScope(req: Request): CallerScope {
   if (!req.user) throw new UnauthorizedError();
@@ -49,6 +54,7 @@ function callerScope(req: Request): CallerScope {
     userId: req.user.id,
     scopeType: req.user.scopeType,
     branchId: req.user.branchId,
+    effectiveBranchId: req.effectiveBranchId ?? null,
   };
 }
 
@@ -101,6 +107,13 @@ export const getUser = async (
  *
  * `data.temporaryPassword` is present ONLY when the server generated it, and is
  * never returned by any other endpoint.
+ *
+ * `employeeId` is optional: with it the account is bound to that payroll row
+ * (`users.employee_id`), and when `branchId` is omitted the account inherits the
+ * employee's branch — the branch still comes from the server, never the body.
+ * The same row also supplies `name` and `phone`, so a client that binds an
+ * existing employee may omit both; sending a DIFFERENT value is a 400, which is
+ * why they are forwarded as-is instead of being defaulted here.
  */
 export const createUser = async (
   req: Request,
@@ -118,6 +131,7 @@ export const createUser = async (
         phone: payload.phone,
         roleId: payload.roleId,
         branchId: payload.branchId ?? null,
+        employeeId: payload.employeeId,
       },
       callerScope(req)
     );

@@ -9,20 +9,45 @@
  *   * a phone, when given, is normalised to canonical 08xx before it is stored;
  *   * `joinedAt`, when given, may not be in the future;
  *   * a row outside the caller's scope is a 404 (never a 403);
- *   * there is no delete — retirement is a status flip.
+ *   * there is no delete — retirement is a status flip;
+ *   * an OPTIONAL `account` block provisions a login in the same transaction,
+ *     and a BRANCH-scoped caller may never attach a super role to it.
  */
-import { ConflictError, NotFoundError, ValidationError } from '../../config/errors';
+import { AppError, ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../../config/errors';
 import { PaginationParams } from '../../utils/pagination';
 import { normalizeIndonesianPhone } from '../shared/phone';
 import { requireWriteBranchId, WriteScope } from '../shared/tenant';
 import {
   CreateEmployeeInput,
+  CreateEmployeeWithAccountResult,
+  EmployeeAccountInput,
   EmployeeListResult,
   EmployeeRecord,
   EmployeeStatus,
   UpdateEmployeeInput,
 } from './entity';
 import { EmployeeRepository } from './repository';
+
+/**
+ * The role an employee login gets when the caller does not name one.
+ *
+ * The seeder owns role names, so this is a NAME, not an id: the id differs per
+ * installation and hardcoding one would attach a login to whatever role happens
+ * to sit at that id.
+ */
+const DEFAULT_ACCOUNT_ROLE = 'KASIR';
+
+/**
+ * The 201 payload of POST /api/employees.
+ *
+ * Without an `account` block this is the bare employee row — byte-identical to
+ * the pre-account contract the Android client already consumes. With one it is
+ * the combined `{ employee, account, temporaryPassword? }` object. The handler
+ * discriminates with `'account' in result`, which is exactly the field that only
+ * the combined shape carries.
+ */
+export type CreateEmployeeResult = EmployeeRecord | CreateEmployeeWithAccountResult;
+
 
 /** Shared by create and update: normalise, or refuse with a 400. */
 function normalizePhoneOrThrow(phone: string | null | undefined): string | null {
@@ -80,8 +105,19 @@ export class CreateEmployeeUsecase {
   /**
    * @param scope the SESSION-derived write scope. A payload `branchId` never
    *              reaches this method — the zod schema refuses it first.
+   *
+   * With `payload.account` absent this is the legacy employee-only write. With
+   * it present the SAME normalisation runs for the employee half, the account's
+   * role is resolved and guarded HERE (a branch admin must not mint a super
+   * login), and the two rows are then written in one transaction by the
+   * repository. The duplicate-email check is deliberately NOT done here: only
+   * the UNIQUE index on `users.email` is race-free, and the repository maps its
+   * P2002 to a 409 — which also proves the employee row was rolled back.
    */
-  async execute(payload: Omit<CreateEmployeeInput, 'branchId'>, scope: WriteScope): Promise<EmployeeRecord> {
+  async execute(
+    payload: Omit<CreateEmployeeInput, 'branchId'> & { account?: EmployeeAccountInput },
+    scope: WriteScope
+  ): Promise<CreateEmployeeResult> {
     const branchId = requireWriteBranchId(scope, 'creating an employee');
     const code = normalizeCodeOrThrow(payload.code);
 
@@ -91,7 +127,7 @@ export class CreateEmployeeUsecase {
       throw new ConflictError(`Employee code ${code} already exists in this branch`);
     }
 
-    return this.repository.create({
+    const employee: CreateEmployeeInput = {
       branchId,
       code,
       name: payload.name.trim(),
@@ -99,6 +135,50 @@ export class CreateEmployeeUsecase {
       address: payload.address ?? null,
       position: payload.position ?? null,
       joinedAt: payload.joinedAt ?? null,
+    };
+
+    // ── The legacy path: employee only, no login ────────────────────────────
+    if (!payload.account) {
+      return this.repository.create(employee);
+    }
+
+    // ── The opt-in path: employee + login, one transaction ───────────────────
+    const role =
+      payload.account.roleId !== undefined
+        ? await this.repository.findAccountRoleById(payload.account.roleId)
+        : await this.repository.findAccountRoleByName(DEFAULT_ACCOUNT_ROLE);
+
+    if (!role) {
+      if (payload.account.roleId !== undefined) {
+        throw new ValidationError(
+          `Unknown roleId ${payload.account.roleId}: no such role exists.`
+        );
+      }
+      // A missing SEEDED role is a deployment bug, not a client error: the
+      // seeder owns role names, so the operator is told what to run.
+      throw new AppError(
+        500,
+        `The ${DEFAULT_ACCOUNT_ROLE} role is missing. Run "npm run db:seed" before provisioning employee accounts.`,
+        'ROLE_MISSING'
+      );
+    }
+
+    // Same escalation guard as CreateUserUsecase, enforced in the DOMAIN layer
+    // so a second entry point cannot bypass it: a super role ignores every grant
+    // table, so a branch admin granting one would own the installation.
+    if (scope.scopeType === 'BRANCH' && role.isSuper) {
+      throw new ForbiddenError(
+        `A branch administrator cannot grant the super administrator role "${role.name}".`
+      );
+    }
+
+    return this.repository.createWithAccount({
+      ...employee,
+      account: {
+        email: payload.account.email.trim().toLowerCase(),
+        password: payload.account.password,
+        roleId: role.id,
+      },
     });
   }
 }

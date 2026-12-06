@@ -67,6 +67,17 @@ export interface CallerScope {
   userId: number;
   scopeType: 'ALL' | 'BRANCH';
   branchId: number | null;
+  /**
+   * The branch `resolveScope` resolved for THIS request: a BRANCH caller's own
+   * branch, or an ALL caller's `X-Branch-Id` selection, or `null` for the
+   * consolidated view.
+   *
+   * It differs from `branchId` in exactly one case — an ALL-scoped caller that
+   * has selected a branch — and that is the case the `employeeId` link needs:
+   * the employee lookup must be confined to the branch the caller is working in,
+   * not to the branch the caller is employed by (which is none).
+   */
+  effectiveBranchId?: number | null;
 }
 
 /** Row written by the repository. `password` is ALREADY a bcrypt hash here. */
@@ -77,6 +88,12 @@ export interface CreateUserInput {
   phone?: string | null;
   roleId: number;
   branchId: number | null;
+  /**
+   * Optional link to the payroll row this login belongs to. `users.employee_id`
+   * is UNIQUE, so at most one account per employee; the usecase proves the
+   * employee exists inside the caller's branch before this is set.
+   */
+  employeeId?: number | null;
 }
 
 /** Role shape needed to decide scope and to refuse super-role escalation. */

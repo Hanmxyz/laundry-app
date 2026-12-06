@@ -12,12 +12,26 @@ import { UserRepository } from './repository';
 
 /** Fields a client supplies to POST /api/users (password is still plaintext). */
 export interface CreateUserCommand {
-  name: string;
+  /**
+   * OPTIONAL only because of the `employeeId` door: a client binding a new
+   * login to an existing payroll row should not have to repeat the person's
+   * name. Without `employeeId` the usecase still demands it (400).
+   */
+  name?: string;
   email: string;
   password?: string;
   phone?: string;
   roleId: number;
   branchId?: number | null;
+  /**
+   * Optional: bind this account to an existing payroll row.
+   *
+   * The employee is looked up INSIDE the caller's effective branch, so a
+   * foreign-branch id answers 404 (never 403 — that would confirm the id exists
+   * elsewhere). `users.employee_id` is UNIQUE, so an employee can own at most
+   * one login; a second attempt is a 409.
+   */
+  employeeId?: number;
 }
 
 export interface ResetPasswordCommand {
@@ -92,8 +106,88 @@ export class GetUserUsecase {
  *   2. a BRANCH-scoped caller may only create inside its own branch;
  *   3. a BRANCH-scoped caller may never grant a super role (`is_super`), which
  *      would let a branch admin escalate itself to the central office;
- *   4. emails are unique.
+ *   4. emails are unique;
+ *   5. an optional `employeeId` must exist INSIDE the caller's effective branch
+ *      (404 otherwise) and must not already own a login (409);
+ *   6. with `employeeId` the payroll row is AUTHORITATIVE for name and phone —
+ *      omitted values are inherited, disagreeing ones are a 400.
  */
+
+/** A blank string is the wire's way of saying "not supplied"; the schema trims. */
+function isOmitted(value: string | null | undefined): value is null | undefined {
+  return value == null || value.trim() === '';
+}
+
+/**
+ * Take a field the EMPLOYEE owns, refusing a value that disagrees with it.
+ *
+ * WHY THE EMPLOYEE WINS. `employees` is the payroll row — the person's name and
+ * phone as the shop keeps them — while `users` is only a login credential.
+ * `POST /api/employees { account }` already copies name and phone FROM the
+ * employee; if this door took them from the request body instead, the same
+ * person could end up with two different names depending on which screen
+ * provisioned the login.
+ *
+ * WHY REFUSE INSTEAD OF SILENTLY OVERRIDING. A client that sends a name the
+ * payroll row does not carry has a bug — a stale list, a wrong row picked in
+ * the employee picker. Quietly preferring one side would hide that bug and
+ * leave the operator looking at a form whose value never took effect, so the
+ * 400 names BOTH values and the client can see which one is wrong.
+ */
+function inheritFromEmployee(
+  field: 'name' | 'phone',
+  provided: string | null | undefined,
+  authoritative: string | null,
+  employeeId: number
+): string | null {
+  if (isOmitted(provided)) return authoritative;
+
+  if (provided.trim() !== authoritative) {
+    throw new ValidationError(
+      authoritative === null
+        ? `employeeId ${employeeId} has no ${field} on file, but the request sent "${provided.trim()}". ` +
+            `The employee record is authoritative — set the ${field} on the employee first, then bind the account.`
+        : `employeeId ${employeeId} has ${field} "${authoritative}", not "${provided.trim()}". ` +
+            `The employee record is authoritative — omit ${field} to inherit it, or correct the employee first.`
+    );
+  }
+
+  return authoritative;
+}
+
+/**
+ * Resolve the name and phone the new `users` row will carry.
+ *
+ * Two doors, ONE rule: with an employee the payroll row supplies both; without
+ * one the request must supply the name (a missing name is a 400 here, not a
+ * NOT NULL crash later).
+ */
+function resolveAccountIdentity(
+  command: CreateUserCommand,
+  linkedEmployee: { id: number; name: string; phone: string | null } | null
+): { name: string; phone: string | null } {
+  if (!linkedEmployee) {
+    if (isOmitted(command.name)) {
+      throw new ValidationError('name is required when employeeId is not supplied');
+    }
+    return {
+      name: command.name.trim(),
+      phone: isOmitted(command.phone) ? null : command.phone.trim(),
+    };
+  }
+
+  const name = inheritFromEmployee('name', command.name, linkedEmployee.name, linkedEmployee.id);
+  if (name === null) {
+    // Unreachable — `employees.name` is NOT NULL — but it keeps the type honest
+    // instead of asserting it away.
+    throw new ValidationError('The linked employee has no name on file');
+  }
+
+  return {
+    name,
+    phone: inheritFromEmployee('phone', command.phone, linkedEmployee.phone, linkedEmployee.id),
+  };
+}
 export class CreateUserUsecase {
   constructor(private readonly repo: UserRepository) {}
 
@@ -101,7 +195,40 @@ export class CreateUserUsecase {
     const role = await this.repo.findRoleById(command.roleId);
     if (!role) throw new ValidationError(`Unknown roleId ${command.roleId}: no such role exists.`);
 
-    const targetBranchId = command.branchId ?? null;
+    // ── Optional employee link ──────────────────────────────────────────────
+    // Resolved BEFORE the branch guards, because the employee's branch is what
+    // the account inherits when the client omits `branchId`. The lookup is
+    // confined to the branch this request is working in — a BRANCH caller's own
+    // branch, an ALL caller's X-Branch-Id, or no constraint for the consolidated
+    // view — so a foreign-branch employee is indistinguishable from a missing one.
+    const lookupBranchId = caller.effectiveBranchId ?? caller.branchId ?? null;
+    let linkedEmployee: { id: number; branchId: number; name: string; phone: string | null } | null =
+      null;
+
+    if (command.employeeId !== undefined) {
+      linkedEmployee = await this.repo.findEmployeeForLink(command.employeeId, lookupBranchId);
+      if (!linkedEmployee) throw new NotFoundError('Employee');
+
+      if (await this.repo.existsByEmployeeId(linkedEmployee.id)) {
+        throw new ConflictError('That employee already has a login account');
+      }
+    }
+
+    let targetBranchId = command.branchId ?? null;
+
+    if (linkedEmployee) {
+      if (command.branchId === undefined || command.branchId === null) {
+        // The branch always comes from a server-side source; here, the payroll row.
+        targetBranchId = linkedEmployee.branchId;
+      } else if (command.branchId !== linkedEmployee.branchId) {
+        // An explicit branch that disagrees with the employee's would write a
+        // user whose branch and employee's branch diverge. That is a client bug,
+        // not a tenancy violation, so it is a 400 and not a 403.
+        throw new ValidationError(
+          `employeeId ${linkedEmployee.id} belongs to branch ${linkedEmployee.branchId}, not ${command.branchId}.`
+        );
+      }
+    }
 
     if (caller.scopeType === 'BRANCH') {
       // Privilege escalation guard: a super role ignores every grant table, so a
@@ -123,6 +250,16 @@ export class CreateUserUsecase {
       }
     }
 
+    // ── Identity: the payroll row owns name and phone ───────────────────────
+    // Same rule as the branch above, for the same reason: when an employee is
+    // bound, the values on that row win. Omitted -> inherit; a disagreeing
+    // explicit value -> 400. Without an employee, `name` must come from the
+    // request (400 when missing, never a NOT NULL 500).
+    //
+    // Deliberately AFTER the escalation guards: a branch admin trying to mint a
+    // super login must be told 403, not 400 about a name it should not have sent.
+    const identity = resolveAccountIdentity(command, linkedEmployee);
+
     const email = command.email.trim().toLowerCase();
     if (await this.repo.existsByEmail(email)) {
       throw new ConflictError(`Email "${email}" is already registered`);
@@ -134,12 +271,13 @@ export class CreateUserUsecase {
     if (!plain) throw new ValidationError('A password could not be determined');
 
     const row: CreateUserRow = {
-      name: command.name,
+      name: identity.name,
       email,
       password: await hashPassword(plain),
-      phone: command.phone ?? null,
+      phone: identity.phone,
       roleId: role.id,
       branchId: targetBranchId,
+      employeeId: linkedEmployee?.id ?? null,
     };
 
     const user = await this.repo.create(row);

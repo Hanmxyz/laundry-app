@@ -101,11 +101,28 @@ export const createEmployee = async (
   next: NextFunction
 ): Promise<void> => {
   try {
-    const row = await createEmployeeUsecase.execute(
+    const result = await createEmployeeUsecase.execute(
       req.body as CreateEmployeePayload,
       writeScope(req)
     );
-    return void createdResponse(res, row, 'Employee created');
+
+    // Two legitimate 201 shapes, discriminated by the field only one of them has:
+    //   * no `account` in the request -> the bare employee row, byte-identical to
+    //     the contract the Android client already ships against;
+    //   * `account` present -> `{ employee, account, temporaryPassword? }`.
+    // `temporaryPassword` is in this response and NOWHERE else: the operator has
+    // to hand it over, and no later read can produce it again.
+    if ('account' in result) {
+      return void createdResponse(
+        res,
+        result,
+        result.temporaryPassword
+          ? 'Employee and login account created. The temporary password is shown once — deliver it now.'
+          : 'Employee and login account created'
+      );
+    }
+
+    return void createdResponse(res, result, 'Employee created');
   } catch (err) {
     next(err);
   }
