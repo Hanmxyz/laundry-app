@@ -1048,12 +1048,25 @@
       },
       "response": {
         "success": true,
-        "data": [],
+        "data": [
+          {
+            "id": 1,
+            "branchId": 1,
+            "kind": "OPERATIONAL",
+            "category": "DETERJEN",
+            "amount": "200000.00",
+            "note": "Restock",
+            "recordedBy": 1834,
+            "recordedAt": "2026-01-01T00:00:00.000Z",
+            "status": "ACTIVE",
+            "items": []
+          }
+        ],
         "meta": {
           "page": 1,
-          "limit": 10,
-          "total": 0,
-          "totalPages": 0
+          "limit": 5,
+          "total": 1,
+          "totalPages": 1
         }
       }
     },
@@ -1063,7 +1076,7 @@
       "request": {
         "header": {
           "Authorization": "Bearer <token>",
-          "X-Branch-Id": 1
+          "X-Branch-Id": 2
         },
         "body": {
           "category": "LISTRIK",
@@ -1071,7 +1084,83 @@
           "note": "token listrik"
         }
       },
-      "notes": "Free-text category (LISTRIK/AIR/GAS/GAJI/LAINNYA). Soft-delete = PATCH /api/expenses/:id/status {status:\"INACTIVE\"}."
+      "notes": "OPERATIONAL (kind defaults to OPERATIONAL, so this body is the whole contract). Free-text category (LISTRIK/AIR/GAS/GAJI/LAINNYA). Soft-delete = PATCH /api/expenses/:id/status {status:\"INACTIVE\"}. To buy stock, use pengeluaran_restock_create instead — that is the only body that touches the shelf."
+    },
+    "pengeluaran_restock_create": {
+      "url": "http://localhost:3100/api/expenses",
+      "method": "POST",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 2
+        },
+        "body": {
+          "kind": "RESTOCK",
+          "category": "RESTOCK",
+          "note": "Soap and softener from supplier",
+          "items": [
+            {
+              "serviceId": 1,
+              "quantity": 20,
+              "unitCost": "7500"
+            },
+            {
+              "serviceId": 2,
+              "quantity": 10,
+              "unitCost": "12000"
+            }
+          ]
+        }
+      },
+      "response": {
+        "success": true,
+        "data": {
+          "id": 1,
+          "branchId": 1,
+          "kind": "RESTOCK",
+          "category": "RESTOCK",
+          "amount": "270000.00",
+          "note": "Soap and softener from supplier",
+          "recordedBy": 1,
+          "recordedAt": "2026-01-01T00:00:00.000Z",
+          "status": "ACTIVE",
+          "items": [
+            {
+              "serviceId": 1,
+              "code": "CK-SABUN",
+              "name": "Sabun Cuci",
+              "unitType": "PCS",
+              "quantity": 20,
+              "unitCost": "7500.00",
+              "subtotal": "150000.00"
+            },
+            {
+              "serviceId": 2,
+              "code": "CK-SOFT",
+              "name": "Softener",
+              "unitType": "LITER",
+              "quantity": 10,
+              "unitCost": "12000.00",
+              "subtotal": "120000.00"
+            }
+          ]
+        }
+      },
+      "notes": "Restocking the branch shelf. `amount` is DERIVED, never sent: the server computes sum(quantity x unitCost) and a body carrying `amount` is a 400 (\"amount is computed from the restock lines and cannot be sent\"). One transaction writes the expense, its expense_items lines and one PURCHASE stock movement per line, so money can never be recorded without the stock it bought. Each line must name an ACTIVE, stock-tracked service that is either global (branch_id NULL) or owned by this branch; a duplicate serviceId is a 400. A delivery fee, a discount or a rounding difference is a SEPARATE operational expense — that is what `category` is for. GUARD: this body needs canCreate on menu \"branchExpenses\" (ADMIN_CABANG only), so a cashier holding only \"expenses\" gets 403 here and 201 on pengeluaran_create."
+    },
+    "pengeluaran_restock_void": {
+      "url": "http://localhost:3100/api/expenses/:id/status",
+      "method": "PATCH",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 2
+        },
+        "body": {
+          "status": "INACTIVE"
+        }
+      },
+      "notes": "Voiding a RESTOCK expense reverses the shelf movement in the same transaction (one PURCHASE_VOID row per line, negative quantity). It REFUSES with 409 when a line's stock was already sold or counted down — the message names the item and the quantity still on the shelf, and nothing is written; record a manual count (PUT /api/branch-stocks/:serviceId) first, then void. Re-sending the current status writes no movement rows at all (idempotent). Re-activating (ACTIVE) adds the quantity back. Needs canUpdate on menu \"branchExpenses\" in addition to \"expenses\"."
     },
     "rekapShift": {
       "url": "http://localhost:3100/api/reports/shift-recap?date=2026-12-02&shiftTemplateId=1",

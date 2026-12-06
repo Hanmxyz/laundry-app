@@ -200,7 +200,17 @@ function screen(url, method, request, response, opts) {
     : null;
   const receivables = await api('GET', '/api/receivables', { token, branchId: branch.id });
   const voidReqs = await api('GET', '/api/void-requests', { token, branchId: branch.id });
-  const expenses = await api('GET', '/api/expenses', { token, branchId: branch.id });
+  // The expense screen has to show BOTH kinds a client must render, so it is
+  // captured against a branch that actually has rows. The central branch is
+  // empty, and an empty `data: []` would have hidden the new `kind` / `items`
+  // fields from the contract entirely.
+  let expenseBranch = branch;
+  let expenses = { status: 404, json: { data: [] } };
+  for (const b of branches.json.data || []) {
+    const e = await api('GET', '/api/expenses?limit=5', { token, branchId: b.id });
+    if (e.json?.data?.length) { expenses = e; expenseBranch = b; break; }
+  }
+  console.log('expense branch:', expenseBranch?.id, (expenses.json?.data || []).length, 'expense(s)');
   const recap = await api('GET', '/api/reports/shift-recap', { token, branchId: branch.id });
   const closures = await api('GET', '/api/shift-closures', { token, branchId: branch.id });
   const stockItems = await api('GET', '/api/reports/stock-items', { token, branchId: branch.id });
@@ -687,13 +697,64 @@ function screen(url, method, request, response, opts) {
       },
 
       // ---- expenses ----
-      pengeluaran: screen('/api/expenses?from=2026-12-01&to=2026-12-31', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, expenses.json),
+      // `kind` is the mode: OPERATIONAL moves money only, RESTOCK moves money AND
+      // raises the branch's shelf counter. `items` is `[]` for every operational
+      // row, never null.
+      pengeluaran: screen(
+        '/api/expenses?from=2026-12-01&to=2026-12-31',
+        'GET',
+        { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': expenseBranch.id } },
+        expenses.json
+      ),
 
       pengeluaran_create: {
         url: BASE + '/api/expenses',
         method: 'POST',
-        request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id }, body: { category: 'LISTRIK', amount: '50000', note: 'token listrik' } },
-        notes: 'Free-text category (LISTRIK/AIR/GAS/GAJI/LAINNYA). Soft-delete = PATCH /api/expenses/:id/status {status:"INACTIVE"}.',
+        request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': expenseBranch.id }, body: { category: 'LISTRIK', amount: '50000', note: 'token listrik' } },
+        notes: 'OPERATIONAL (kind defaults to OPERATIONAL, so this body is the whole contract). Free-text category (LISTRIK/AIR/GAS/GAJI/LAINNYA). Soft-delete = PATCH /api/expenses/:id/status {status:"INACTIVE"}. To buy stock, use pengeluaran_restock_create instead — that is the only body that touches the shelf.',
+      },
+
+      pengeluaran_restock_create: {
+        url: BASE + '/api/expenses',
+        method: 'POST',
+        request: {
+          header: { Authorization: 'Bearer <token>', 'X-Branch-Id': expenseBranch.id },
+          body: {
+            kind: 'RESTOCK',
+            category: 'RESTOCK',
+            note: 'Soap and softener from supplier',
+            items: [
+              { serviceId: 1, quantity: 20, unitCost: '7500' },
+              { serviceId: 2, quantity: 10, unitCost: '12000' },
+            ],
+          },
+        },
+        response: {
+          success: true,
+          data: {
+            id: 1,
+            branchId: 1,
+            kind: 'RESTOCK',
+            category: 'RESTOCK',
+            amount: '270000.00',
+            note: 'Soap and softener from supplier',
+            recordedBy: 1,
+            recordedAt: '2026-01-01T00:00:00.000Z',
+            status: 'ACTIVE',
+            items: [
+              { serviceId: 1, code: 'CK-SABUN', name: 'Sabun Cuci', unitType: 'PCS', quantity: 20, unitCost: '7500.00', subtotal: '150000.00' },
+              { serviceId: 2, code: 'CK-SOFT', name: 'Softener', unitType: 'LITER', quantity: 10, unitCost: '12000.00', subtotal: '120000.00' },
+            ],
+          },
+        },
+        notes: 'Restocking the branch shelf. `amount` is DERIVED, never sent: the server computes sum(quantity x unitCost) and a body carrying `amount` is a 400 ("amount is computed from the restock lines and cannot be sent"). One transaction writes the expense, its expense_items lines and one PURCHASE stock movement per line, so money can never be recorded without the stock it bought. Each line must name an ACTIVE, stock-tracked service that is either global (branch_id NULL) or owned by this branch; a duplicate serviceId is a 400. A delivery fee, a discount or a rounding difference is a SEPARATE operational expense — that is what `category` is for. GUARD: this body needs canCreate on menu "branchExpenses" (ADMIN_CABANG only), so a cashier holding only "expenses" gets 403 here and 201 on pengeluaran_create.',
+      },
+
+      pengeluaran_restock_void: {
+        url: BASE + '/api/expenses/:id/status',
+        method: 'PATCH',
+        request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': expenseBranch.id }, body: { status: 'INACTIVE' } },
+        notes: 'Voiding a RESTOCK expense reverses the shelf movement in the same transaction (one PURCHASE_VOID row per line, negative quantity). It REFUSES with 409 when a line\'s stock was already sold or counted down — the message names the item and the quantity still on the shelf, and nothing is written; record a manual count (PUT /api/branch-stocks/:serviceId) first, then void. Re-sending the current status writes no movement rows at all (idempotent). Re-activating (ACTIVE) adds the quantity back. Needs canUpdate on menu "branchExpenses" in addition to "expenses".',
       },
 
       // ---- reports ----

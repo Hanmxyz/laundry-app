@@ -307,4 +307,69 @@ describe('docs/apicontractMobile.json', () => {
     expect(all.request.header).not.toHaveProperty('X-Branch-Id');
     expect(all.notes).toContain('branch comes back null');
   });
+
+  it('documents the expense mode on every row, items included', () => {
+    // `kind` decides whether a row is plain money out or money out that also
+    // raised the shelf. A client that cannot read it will render a restock as an
+    // ordinary expense and lose the link to the stock it bought.
+    const rows: Array<Record<string, unknown>> = contract.pengeluaran.response.data;
+
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect(['OPERATIONAL', 'RESTOCK']).toContain(row.kind);
+      // Always an array, never null and never absent: the client maps over it
+      // unconditionally.
+      expect(Array.isArray(row.items)).toBe(true);
+      // Money is a 2-decimal STRING, the same as every other money field.
+      expect(String(row.amount)).toMatch(/^-?\d+\.\d{2}$/);
+    }
+  });
+
+  it('documents the restock body as lines, with the amount derived server-side', () => {
+    const screen = contract.pengeluaran_restock_create;
+    const body = screen.request.body;
+
+    expect(screen.url).toContain('/api/expenses');
+    expect(screen.method).toBe('POST');
+    expect(body.kind).toBe('RESTOCK');
+    // `amount` must NOT appear in the request: it is computed from the lines, and
+    // a client that sends it gets a 400 rather than a silently ignored field.
+    expect(body).not.toHaveProperty('amount');
+    expect(Array.isArray(body.items)).toBe(true);
+    for (const line of body.items) {
+      expect(line).toHaveProperty('serviceId');
+      expect(line).toHaveProperty('quantity');
+      expect(line).toHaveProperty('unitCost');
+    }
+
+    // The response proves the arithmetic the server performs, so the client never
+    // has to add the lines up itself.
+    const data = screen.response.data;
+    expect(data.kind).toBe('RESTOCK');
+    expect(data.items).toHaveLength(body.items.length);
+    const sum = data.items.reduce(
+      (acc: number, item: Record<string, unknown>) => acc + Math.round(Number(item.subtotal) * 100),
+      0
+    );
+    expect(Math.round(Number(data.amount) * 100)).toBe(sum);
+
+    // Two facts the client cannot guess from the shape alone.
+    expect(screen.notes).toContain('DERIVED');
+    expect(screen.notes).toContain('branchExpenses');
+    expect(screen.notes).toContain('PURCHASE');
+  });
+
+  it('documents the restock void as a shelf reversal on the shared status route', () => {
+    const screen = contract.pengeluaran_restock_void;
+
+    // Same route as the operational soft-delete: there is no second endpoint to
+    // learn, only a different consequence.
+    expect(screen.url).toContain('/api/expenses/:id/status');
+    expect(screen.method).toBe('PATCH');
+    expect(screen.request.body.status).toBe('INACTIVE');
+    expect(screen.notes).toContain('PURCHASE_VOID');
+    // The refusal is the interesting half: a void that cannot reverse the shelf
+    // must say so and write nothing, not silently half-apply.
+    expect(screen.notes).toContain('409');
+  });
 });

@@ -239,6 +239,7 @@ model Service {
   /// Per-branch price overrides (Wave 6, Android: HargaOutlet).
   branchPrices   BranchServicePrice[]
   priceHistories PriceHistory[]
+  expenseItems   ExpenseItem[]
 
   @@index([category])
   @@index([isActive])
@@ -363,6 +364,11 @@ enum StockMovementType {
   RESTORE
   TRANSFER_IN
   TRANSFER_OUT
+  /// A branch bought stock from a supplier (a RESTOCK expense). Raises the
+  /// shelf counter; not a transfer and not a human correction.
+  PURCHASE
+  /// A voided RESTOCK expense, reversed. Lowers the shelf counter again.
+  PURCHASE_VOID
 }
 
 /// Append-only history of every stock change, at branch level.
@@ -649,6 +655,10 @@ model VoidRequest {
 model Expense {
   id         Int      @id @default(autoincrement()) @map("id")
   branchId   Int      @map("branch_id")
+  /// OPERATIONAL = money out only. RESTOCK = money out AND the branch's shelf
+  /// counter goes up, one `expense_items` row per item. Default keeps every
+  /// pre-existing row operational.
+  expenseKind ExpenseKind @default(OPERATIONAL) @map("expense_kind")
   category   String   @map("category") @db.VarChar(50)
   amount     Decimal  @map("amount") @db.Decimal(14, 2)
   note       String?  @map("note") @db.VarChar(255)
@@ -660,15 +670,43 @@ model Expense {
 
   branch   Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
   recorder User?  @relation(fields: [recordedBy], references: [id], onDelete: SetNull)
+  items    ExpenseItem[]
 
   @@index([branchId, recordedAt])
   @@map("expenses")
+}
+
+/// One item bought on a RESTOCK expense. There is no stored subtotal: it is
+/// quantity x unit_cost, computed by the domain builder so it can never
+/// disagree with its inputs.
+model ExpenseItem {
+  id        Int      @id @default(autoincrement()) @map("id")
+  expenseId Int      @map("expense_id")
+  serviceId Int      @map("service_id")
+  quantity  Int      @map("quantity")
+  unitCost  Decimal  @map("unit_cost") @db.Decimal(14, 2)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  expense Expense @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  service Service @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+
+  @@unique([expenseId, serviceId])
+  @@index([serviceId])
+  @@map("expense_items")
 }
 
 /// Expenses are voided, never deleted.
 enum ExpenseStatus {
   ACTIVE
   INACTIVE
+}
+
+/// A branch expense is either plain money out, or money out that buys stock
+/// (a restock). The distinction decides whether `expense_items` and a
+/// `PURCHASE` stock movement are written alongside the expense row.
+enum ExpenseKind {
+  OPERATIONAL
+  RESTOCK
 }
 
 /// A shift-close SNAPSHOT (Android: TutupKasir) — the rekap frozen at the

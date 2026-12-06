@@ -33,7 +33,10 @@ function actorId(req: Request): number | null {
   return req.user?.id ?? null;
 }
 
-/** GET /api/expenses — scoped, paginated. `?from=`, `?to=`, `?category=`, `?status=`. */
+/**
+ * GET /api/expenses — scoped, paginated.
+ * `?from=`, `?to=`, `?category=`, `?status=`, `?kind=OPERATIONAL|RESTOCK`.
+ */
 export const listExpenses = async (
   req: Request,
   res: Response,
@@ -45,7 +48,7 @@ export const listExpenses = async (
       ['category', 'note'],
       'id',
       'desc',
-      ['from', 'to', 'category', 'status']
+      ['from', 'to', 'category', 'status', 'kind']
     );
     const { items, total } = await listUsecase.execute(params, req.baseWhere ?? {});
     return void paginatedResponse(res, items, getPaginationMeta(params, total));
@@ -96,7 +99,8 @@ export const setExpenseStatus = async (
     const row = await setStatusUsecase.execute(
       parseIdParam(req.params.id),
       req.body as ExpenseStatusPayload,
-      writeScope(req)
+      writeScope(req),
+      actorId(req)
     );
     return void successResponse(res, row);
   } catch (error) {

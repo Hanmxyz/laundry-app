@@ -70,7 +70,19 @@ export interface StockMovementRecord {
   serviceId: number;
   serviceCode: string;
   serviceName: string;
-  type: 'OPENING' | 'ADJUSTMENT' | 'SALE' | 'RESTORE' | 'TRANSFER_IN' | 'TRANSFER_OUT';
+  /**
+   * `PURCHASE` is a restock expense raising the shelf counter; `PURCHASE_VOID`
+   * is that same expense being voided and the counter dropping again.
+   */
+  type:
+    | 'OPENING'
+    | 'ADJUSTMENT'
+    | 'SALE'
+    | 'RESTORE'
+    | 'TRANSFER_IN'
+    | 'TRANSFER_OUT'
+    | 'PURCHASE'
+    | 'PURCHASE_VOID';
   /** Signed delta: positive counted in, negative counted out. */
   quantity: number;
   quantityBefore: number;

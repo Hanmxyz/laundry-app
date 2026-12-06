@@ -60,6 +60,9 @@ export const MENU_KEYS = [
   'branchStock',
   'stockMovements',
   'expenses',
+  // The branch-owner restock grant: `expenses` alone must never move stock, so a
+  // RESTOCK expense (and its reversal) requires this key on top of it.
+  'branchExpenses',
   'voidRequests',
   'shiftClosures',
   'coinMovements',

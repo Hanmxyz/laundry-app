@@ -96,6 +96,10 @@ export const RBAC_MATRIX: readonly RoleGrantMatrix[] = [
   },
   {
     role: 'PUSAT_AUDITOR',
+    // Read on every key, `branchExpenses` included: an auditor has to be able to
+    // see what a branch bought. The grant that moves stock is canCreate /
+    // canUpdate, and this role holds neither — so the read-only invariant of
+    // phase2b ("every menu is readable") stays true.
     grants: readAllWithWrites(),
   },
   {
@@ -122,6 +126,11 @@ export const RBAC_MATRIX: readonly RoleGrantMatrix[] = [
       receivables: { canCreate: true, canUpdate: true },
       shiftTemplates: { canCreate: true, canUpdate: true },
       expenses: { canCreate: true, canUpdate: true },
+      // Restocking the branch's own shelf: this is the branch owner's grant, and
+      // it is what a RESTOCK expense (plus its void/re-activate) requires on top
+      // of `expenses`. Read comes from `readAllWithWrites`. KASIR and GUDANG get
+      // no row at all, so a cashier cannot add stock by filing an expense.
+      branchExpenses: { canCreate: true, canUpdate: true },
       // Decides (approve/reject) void requests; a requester cannot decide own.
       voidRequests: { canCreate: true, canUpdate: true },
       // Closes the shift (TutupKasir): full control over the snapshot.
