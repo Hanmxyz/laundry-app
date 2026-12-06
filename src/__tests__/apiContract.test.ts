@@ -77,4 +77,46 @@ describe('docs/apicontractMobile.json', () => {
     // the same reason the responses are.
     expect(body.email).toBe('<email>');
   });
+
+  it('documents the per-nota report with both a live and a voided sample', () => {
+    const payload = contract.laporanTransaksi.response.data;
+
+    // Every key the shift-recap twin carried before the per-nota array was added
+    // must survive: the Android client reads `rows`/`groups`/`grand` too.
+    for (const key of ['branchId', 'branchName', 'from', 'to', 'itemServices', 'services', 'rows', 'groups', 'grand']) {
+      expect(payload).toHaveProperty(key);
+    }
+
+    const txs: Array<Record<string, unknown>> = payload.transactions;
+    // A client has to render a cancelled nota differently, so the contract is
+    // only complete when it shows one of each.
+    expect(txs.some((tx) => tx.voided === false)).toBe(true);
+    expect(txs.some((tx) => tx.voided === true)).toBe(true);
+
+    const live = txs.find((tx) => tx.voided === false) as Record<string, unknown>;
+    const voided = txs.find((tx) => tx.voided === true) as Record<string, unknown>;
+
+    // Money crosses the wire as a STRING (integer cents), quantities as numbers.
+    expect(typeof live.cash).toBe('string');
+    expect(typeof live.qris).toBe('string');
+    expect(typeof live.bb).toBe('string');
+    // The quantities map must not be collapsed to "..." — it is the whole point
+    // of the per-nota row, and the default trim depth used to eat it.
+    expect(typeof live.quantities).toBe('object');
+    expect(live.quantities).not.toBe('...');
+    // A void cancels the money but keeps the goods on the line.
+    expect(Number(voided.cash)).toBe(0);
+    expect(Number(voided.qris)).toBe(0);
+    expect(Number(voided.bb)).toBe(0);
+    expect(Object.keys(voided.quantities as object).length).toBeGreaterThan(0);
+  });
+
+  it('points the report screens at real routes', () => {
+    // A rename that only touched the router would leave the contract advertising
+    // a 404 to the client, and nothing else in the build would notice.
+    expect(contract.laporanTransaksi.url).toContain('/api/reports/shift-recap-rows');
+    expect(contract.laporanTransaksi_excel.url).toContain('/api/reports/shift-recap/export');
+    expect(contract.laporanTransaksi.method).toBe('GET');
+    expect(contract.laporanTransaksi_excel.method).toBe('GET');
+  });
 });

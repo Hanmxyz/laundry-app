@@ -84,6 +84,7 @@ Multi-branch laundry POS backend API — Express 5 + TypeScript 5 + Prisma 7 (`@
 - `GET /api/branch-stocks/movements` is registered **BEFORE** `PUT /:serviceId` in the router — Express matches in declaration order, so the reverse would treat `movements` as a service id.
 - Grants: `branchStock` is R for KASIR, RU for ADMIN_CABANG and GUDANG, R for PUSAT_AUDITOR (built from `MENU_KEYS`). A cashier reads the shelf but never edits the count — a sale moves stock through the order module, which will write its own `SALE` row.
 - Seeding counts only fills counters that **do not exist yet**; an existing count is reported `(kept)` and left untouched, so `npm run db:seed` can never overwrite a real shelf count with a fixture number.
+- IMPORTANT: every seed row is upserted by its business `code`, so the code in `src/seed.ts` must match the code the app already wrote in production. `ITEM_SERVICES` once carried an `ACC-SABUN` prefix left over from the dropped `products` table while the live row was `SABUN`; because the upsert key is `code`, re-running the seed created a SECOND Sabun and orphaned the old stock ledger instead of reconciling it. Verify a re-seed reconciles rather than duplicates: the run must print `SABUN=<n> (kept)` and `SELECT name FROM services GROUP BY name HAVING COUNT(*) > 1` must return nothing.
 
 ## Shift templates (Wave 2 — live shift windows)
 - `GET /api/shift-templates`, `GET /api/shift-templates/:id`, `POST /api/shift-templates`, `PUT /api/shift-templates/:id`, `PATCH /api/shift-templates/:id/status`. Migration `20261130120000_shift_templates_live`.
@@ -124,6 +125,16 @@ Multi-branch laundry POS backend API — Express 5 + TypeScript 5 + Prisma 7 (`@
 - `POST /api/shift-closures {businessDate, shiftTemplateId, physicalCash?}` (menu key `shiftClosures`) — Android TutupKasir. The server RECOMPUTES the recap at close time and freezes it (snapshot JSON); client takings are never accepted. `variance = physicalCash - cash` is server-computed (NULL without a physical count). One closure per (branch, date, shift): UNIQUE index, a second close is a 409. `GET /api/shift-closures?from&to` (paginated), `GET /api/shift-closures/:id`. NO update/delete — closures are immutable history. Migration `20261130180000_shift_closures` (`scripts/migrations/apply-20261130180000-shift-closures.sh`).
 - Grants: `shiftClosures` CR for KASIR, CRU for ADMIN_CABANG (read via read-all + canCreate), R for PUSAT_AUDITOR; `reports` R for KASIR/ADMIN_CABANG/PUSAT_AUDITOR.
 - Recap money math is integer-cents accumulation — never float-sum a Decimal.
+
+## Per-nota report + Excel export
+- `GET /api/reports/shift-recap/export?from&to` (menu key `reports`) streams an `.xlsx` with TWO sheets. Sheet 1 `Rekap` is ONE ROW PER NOTA — `No. | TANGGAL | SHIFT | STAFF | CUSTOMER`, then one column per service SOLD in the range named `<Service Name> (<unit>)`, then `QRIS | CASH | BB`. Sheet 2 `Shift Recap` is the per-shift aggregate under the same column rule.
+- `GET /api/reports/shift-recap-rows?from&to` is the JSON twin: the aggregate payload PLUS a `transactions` array, one object per nota with `quantities` keyed by service id. Money on the wire stays a STRING.
+- IMPORTANT: the service-column set is derived from `order_items` IN THE RANGE, never from the service catalogue. The catalogue accumulates test-fixture services, so a catalogue-driven version emitted whole blocks of empty columns — a service with no sales must not produce a column at all.
+- A CANCELLED nota is still listed. Its row is struck through and contributes 0 to QRIS/CASH/BB, but its quantities stay on the line because the goods did leave the shelf.
+- `Tambah Koin` is fed by `coin_movements` (`type = JUAL`, `order_id` linked), NOT by an `order_item`. A `unit_type = COIN` service never gets a service column.
+- Unit suffix comes from `services.unit_type`: `KG → kg`, `LOAD → load`, `SASET → saset`, `ITEM → pcs`, `COIN → koin`.
+- The `JUMLAH` row uses Excel `SUM` formulas over the money columns ONLY; stock/qty columns are never summed.
+- Report reads are branch-scoped like every other read: omitting `X-Branch-Id` as an ALL-scoped caller consolidates every branch, and rows then carry `branchId`/`branchName`.
 
 ## Stocks on services + coin ledger (Wave 5)
 - Migration `20261130210000_service_stocks_coin_movements`. `branch_stocks` and `stock_movements` now key on `service_id` (unique `(branch_id, service_id)`); the `products` table is DROPPED and `order_items.product_id` is gone — one column, `service_id NOT NULL`.

@@ -1,7 +1,13 @@
 import { Router } from 'express';
 import { checkPermission } from '../../../middleware/permission';
 import { resolveScope } from '../../../middleware/branchScope';
-import { getShiftRecap, getStockItemReport, getStockItemReportExcel } from '../../http/reportHandler';
+import {
+  getShiftRecap,
+  getShiftRecapExport,
+  getShiftRecapRows,
+  getStockItemReport,
+  getStockItemReportExcel,
+} from '../../http/reportHandler';
 
 const router = Router();
 
@@ -25,6 +31,28 @@ router.get(
 
 /** GET /api/reports/stock-items?from=YYYY-MM-DD&to=YYYY-MM-DD — JSON twin. */
 router.get('/stock-items', ...checkPermission('reports', 'canRead'), ...resolveScope, getStockItemReport);
+
+/**
+ * Shift recap REPORT (one row per date + shift + branch + cashier).
+ *
+ * `/shift-recap/export` and `/shift-recap-rows` are declared BEFORE the
+ * single-shift `/shift-recap` recap below: they are longer, more specific
+ * paths, and declaring them first keeps the match unambiguous.
+ */
+router.get(
+  '/shift-recap/export',
+  ...checkPermission('reports', 'canRead'),
+  ...resolveScope,
+  getShiftRecapExport
+);
+
+/** GET /api/reports/shift-recap-rows?from=YYYY-MM-DD&to=YYYY-MM-DD — JSON twin. */
+router.get(
+  '/shift-recap-rows',
+  ...checkPermission('reports', 'canRead'),
+  ...resolveScope,
+  getShiftRecapRows
+);
 
 /** GET /api/reports/shift-recap?date=YYYY-MM-DD&shiftTemplateId=N */
 router.get('/shift-recap', ...checkPermission('reports', 'canRead'), ...resolveScope, getShiftRecap);

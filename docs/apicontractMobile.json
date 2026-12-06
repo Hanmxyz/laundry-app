@@ -140,35 +140,35 @@
         "success": true,
         "data": [
           {
-            "id": 266,
+            "id": 428,
             "branchId": 1,
-            "code": "EMP-NOACC-MXBVMLGV",
+            "code": "EMP-NOACC-MXBY4JL6",
             "name": "Ahmad Tanpa Akun",
             "phone": null,
             "address": null,
             "position": "Helper",
             "joinedAt": null,
             "status": "ACTIVE",
-            "createdAt": "2026-12-06T13:27:57.644Z",
-            "updatedAt": "2026-12-06T13:27:57.644Z",
+            "createdAt": "2026-12-06T14:37:54.254Z",
+            "updatedAt": "2026-12-06T14:37:54.254Z",
             "hasAccount": false,
             "accountId": null,
             "accountEmail": null
           },
           {
-            "id": 264,
+            "id": 426,
             "branchId": 1,
-            "code": "EMP-API-MXBVMLGV",
+            "code": "EMP-API-MXBY4JL6",
             "name": "Karyawan Contoh Kontrak",
-            "phone": "081263677487",
+            "phone": "081267874090",
             "address": null,
             "position": "Kasir",
             "joinedAt": null,
             "status": "ACTIVE",
-            "createdAt": "2026-12-06T13:27:57.493Z",
-            "updatedAt": "2026-12-06T13:27:57.493Z",
+            "createdAt": "2026-12-06T14:37:54.097Z",
+            "updatedAt": "2026-12-06T14:37:54.097Z",
             "hasAccount": true,
-            "accountId": 5880,
+            "accountId": 6759,
             "accountEmail": "<email>"
           }
         ],
@@ -208,9 +208,9 @@
           "X-Branch-Id": 1
         },
         "body": {
-          "code": "EMP-ACCT-MXBVMLGV",
+          "code": "EMP-ACCT-MXBY4JL6",
           "name": "Rina Kasir Kontrak",
-          "phone": "081363677487",
+          "phone": "081367874090",
           "position": "Kasir",
           "account": {
             "email": "<email>",
@@ -223,32 +223,32 @@
         "message": "Employee and login account created. T...",
         "data": {
           "employee": {
-            "id": 265,
+            "id": 427,
             "branchId": 1,
-            "code": "EMP-ACCT-MXBVMLGV",
+            "code": "EMP-ACCT-MXBY4JL6",
             "name": "Rina Kasir Kontrak",
-            "phone": "081363677487",
+            "phone": "081367874090",
             "address": null,
             "position": "Kasir",
             "joinedAt": null,
             "status": "ACTIVE",
-            "createdAt": "2026-12-06T13:27:57.633Z",
-            "updatedAt": "2026-12-06T13:27:57.633Z",
+            "createdAt": "2026-12-06T14:37:54.241Z",
+            "updatedAt": "2026-12-06T14:37:54.241Z",
             "hasAccount": true,
-            "accountId": 5881,
+            "accountId": 6760,
             "accountEmail": "<email>"
           },
           "account": {
-            "id": 5881,
+            "id": 6760,
             "branchId": 1,
-            "employeeId": 265,
+            "employeeId": 427,
             "name": "Rina Kasir Kontrak",
             "email": "<email>",
-            "phone": "081363677487",
+            "phone": "081367874090",
             "status": "ACTIVE",
             "roleId": 4,
-            "createdAt": "2026-12-06T13:27:57.634Z",
-            "updatedAt": "2026-12-06T13:27:57.634Z",
+            "createdAt": "2026-12-06T14:37:54.244Z",
+            "updatedAt": "2026-12-06T14:37:54.244Z",
             "branch": {
               "id": 1,
               "code": "BR-CENTRAL",
@@ -297,7 +297,7 @@
         "body": {
           "email": "<email>",
           "roleId": 4,
-          "employeeId": 264
+          "employeeId": 426
         }
       },
       "response": {
@@ -305,16 +305,16 @@
         "message": "User created. Deliver the temporary p...",
         "data": {
           "user": {
-            "id": 5880,
+            "id": 6759,
             "branchId": 1,
-            "employeeId": 264,
+            "employeeId": 426,
             "name": "Karyawan Contoh Kontrak",
             "email": "<email>",
-            "phone": "081263677487",
+            "phone": "081267874090",
             "status": "ACTIVE",
             "roleId": 4,
-            "createdAt": "2026-12-06T13:27:57.562Z",
-            "updatedAt": "2026-12-06T13:27:57.562Z",
+            "createdAt": "2026-12-06T14:37:54.169Z",
+            "updatedAt": "2026-12-06T14:37:54.169Z",
             "branch": {
               "id": 1,
               "code": "BR-CENTRAL",
@@ -354,7 +354,7 @@
             "openTime": null,
             "closeTime": null,
             "createdAt": "2026-11-23T08:55:32.371Z",
-            "updatedAt": "2026-11-27T13:55:14.671Z"
+            "updatedAt": "2026-12-06T14:22:22.462Z"
           }
         ],
         "meta": {
@@ -383,7 +383,7 @@
             "description": "Accessories and consumables sold at t...",
             "status": "ACTIVE",
             "createdAt": "2026-11-26T07:03:24.874Z",
-            "updatedAt": "2026-11-27T13:55:14.718Z"
+            "updatedAt": "2026-12-06T14:22:22.509Z"
           }
         ],
         "meta": {
@@ -411,7 +411,7 @@
             "name": "Kilogram",
             "status": "ACTIVE",
             "createdAt": "2026-11-26T07:03:24.852Z",
-            "updatedAt": "2026-11-27T13:55:14.697Z"
+            "updatedAt": "2026-12-06T14:22:22.486Z"
           }
         ],
         "meta": {
@@ -449,13 +449,13 @@
             "sortOrder": 0,
             "description": "Per piece",
             "createdAt": "2026-11-26T07:03:24.908Z",
-            "updatedAt": "2026-11-27T13:55:14.751Z"
+            "updatedAt": "2026-12-06T14:22:22.554Z"
           }
         ],
         "meta": {
           "page": 1,
           "limit": 10,
-          "total": 17,
+          "total": 19,
           "totalPages": 2
         }
       }
@@ -831,7 +831,7 @@
             "remaining": "9500.00",
             "fullyPaid": false
           },
-          "printedAt": "2026-12-06T13:27:57.434Z"
+          "printedAt": "2026-12-06T14:37:54.014Z"
         }
       },
       "notes": "customer is null for a walk-in (no customer row) — order.customerPhone still carries the number snapshotted on the nota, so the WhatsApp button works either way"
@@ -1055,6 +1055,350 @@
         }
       }
     },
+    "laporanTransaksi": {
+      "url": "http://localhost:3100/api/reports/shift-recap-rows?from=2026-12-02&to=2026-12-04",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 2
+        }
+      },
+      "response": {
+        "success": true,
+        "data": {
+          "branchId": 2,
+          "branchName": "Istiqomah",
+          "from": "2026-12-02",
+          "to": "2026-12-04",
+          "itemServices": [
+            {
+              "id": 1008,
+              "code": "SABUN",
+              "name": "Sabun"
+            }
+          ],
+          "services": [
+            {
+              "id": 1,
+              "code": "CK-LIPAT",
+              "name": "Cuci Kering Lipat"
+            },
+            {
+              "id": 2,
+              "code": "CUCI",
+              "name": "Cuci Saja"
+            }
+          ],
+          "rows": [
+            {
+              "date": "2026-12-02",
+              "shiftId": 426,
+              "shiftName": "MALAM",
+              "branchId": 2,
+              "branchName": "Istiqomah",
+              "cashierUserId": 1953,
+              "cashierName": "Suki",
+              "cash": "84500.00",
+              "qris": "0.00",
+              "receivable": "0.00",
+              "orderCount": 4,
+              "items": {
+                "1008": {
+                  "stok": null,
+                  "jual": 1,
+                  "sisa": null,
+                  "bb": 0,
+                  "qris": 0,
+                  "cash": 1,
+                  "jumlah": "2000.00"
+                }
+              },
+              "services": {
+                "1": {
+                  "qty": 0.5,
+                  "jumlah": "3500.00"
+                },
+                "2": {
+                  "qty": 3,
+                  "jumlah": "15000.00"
+                },
+                "3": {
+                  "qty": 0,
+                  "jumlah": "0.00"
+                },
+                "4": {
+                  "qty": 0.5,
+                  "jumlah": "3000.00"
+                },
+                "5": {
+                  "qty": 2,
+                  "jumlah": "55000.00"
+                },
+                "8": {
+                  "qty": 0.5,
+                  "jumlah": "6000.00"
+                }
+              },
+              "total": "84500.00"
+            },
+            {
+              "date": "2026-12-03",
+              "shiftId": 424,
+              "shiftName": "PAGI",
+              "branchId": 2,
+              "branchName": "Istiqomah",
+              "cashierUserId": 1953,
+              "cashierName": "Suki",
+              "cash": "198500.00",
+              "qris": "0.00",
+              "receivable": "0.00",
+              "orderCount": 1,
+              "items": {
+                "1008": {
+                  "stok": null,
+                  "jual": 0,
+                  "sisa": null,
+                  "bb": 0,
+                  "qris": 0,
+                  "cash": 0,
+                  "jumlah": "0.00"
+                }
+              },
+              "services": {
+                "1": {
+                  "qty": 0,
+                  "jumlah": "0.00"
+                },
+                "2": {
+                  "qty": 0.5,
+                  "jumlah": "2500.00"
+                },
+                "3": {
+                  "qty": 4,
+                  "jumlah": "16000.00"
+                },
+                "4": {
+                  "qty": 0,
+                  "jumlah": "0.00"
+                },
+                "5": {
+                  "qty": 6,
+                  "jumlah": "180000.00"
+                },
+                "8": {
+                  "qty": 0,
+                  "jumlah": "0.00"
+                }
+              },
+              "total": "198500.00"
+            }
+          ],
+          "groups": [
+            {
+              "date": "2026-12-02",
+              "shiftId": 426,
+              "shiftName": "MALAM",
+              "branchId": 2,
+              "branchName": "Istiqomah",
+              "cashierRows": [
+                {
+                  "date": "2026-12-02",
+                  "shiftId": 426,
+                  "shiftName": "MALAM",
+                  "branchId": 2,
+                  "branchName": "Istiqomah",
+                  "cashierUserId": 1953,
+                  "cashierName": "Suki",
+                  "cash": "84500.00",
+                  "qris": "0.00",
+                  "receivable": "0.00",
+                  "orderCount": 4,
+                  "items": "...",
+                  "services": "...",
+                  "total": "84500.00"
+                }
+              ],
+              "subtotal": {
+                "date": "2026-12-02",
+                "shiftId": 426,
+                "shiftName": "MALAM",
+                "branchId": 2,
+                "branchName": "Istiqomah",
+                "cash": "84500.00",
+                "qris": "0.00",
+                "receivable": "0.00",
+                "orderCount": 4,
+                "expenses": "0.00",
+                "items": {
+                  "1008": "..."
+                },
+                "services": {
+                  "1": "...",
+                  "2": "...",
+                  "3": "...",
+                  "4": "...",
+                  "5": "...",
+                  "8": "..."
+                },
+                "total": "84500.00"
+              }
+            },
+            {
+              "date": "2026-12-03",
+              "shiftId": 424,
+              "shiftName": "PAGI",
+              "branchId": 2,
+              "branchName": "Istiqomah",
+              "cashierRows": [
+                {
+                  "date": "2026-12-03",
+                  "shiftId": 424,
+                  "shiftName": "PAGI",
+                  "branchId": 2,
+                  "branchName": "Istiqomah",
+                  "cashierUserId": 1953,
+                  "cashierName": "Suki",
+                  "cash": "198500.00",
+                  "qris": "0.00",
+                  "receivable": "0.00",
+                  "orderCount": 1,
+                  "items": "...",
+                  "services": "...",
+                  "total": "198500.00"
+                }
+              ],
+              "subtotal": {
+                "date": "2026-12-03",
+                "shiftId": 424,
+                "shiftName": "PAGI",
+                "branchId": 2,
+                "branchName": "Istiqomah",
+                "cash": "198500.00",
+                "qris": "0.00",
+                "receivable": "0.00",
+                "orderCount": 1,
+                "expenses": "0.00",
+                "items": {
+                  "1008": "..."
+                },
+                "services": {
+                  "1": "...",
+                  "2": "...",
+                  "3": "...",
+                  "4": "...",
+                  "5": "...",
+                  "8": "..."
+                },
+                "total": "198500.00"
+              }
+            }
+          ],
+          "grand": {
+            "cash": "362000.00",
+            "qris": "46000.00",
+            "receivable": "0.00",
+            "orderCount": 9,
+            "expenses": "0.00",
+            "items": {
+              "1008": {
+                "stok": null,
+                "jual": 0,
+                "sisa": null,
+                "bb": 0,
+                "qris": 0,
+                "cash": 0,
+                "jumlah": "2000.00"
+              }
+            },
+            "services": {
+              "1": {
+                "qty": 0,
+                "jumlah": "35000.00"
+              },
+              "2": {
+                "qty": 0,
+                "jumlah": "25000.00"
+              },
+              "3": {
+                "qty": 0,
+                "jumlah": "22000.00"
+              },
+              "4": {
+                "qty": 0,
+                "jumlah": "17000.00"
+              },
+              "5": {
+                "qty": 0,
+                "jumlah": "295000.00"
+              },
+              "8": {
+                "qty": 0,
+                "jumlah": "12000.00"
+              }
+            },
+            "total": "408000.00"
+          },
+          "transactions": [
+            {
+              "number": 1,
+              "date": "2026-12-02",
+              "shiftName": "MALAM",
+              "staff": "Suki",
+              "customer": "Tes Suki",
+              "status": "PICKED_UP",
+              "voided": false,
+              "quantities": {
+                "5": 1
+              },
+              "coins": 0,
+              "qris": "0.00",
+              "cash": "25000.00",
+              "bb": "0.00"
+            },
+            {
+              "number": 4,
+              "date": "2026-12-02",
+              "shiftName": "MALAM",
+              "staff": "Suki",
+              "customer": "Edo",
+              "status": "CANCELLED",
+              "voided": true,
+              "quantities": {
+                "1": 0.5,
+                "3": 0.5,
+                "5": 1
+              },
+              "coins": 0,
+              "qris": "0.00",
+              "cash": "0.00",
+              "bb": "0.00"
+            }
+          ]
+        }
+      }
+    },
+    "laporanTransaksi_all": {
+      "url": "http://localhost:3100/api/reports/shift-recap-rows?from=2026-12-02&to=2026-12-04",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>"
+        }
+      },
+      "notes": "CONSOLIDATED (owner only, ALL scope): omit X-Branch-Id -> every branch in one payload, rows and transactions carry branchId/branchName. Branch-scoped callers are always pinned to their own branch. The `transactions` array is the per-NOTA twin of the Excel `Rekap` sheet, so its length equals that sheet's data-row count."
+    },
+    "laporanTransaksi_excel": {
+      "url": "http://localhost:3100/api/reports/shift-recap/export?from=2026-12-02&to=2026-12-04",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 2
+        }
+      },
+      "notes": "Streams an .xlsx (Content-Disposition attachment) with TWO sheets. Sheet 1 \"Rekap\" is ONE ROW PER NOTA: No. | TANGGAL | SHIFT | STAFF | CUSTOMER, then one column per service SOLD in the range named \"<Service Name> (<unit>)\" (unit from services.unit_type: KG->kg, LOAD->load, SASET->saset, ITEM->pcs, COIN->koin), then QRIS | CASH | BB. A CANCELLED nota is still listed but its row is struck through and contributes 0 money. Tambah Koin is fed by the coin ledger (coin_movements type JUAL), NOT by an order_item. Sheet 2 \"Shift Recap\" is the per-shift aggregate (same service-column rule). A service with no sales in the range gets NO column. JUMLAH row sums only the money columns."
+    },
     "laporanStokItem_all": {
       "url": "http://localhost:3100/api/reports/stock-items?from=2026-12-01&to=2026-12-31",
       "method": "GET",
@@ -1100,13 +1444,13 @@
         "message": "Branch stock fetched",
         "data": [
           {
-            "serviceId": 1008,
-            "code": "SABUN",
-            "name": "Sabun",
+            "serviceId": 3257,
+            "code": "DOWNY",
+            "name": "Downy",
             "unitType": "SASET",
-            "price": "2000",
+            "price": "1000",
             "quantity": 0,
-            "minStock": 5,
+            "minStock": 10,
             "status": "HABIS",
             "belowMinStock": true,
             "hasCount": false,
@@ -1276,7 +1620,7 @@
         "data": {
           "id": 1,
           "freeEvery": 2,
-          "updatedAt": "2026-12-06T13:26:27.153Z",
+          "updatedAt": "2026-12-06T14:34:05.774Z",
           "updatedBy": 1
         }
       }

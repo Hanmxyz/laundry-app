@@ -284,21 +284,26 @@ interface SeedItemService {
  */
 const ITEM_SERVICES: SeedItemService[] = [
   {
-    code: 'ACC-SABUN',
+    // Codes match the rows the app already created in production (`SABUN`,
+    // `DOWNY`, `KRESEK`). The old `ACC-*` prefix was a leftover from the
+    // retired `products` table; because the upsert key is `code`, re-running
+    // the seed with that prefix would have created a SECOND Sabun row instead
+    // of reconciling the existing one, orphaning its stock ledger.
+    code: 'SABUN',
     name: 'Sabun',
-    price: '1000.00',
-    minStock: 10,
+    price: '2000.00',
+    minStock: 5,
     description: 'Laundry soap sachet, sold at the counter',
   },
   {
-    code: 'ACC-DOWNY',
+    code: 'DOWNY',
     name: 'Downy',
     price: '1000.00',
     minStock: 10,
     description: 'Fabric softener sachet, sold at the counter',
   },
   {
-    code: 'ACC-KRESEK',
+    code: 'KRESEK',
     name: 'Kresek',
     price: '2000.00',
     minStock: 20,
@@ -577,8 +582,8 @@ async function seedEmployees(branchIds: Map<string, number>): Promise<number> {
  * a non-empty matrix to exercise.
  */
 const OPENING_STOCK: Record<string, Record<string, number>> = {
-  'BR-ISTIQOMAH': { 'ACC-SABUN': 149, 'ACC-DOWNY': 276, 'ACC-KRESEK': 8 },
-  'BR-PAITON': { 'ACC-SABUN': 40, 'ACC-DOWNY': 60, 'ACC-KRESEK': 10 },
+  'BR-ISTIQOMAH': { SABUN: 149, DOWNY: 276, KRESEK: 8 },
+  'BR-PAITON': { SABUN: 40, DOWNY: 60, KRESEK: 10 },
 };
 
 /**

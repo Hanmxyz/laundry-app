@@ -51,21 +51,24 @@ function redact(key, value) {
  *   list is the exception: it is the one screen whose rows differ in a boolean
  *   that a client must branch on (`hasAccount`), so one sample would document
  *   only half the contract.
+ * @param maxDepth how deep the object graph is walked before it is collapsed to
+ *   '...'. Three keeps most payloads readable, but the per-nota report nests its
+ *   `quantities` map one level deeper, so that screen asks for more.
  */
-function trim(json, depth = 0, listLimit = 1) {
+function trim(json, depth = 0, listLimit = 1, maxDepth = 3) {
   if (json === null || json === undefined) return json;
   if (Array.isArray(json)) {
-    return json.slice(0, listLimit).map((item) => trim(item, depth + 1, listLimit));
+    return json.slice(0, listLimit).map((item) => trim(item, depth + 1, listLimit, maxDepth));
   }
   if (typeof json === 'object') {
-    if (depth > 3) return '...';
+    if (depth > maxDepth) return '...';
     const out = {};
     // Keep every field: a silent key cap drops real contract fields (an order
     // response has ~27 keys, so a 20-key slice truncated changeAmount and
     // cashierName without any warning). Depth is what bounds the document.
     for (const [k, v] of Object.entries(json)) {
       const hidden = redact(k, v);
-      out[k] = hidden === undefined ? trim(v, depth + 1, listLimit) : hidden;
+      out[k] = hidden === undefined ? trim(v, depth + 1, listLimit, maxDepth) : hidden;
     }
     return out;
   }
@@ -73,10 +76,15 @@ function trim(json, depth = 0, listLimit = 1) {
   return json;
 }
 
-function screen(url, method, request, response) {
+/**
+ * @param opts optional `{ listLimit, maxDepth }` forwarded to `trim` for the
+ *   RESPONSE only. Needed by screens whose payload nests deeper than the default
+ *   walk — the per-nota report keeps a `quantities` map under an array item.
+ */
+function screen(url, method, request, response, opts) {
   const s = { url: BASE + url, method: method.toUpperCase() };
   if (request) s.request = trim(request);
-  s.response = trim(response);
+  s.response = opts ? trim(response, 0, opts.listLimit, opts.maxDepth) : trim(response);
   return s;
 }
 
@@ -148,6 +156,24 @@ function screen(url, method, request, response) {
   const recap = await api('GET', '/api/reports/shift-recap', { token, branchId: branch.id });
   const closures = await api('GET', '/api/shift-closures', { token, branchId: branch.id });
   const stockItems = await api('GET', '/api/reports/stock-items', { token, branchId: branch.id });
+  // The per-nota report needs a range that actually HAS notas, so it is captured
+  // against `orderBranch` (the first branch that returned orders) rather than the
+  // central branch, which is empty.
+  const txRange = { from: '2026-12-02', to: '2026-12-04' };
+  const shiftRecapRows = await api(
+    'GET',
+    `/api/reports/shift-recap-rows?from=${txRange.from}&to=${txRange.to}`,
+    { token, branchId: orderBranch.id },
+  );
+  // The contract is only useful if it shows BOTH states a client has to render:
+  // a live nota and a voided one. Take one of each instead of the first N, which
+  // on the seeded range would have been three identical live rows.
+  const txBody = shiftRecapRows.json?.data || {};
+  const txSamples = [
+    (txBody.transactions || []).find((tx) => !tx.voided),
+    (txBody.transactions || []).find((tx) => tx.voided),
+  ].filter(Boolean);
+  const shiftRecapRowsDoc = { ...shiftRecapRows.json, data: { ...txBody, transactions: txSamples } };
   const priceHistories = await api('GET', '/api/price-histories', { token, branchId: branch.id });
   const loyalty = customers.json?.data?.[0]
     ? await api('GET', `/api/customers/${customers.json.data[0].id}/loyalty`, { token, branchId: customerBranch.id })
@@ -499,6 +525,22 @@ function screen(url, method, request, response) {
       },
 
       laporanStokItem: screen('/api/reports/stock-items?from=2026-12-01&to=2026-12-31', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, stockItems.json),
+
+      laporanTransaksi: screen(`/api/reports/shift-recap-rows?from=${txRange.from}&to=${txRange.to}`, 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': orderBranch.id } }, shiftRecapRowsDoc, { listLimit: 2, maxDepth: 5 }),
+
+      laporanTransaksi_all: {
+        url: BASE + `/api/reports/shift-recap-rows?from=${txRange.from}&to=${txRange.to}`,
+        method: 'GET',
+        request: { header: { Authorization: 'Bearer <token>' } },
+        notes: 'CONSOLIDATED (owner only, ALL scope): omit X-Branch-Id -> every branch in one payload, rows and transactions carry branchId/branchName. Branch-scoped callers are always pinned to their own branch. The `transactions` array is the per-NOTA twin of the Excel `Rekap` sheet, so its length equals that sheet\'s data-row count.',
+      },
+
+      laporanTransaksi_excel: {
+        url: BASE + `/api/reports/shift-recap/export?from=${txRange.from}&to=${txRange.to}`,
+        method: 'GET',
+        request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': orderBranch.id } },
+        notes: 'Streams an .xlsx (Content-Disposition attachment) with TWO sheets. Sheet 1 "Rekap" is ONE ROW PER NOTA: No. | TANGGAL | SHIFT | STAFF | CUSTOMER, then one column per service SOLD in the range named "<Service Name> (<unit>)" (unit from services.unit_type: KG->kg, LOAD->load, SASET->saset, ITEM->pcs, COIN->koin), then QRIS | CASH | BB. A CANCELLED nota is still listed but its row is struck through and contributes 0 money. Tambah Koin is fed by the coin ledger (coin_movements type JUAL), NOT by an order_item. Sheet 2 "Shift Recap" is the per-shift aggregate (same service-column rule). A service with no sales in the range gets NO column. JUMLAH row sums only the money columns.',
+      },
 
       laporanStokItem_all: {
         url: BASE + '/api/reports/stock-items?from=2026-12-01&to=2026-12-31',
