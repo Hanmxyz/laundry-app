@@ -7,7 +7,9 @@
  *   * `code` is unique PER BRANCH (duplicate inside a branch -> 409, same code in
  *     another branch -> fine);
  *   * a phone, when given, is normalised to canonical 08xx before it is stored;
- *   * `joinedAt`, when given, may not be in the future;
+ *   * `joinedAt`, when given, must fall within [2000-01-01, today + 180 days]:
+ *     a hire date is a PLAN, not a record, but an implausible one (a mistyped
+ *     year, either direction) corrupts every tenure report built on it;
  *   * a row outside the caller's scope is a 404 (never a 403);
  *   * DELETE is allowed only while the linked login has NO history; otherwise the
  *     person is retired with a status flip, because a delete would null out the
@@ -36,6 +38,7 @@ import {
   UpdateEmployeeInput,
 } from './entity';
 import { EmployeeRepository } from './repository';
+import { joinedAtMaxTime, joinedAtMinTime, startOfUtcDay } from './joinedAt';
 
 /**
  * The role an employee login gets when the caller does not name one.
@@ -79,14 +82,22 @@ function normalizeCodeOrThrow(code: string): string {
   return normalized;
 }
 
-/** A hire date in the future is a typo, never a plan. */
-function assertJoinedAtNotFuture(joinedAt: Date | null | undefined): void {
+/**
+ * A hire date is a PLAN, not a record: onboarding someone up to 180 days before
+ * their first shift is normal. The window is shared with the Zod layer
+ * (`./joinedAt`), and the messages are byte-identical to it so a caller that
+ * reaches the domain layer directly sees the same string.
+ */
+function assertJoinedAtWindow(joinedAt: Date | null | undefined): void {
   if (joinedAt == null) return;
   if (Number.isNaN(joinedAt.getTime())) {
     throw new ValidationError('joinedAt must be a valid date');
   }
-  if (joinedAt.getTime() > Date.now()) {
-    throw new ValidationError('joinedAt cannot be in the future');
+  if (startOfUtcDay(joinedAt) > joinedAtMaxTime()) {
+    throw new ValidationError('joinedAt cannot be more than 180 days in the future');
+  }
+  if (startOfUtcDay(joinedAt) < joinedAtMinTime()) {
+    throw new ValidationError('joinedAt cannot be before 2000-01-01');
   }
 }
 
@@ -130,7 +141,7 @@ export class CreateEmployeeUsecase {
     const branchId = requireWriteBranchId(scope, 'creating an employee');
     const code = normalizeCodeOrThrow(payload.code);
 
-    assertJoinedAtNotFuture(payload.joinedAt);
+    assertJoinedAtWindow(payload.joinedAt);
 
     if (await this.repository.existsByCode(branchId, code)) {
       throw new ConflictError(`Employee code ${code} already exists in this branch`);
@@ -216,7 +227,7 @@ export class UpdateEmployeeUsecase {
     if (payload.address !== undefined) data.address = payload.address;
     if (payload.position !== undefined) data.position = payload.position;
     if (payload.joinedAt !== undefined) {
-      assertJoinedAtNotFuture(payload.joinedAt);
+      assertJoinedAtWindow(payload.joinedAt);
       data.joinedAt = payload.joinedAt;
     }
 

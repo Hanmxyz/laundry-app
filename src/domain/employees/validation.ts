@@ -5,13 +5,16 @@
  * (`z.never().optional()`) because accepting it would let a branch admin file a
  * person into another branch's payroll — a persistent cross-tenant write.
  *
- * `joinedAt` is optional but, when present, must not be in the future: a hire
- * date that has not happened yet is a typo (usually the year), and a future date
+ * `joinedAt` is optional but, when present, must fall inside a window: a hire
+ * date is a PLAN, so a date up to 180 days ahead is accepted (onboarding before
+ * the first shift is normal), while a date older than 2000-01-01 or further out
+ * than 180 days is a typo (usually the year) and is refused — a future date
  * silently corrupts every tenure/seniority report built on this column.
  */
 import { z } from 'zod';
 import { normalizeIndonesianPhone, PHONE_MAX_DIGITS, PHONE_MIN_DIGITS } from '../shared/phone';
 import { USERNAME_MAX, USERNAME_MIN, USERNAME_RULE } from '../shared/username';
+import { joinedAtMaxTime, joinedAtMinTime, startOfUtcDay } from './joinedAt';
 
 const employeeCode = z
   .string()
@@ -40,15 +43,44 @@ const employeePhone = z
 const employeeAddress = z.string().trim().max(500).nullable().optional();
 const employeePosition = z.string().trim().max(64).nullable().optional();
 
-/** A hire date in the future is a typo, never a plan. Compared at day precision. */
+/**
+ * A hire date in the future is a PLAN, not a typo.
+ *
+ * Onboarding someone before their first shift is routine: a cashier is entered
+ * into the system the week they sign, and their `joinedAt` is the day they
+ * actually start. So the rule is a WINDOW, not a ceiling at today —
+ * `[2000-01-01, today + 180 days]`, compared at UTC day precision because the
+ * column is a DATE. Outside that window the value is a data-entry error (usually
+ * the year) and is refused, because an implausible hire date silently corrupts
+ * every tenure/seniority report built on this column.
+ *
+ * The window itself lives in `./joinedAt` so this schema and the usecase cannot
+ * drift apart.
+ */
 const employeeJoinedAt = z
   .coerce
   .date()
   .nullable()
   .optional()
-  .refine((value) => value == null || value.getTime() <= Date.now(), {
-    message: 'joinedAt cannot be in the future',
-  });
+  .refine((value) => value == null || !Number.isNaN(value.getTime()), {
+    message: 'joinedAt must be a valid date',
+  })
+  // An unparseable date already failed above; it is allowed through the two
+  // boundary refines so the caller sees exactly ONE message, not three.
+  .refine(
+    (value) =>
+      value == null ||
+      Number.isNaN(value.getTime()) ||
+      startOfUtcDay(value) <= joinedAtMaxTime(),
+    { message: 'joinedAt cannot be more than 180 days in the future' }
+  )
+  .refine(
+    (value) =>
+      value == null ||
+      Number.isNaN(value.getTime()) ||
+      startOfUtcDay(value) >= joinedAtMinTime(),
+    { message: 'joinedAt cannot be before 2000-01-01' }
+  );
 
 /** Any real `branchId` value is refused; `undefined` (absent) is fine. */
 const forbiddenBranchId = z

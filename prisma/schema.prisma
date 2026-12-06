@@ -305,7 +305,7 @@ model Employee {
   address   String?   @map("address") @db.Text
   /// Free-text job title: 'Kasir', 'Operator', ...
   position  String?   @map("position")
-  /// Employment start date. Must never be in the future.
+  /// Employment start date. Must fall within [2000-01-01, today + 180 days].
   joinedAt  DateTime? @map("joined_at") @db.Date
   status    Status    @default(ACTIVE) @map("status")
   createdAt DateTime  @default(now()) @map("created_at")
