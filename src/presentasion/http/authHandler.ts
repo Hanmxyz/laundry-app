@@ -65,3 +65,31 @@ export const getMe = async (req: Request, res: Response, next: NextFunction): Pr
     next(err);
   }
 };
+
+/**
+ * Self-service password change. The caller is taken from the SESSION, never from
+ * the body: an `id` field would turn this into an unauthenticated reset for any
+ * account whose current password an attacker happens to know.
+ */
+export const changePassword = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) throw new UnauthorizedError();
+    const result = await authUsecase.changePassword(req.user.id, req.body);
+
+    // Same cookie as login: a browser client that authenticated by cookie stays
+    // authenticated, now with the replacement token.
+    res.cookie(COOKIE_NAME, result.token, COOKIE_OPTIONS);
+
+    return void successResponse(
+      res,
+      { token: result.token, refreshToken: result.refreshToken },
+      'Password changed successfully'
+    );
+  } catch (err) {
+    next(err);
+  }
+};

@@ -310,7 +310,19 @@ export class CreateUserUsecase {
 }
 
 /**
- * PUT /api/users/:id/password — administrative password reset.
+ * PUT /api/users/:id/password and PUT /api/employees/:id/password —
+ * administrative password reset.
+ *
+ * The operator-facing path is the EMPTY body: the owner resets a cashier by
+ * calling this with `{}`, and the new password becomes the account's USERNAME.
+ * That is a deliberate choice over a random string, because the only channel
+ * the operator has is their voice — "your password is your username" survives
+ * being said out loud across a counter, while a 24-character random value does
+ * not. It is still a credential, so it is returned exactly ONCE, in this
+ * response; it is never logged and never retrievable again.
+ *
+ * Accounts with NO username (rows that predate the username migration) cannot
+ * use that convention, so they fall back to a generated 24-character value.
  *
  * Bumps `token_version` in the same operation, so every access token that user
  * already holds dies immediately. That is the whole point of an admin reset: a
@@ -329,7 +341,12 @@ export class ResetPasswordUsecase {
 
     assertCallerMayActOn(target, caller);
 
-    const temporaryPassword = command.password ? undefined : generateTemporaryPassword();
+    // Empty body -> the password IS the username, so the operator can say
+    // "your password is your username" out loud. Only a legacy row without a
+    // username needs a generated value.
+    const temporaryPassword = command.password
+      ? undefined
+      : (target.username ?? generateTemporaryPassword());
     const plain = command.password ?? temporaryPassword;
     if (!plain) throw new ValidationError('A password could not be determined');
 

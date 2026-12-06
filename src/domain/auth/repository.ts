@@ -19,6 +19,16 @@ export interface AuthRepository {
    */
   clearRefreshTokenAndBumpVersion(userId: number): Promise<void>;
   findRefreshToken(userId: number): Promise<string | null>;
+  /**
+   * The self-service write: replaces the stored hash AND increments
+   * `token_version` in ONE write, so every access token issued before the change
+   * dies immediately while the caller is handed a fresh pair by the usecase.
+   *
+   * One write, not two, because a hash written without the version bump would
+   * leave the old sessions alive — the change would look applied and every
+   * device the account was signed in on would keep working.
+   */
+  changePassword(userId: number, hash: string): Promise<void>;
   /** Every ACTIVE branch — the central office's profile list. */
   listActiveBranches(): Promise<BranchOption[]>;
   findBranchById(id: number): Promise<BranchOption | null>;

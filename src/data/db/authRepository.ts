@@ -77,6 +77,17 @@ export class PrismaAuthRepository implements AuthRepository {
     return row?.refreshToken ?? null;
   }
 
+  /**
+   * Hash + version bump in a SINGLE update. Two updates would leave a window in
+   * which the new password is stored but the old tokens still verify.
+   */
+  async changePassword(userId: number, hash: string): Promise<void> {
+    await prisma.user.update({
+      where: { id: userId },
+      data: { password: hash, tokenVersion: { increment: 1 } },
+    });
+  }
+
   async listActiveBranches(): Promise<BranchOption[]> {
     return prisma.branch.findMany({
       where: { status: 'ACTIVE' },

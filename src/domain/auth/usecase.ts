@@ -6,12 +6,15 @@ import jwt from 'jsonwebtoken';
 import type { StringValue } from 'ms';
 import bcrypt from 'bcrypt';
 import { env } from '../../config/env';
-import { UnauthorizedError } from '../../config/errors';
+import { UnauthorizedError, ValidationError } from '../../config/errors';
+import { hashPassword } from '../../utils/password';
 import { AuthRepository } from './repository';
 import {
   AccessTokenClaims,
   AuthUser,
   BranchOption,
+  ChangePasswordRequest,
+  ChangePasswordResult,
   LoginRequest,
   LoginResult,
   MeResult,
@@ -89,6 +92,51 @@ export class AuthUsecase {
 
   async logout(userId: number): Promise<void> {
     await this.repo.clearRefreshTokenAndBumpVersion(userId);
+  }
+
+  /**
+   * POST /api/auth/change-password — the CASHIER's own door.
+   *
+   * This is NOT the administrative reset: it needs no `canUpdate` grant on any
+   * menu, only a valid session, and it demands the CURRENT password as proof of
+   * ownership. Without that proof a stolen device would be enough to lock the
+   * real owner out of their own account.
+   *
+   * The session SURVIVES the change: the write bumps `token_version` (which is
+   * what kills every access token issued before it, including the one this
+   * request arrived on), and the caller is handed a fresh { token, refreshToken }
+   * pair signed from the RE-READ row. Re-reading matters — signing from the row
+   * loaded before the write would mint a token carrying the OLD version, which
+   * the very next request would reject.
+   */
+  async changePassword(userId: number, input: ChangePasswordRequest): Promise<ChangePasswordResult> {
+    const user = await this.repo.findUserById(userId);
+    if (!user) throw new UnauthorizedError('This account is no longer available');
+
+    if (user.status !== 'ACTIVE') {
+      throw new UnauthorizedError('This account is inactive. Contact an administrator.');
+    }
+
+    const currentMatches = await bcrypt.compare(input.currentPassword, user.password);
+    // Named, not folded into a generic message: the caller already holds a valid
+    // session for THIS account, so there is nothing left to enumerate.
+    if (!currentMatches) throw new UnauthorizedError('Current password is incorrect');
+
+    if (input.currentPassword === input.newPassword) {
+      throw new ValidationError('New password must be different from the current password');
+    }
+
+    await this.repo.changePassword(userId, await hashPassword(input.newPassword));
+
+    // Re-read so the token carries the version this write produced.
+    const updated = await this.repo.findUserById(userId);
+    if (!updated) throw new UnauthorizedError('This account is no longer available');
+
+    const token = this.signAccessToken(updated);
+    const refreshToken = this.signRefreshToken(updated.id);
+    await this.repo.saveRefreshToken(updated.id, refreshToken);
+
+    return { token, refreshToken };
   }
 
   async me(userId: number): Promise<MeResult> {
