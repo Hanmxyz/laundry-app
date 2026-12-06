@@ -7,6 +7,7 @@ import {
   getShiftRecapRows,
   getStockItemReport,
   getStockItemReportExcel,
+  getTransactionDashboard,
 } from '../../http/reportHandler';
 
 const router = Router();
@@ -56,5 +57,18 @@ router.get(
 
 /** GET /api/reports/shift-recap?date=YYYY-MM-DD&shiftTemplateId=N */
 router.get('/shift-recap', ...checkPermission('reports', 'canRead'), ...resolveScope, getShiftRecap);
+
+/**
+ * Data Transaksi dashboard — ONE read for the whole Android screen (summary
+ * card, shift legend, stacked chart, nota list). A read-only aggregate over
+ * notas/payments/expenses, so it shares the report permission and scope
+ * middleware with the recaps above.
+ */
+router.get(
+  '/transaction-dashboard',
+  ...checkPermission('reports', 'canRead'),
+  ...resolveScope,
+  getTransactionDashboard
+);
 
 export default router;

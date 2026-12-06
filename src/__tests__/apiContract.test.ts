@@ -234,4 +234,77 @@ describe('docs/apicontractMobile.json', () => {
     expect(contract.laporanTransaksi.method).toBe('GET');
     expect(contract.laporanTransaksi_excel.method).toBe('GET');
   });
+
+  it('documents the Data Transaksi dashboard as one payload, not four calls', () => {
+    const screen = contract.transaksi_dashboard;
+    const data = screen.response.data;
+
+    expect(screen.url).toContain('/api/reports/transaction-dashboard');
+    expect(screen.method).toBe('GET');
+    // The screen draws a summary card, a shift legend, a chart and a list. If any
+    // of those moved to its own endpoint the client would have to fan out and
+    // reconcile four snapshots of the same moment.
+    for (const key of ['branch', 'period', 'summary', 'shifts', 'chart', 'orders']) {
+      expect(data).toHaveProperty(key);
+    }
+
+    // Money is a STRING of 2 decimals everywhere. A number here would let the
+    // client do float arithmetic on rupiah and drift a rupiah off the ledger.
+    for (const key of ['cash', 'qris', 'expenses', 'netProfit', 'billed']) {
+      expect(typeof data.summary[key]).toBe('string');
+      expect(data.summary[key]).toMatch(/^-?\d+\.\d{2}$/);
+    }
+    expect(typeof data.summary.receivable.amount).toBe('string');
+    expect(typeof data.summary.orderCount).toBe('number');
+  });
+
+  it('documents the chart as a stable stacked series with zero-filled shifts', () => {
+    const { chart, shifts } = contract.transaksi_dashboard.response.data;
+
+    expect(chart.bucketDays).toBe(7);
+    // More than one bucket, so the document proves the series is a SERIES and
+    // that an empty period is still rendered rather than omitted.
+    expect(chart.buckets.length).toBeGreaterThan(1);
+
+    const zeroBucket = chart.buckets.find((b: Record<string, unknown>) => b.total === '0.00');
+    expect(zeroBucket).toBeDefined();
+
+    for (const bucket of chart.buckets) {
+      // One segment per shift, in `shifts[]` order, zeros included: a stacked bar
+      // chart cannot draw a series that is missing from one bucket.
+      expect(bucket.segments).toHaveLength(shifts.length);
+      expect(bucket.segments.map((s: Record<string, unknown>) => s.name)).toEqual(
+        shifts.map((s: Record<string, unknown>) => s.name)
+      );
+    }
+
+    // Labels are display text and the only Indonesian copy the server produces.
+    for (const bucket of chart.buckets) expect(bucket.label).toMatch(/\d+.*(?:Jan|Feb|Mar|Apr|Mei|Jun|Jul|Agu|Sep|Okt|Nov|Des)/);
+  });
+
+  it('documents the dashboard money invariant the client can assert', () => {
+    const { summary } = contract.transaksi_dashboard.response.data;
+    const cents = (v: string) => Math.round(Number(v) * 100);
+
+    // billed == cash + qris + receivable is what makes the summary card add up:
+    // every rupiah billed is either received (cash/qris) or still owed.
+    expect(cents(summary.billed)).toBe(
+      cents(summary.cash) + cents(summary.qris) + cents(summary.receivable.amount)
+    );
+    // Net profit counts money RECEIVED minus expenses, not revenue billed.
+    expect(cents(summary.netProfit)).toBe(cents(summary.cash) + cents(summary.qris) - cents(summary.expenses));
+  });
+
+  it('documents the dashboard period presets and the consolidated view', () => {
+    // Presets exist so the Android filter chips do not have to compute Jakarta
+    // dates on a device whose clock may sit in another timezone.
+    expect(contract.transaksi_dashboard_preset.url).toContain('preset=month');
+    expect(contract.transaksi_dashboard_preset.notes).toContain('Asia/Jakarta');
+
+    // Consolidated = no X-Branch-Id. A client that always sends the header would
+    // never be able to render the owner's all-branches view.
+    const all = contract.transaksi_dashboard_all;
+    expect(all.request.header).not.toHaveProperty('X-Branch-Id');
+    expect(all.notes).toContain('branch comes back null');
+  });
 });

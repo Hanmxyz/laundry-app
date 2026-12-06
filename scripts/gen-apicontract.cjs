@@ -222,6 +222,15 @@ function screen(url, method, request, response, opts) {
     (txBody.transactions || []).find((tx) => tx.voided),
   ].filter(Boolean);
   const shiftRecapRowsDoc = { ...shiftRecapRows.json, data: { ...txBody, transactions: txSamples } };
+  // The dashboard screen is the one payload that nests deepest: buckets -> segments.
+  // Two buckets are captured on purpose — the first carries money, the second is
+  // all zeros, which is the zero-fill a stacked bar chart depends on.
+  const dashboardRange = { from: '2026-12-02', to: '2026-12-15' };
+  const dashboard = await api(
+    'GET',
+    `/api/reports/transaction-dashboard?from=${dashboardRange.from}&to=${dashboardRange.to}`,
+    { token, branchId: orderBranch.id },
+  );
   const priceHistories = await api('GET', '/api/price-histories', { token, branchId: branch.id });
   const loyalty = customers.json?.data?.[0]
     ? await api('GET', `/api/customers/${customers.json.data[0].id}/loyalty`, { token, branchId: customerBranch.id })
@@ -707,6 +716,44 @@ function screen(url, method, request, response, opts) {
       },
 
       laporanStokItem: screen('/api/reports/stock-items?from=2026-12-01&to=2026-12-31', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, stockItems.json),
+
+      // The whole "Data Transaksi" screen in ONE call: summary card, shift legend,
+      // 7-day stacked chart series and the nota list. `listLimit: 3` / `maxDepth: 6`
+      // are required — the default walk would collapse `buckets` to ['...'] and the
+      // client would never see that `segments` repeats every shift, zeros included.
+      transaksi_dashboard: {
+        ...screen(
+          `/api/reports/transaction-dashboard?from=${dashboardRange.from}&to=${dashboardRange.to}`,
+          'GET',
+          { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': orderBranch.id } },
+          dashboard.json,
+          { listLimit: 3, maxDepth: 6 },
+        ),
+        notes:
+          'Everything the "Data Transaksi" screen draws, in one call: summary card, shift legend, ' +
+          'bucketed chart series and the nota list. Every id in this document is a placeholder ' +
+          '(all 1) — at runtime `segments[].shiftId` is distinct per shift template, but key the ' +
+          'chart series on `segments[].name`, because `segments` must stay in the same order as ' +
+          '`shifts[]` and always carries EVERY shift including the zero rows. `bucket.total` equals ' +
+          'the sum of its segments. Buckets are chunked from `period.from` in `bucketDays` slices, ' +
+          'so the last one can be shorter; `label` is display text ("2-8 Des", "29 Nov-5 Des"). ' +
+          '`orders.returned` can be smaller than `orders.total` when `limit` truncates the list — ' +
+          '`total` is the real nota count for the period.',
+      },
+
+      transaksi_dashboard_preset: {
+        url: BASE + '/api/reports/transaction-dashboard?preset=month',
+        method: 'GET',
+        request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': orderBranch.id } },
+        notes: 'Period presets instead of from/to (mutually exclusive with them): today | 7d | 30d | month, all resolved in Asia/Jakarta so a 00:30 Jakarta transaction is never filed under the previous day. Omit both and the server defaults to preset=month. bucketDays (1..31, default 7) and limit (1..500, default 50, caps orders.items only) are optional.',
+      },
+
+      transaksi_dashboard_all: {
+        url: BASE + `/api/reports/transaction-dashboard?from=${dashboardRange.from}&to=${dashboardRange.to}`,
+        method: 'GET',
+        request: { header: { Authorization: 'Bearer <token>' } },
+        notes: 'CONSOLIDATED (owner only, ALL scope): omit X-Branch-Id and branch comes back null while every number spans all branches. Money is always a STRING of 2 decimals, never a number. Voided notas (voided_at set) are excluded from every figure and from the list. Invariant the client can assert: billed == cash + qris + receivable.amount. netProfit = cash + qris - expenses. In this mode `shifts[]` carries only the templates that actually earned money in the range (the union of every branch shift plan would be a dozen series, mostly zero, several sharing a name), whereas a single-branch request lists the branch shift plan with its zero rows.',
+      },
 
       laporanTransaksi: screen(`/api/reports/shift-recap-rows?from=${txRange.from}&to=${txRange.to}`, 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': orderBranch.id } }, shiftRecapRowsDoc, { listLimit: 2, maxDepth: 5 }),
 

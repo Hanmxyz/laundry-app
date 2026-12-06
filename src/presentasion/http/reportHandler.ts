@@ -12,6 +12,9 @@ import { StockItemReport } from '../../domain/reports/stockItemReport';
 import { GetShiftRecapReportUsecase, ShiftRecapReport } from '../../domain/reports/shiftRecapReport';
 import { GetTransactionReportUsecase } from '../../domain/reports/transactionReport';
 import { transactionReportRepository } from '../../data/db/transactionReportRepository';
+import { transactionDashboardRepository } from '../../data/db/transactionDashboardRepository';
+import { GetTransactionDashboardUsecase } from '../../domain/reports/transactionDashboard';
+import { parseTransactionDashboardQuery } from '../../domain/reports/validation';
 import { addRekapSheet } from './transactionReportHandler';
 import { toWriteScope, WriteScope } from '../../domain/shared/tenant';
 import { UnauthorizedError } from '../../config/errors';
@@ -21,6 +24,7 @@ const recapUsecase = new GetShiftRecapUsecase(shiftRecapRepository);
 const stockItemUsecase = new GetStockItemReportUsecase(stockItemReportRepository);
 const shiftRecapReportUsecase = new GetShiftRecapReportUsecase(shiftRecapReportRepository);
 const transactionReportUsecase = new GetTransactionReportUsecase(transactionReportRepository);
+const transactionDashboardUsecase = new GetTransactionDashboardUsecase(transactionDashboardRepository);
 
 function writeScope(req: Request): WriteScope {
   if (!req.user) throw new UnauthorizedError();
@@ -250,6 +254,38 @@ export const getShiftRecapRows = async (
       transactionReportUsecase.execute(from, to, scope),
     ]);
     return void successResponse(res, { ...report, transactions: transactions.rows });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * GET /api/reports/transaction-dashboard?from=&to=|preset=&bucketDays=&limit=
+ *
+ * ONE response for the whole Android "Data Transaksi" screen: the summary card,
+ * the per-shift legend, the stacked 7-day chart series and the newest notas. The
+ * screen used to need four reads and rendered four disagreeing snapshots; this
+ * computes every figure from a single pass over the same orders.
+ *
+ * Query contract:
+ *   from/to        explicit inclusive business-date range (`YYYY-MM-DD`)
+ *   preset         today | 7d | 30d | month, resolved in Asia/Jakarta — mutually
+ *                  exclusive with from/to, and the default when neither is sent
+ *   bucketDays     chart slice width, 1..31 (default 7)
+ *   limit          caps `orders.items` only, 1..500 (default 50)
+ *
+ * Scope matches the shift recap report: a BRANCH caller is pinned to its branch,
+ * an ALL caller may pick one with X-Branch-Id or read consolidated (`branch: null`).
+ */
+export const getTransactionDashboard = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const period = parseTransactionDashboardQuery(req.query);
+    const dashboard = await transactionDashboardUsecase.execute(period, writeScope(req));
+    return void successResponse(res, dashboard);
   } catch (error) {
     next(error);
   }
