@@ -50,6 +50,10 @@ const hhmm = (minutes: number): string =>
 const dayBefore = (date: string): string =>
   jakartaBusinessDate(new Date(new Date(`${date}T00:00:00.000Z`).getTime() - DAY_MS));
 
+/** The Jakarta calendar date one day after `date` (`YYYY-MM-DD`). */
+const dayAfter = (date: string): string =>
+  jakartaBusinessDate(new Date(new Date(`${date}T00:00:00.000Z`).getTime() + DAY_MS));
+
 /**
  * A window that ENDED `agoMinutes` minutes ago, filed under the business date
  * it ended on. It opens at 00:00, so the window is never a crossing one — the
@@ -124,6 +128,8 @@ interface Fixtures {
   templateOld: number;
   /** Midnight-crossing, ended 30 min ago — punctual close. */
   templateCrossing: number;
+  /** Same crossing window, closed with the calendar date instead of the start date. */
+  templateCrossingNaive: number;
   /** Ended 30 min ago; used only for the missing-drawer-count 400. */
   templateNoCash: number;
   /** Ended 30 min ago, carrying a PENDING void. */
@@ -200,6 +206,7 @@ beforeAll(async () => {
   fx.templateLate = (await mkTemplate('late', LATE)).id;
   fx.templateOld = (await mkTemplate('old', OLD)).id;
   fx.templateCrossing = (await mkTemplate('crossing', CROSSING)).id;
+  fx.templateCrossingNaive = (await mkTemplate('crossingnaive', CROSSING)).id;
   fx.templateNoCash = (await mkTemplate('nocash', GRACE)).id;
   fx.templateBlocked = (await mkTemplate('blocked', GRACE)).id;
   fx.templateAuto = (await mkTemplate('auto', GRACE)).id;
@@ -393,6 +400,37 @@ describe('POST /api/shift-closures — close window', () => {
     // ... yet the close is punctual, because the window only just ended.
     expect(data.late).toBe(false);
     expect(data.settled).toBe(true);
+  }, 30_000);
+
+  it('re-dates a post-midnight close of a crossing shift to the date the window OPENED', async () => {
+    const token = await loginToken(email('kasir'));
+
+    // What a client that only knows "today" sends: the calendar date it is
+    // standing on, which for a shift that opened yesterday is one day too late.
+    // Its window has not even opened, so trusting it would dead-end the close
+    // with "has not ended" for a shift that visibly ended half an hour ago.
+    const calendarDate = dayAfter(CROSSING.businessDate);
+
+    const res = await postClose(token, {
+      businessDate: calendarDate,
+      shiftTemplateId: fx.templateCrossingNaive,
+      physicalCash: '0.00',
+    });
+
+    expect(res.status).toBe(201);
+    const data = res.body.data;
+    // Filed under the OPENING date, and the response says so — the client never
+    // has to guess which day the closure landed on.
+    expect(data.businessDate).toBe(CROSSING.businessDate);
+    expect(data.late).toBe(false);
+    expect(data.settled).toBe(true);
+
+    // One row, on the right date: the re-dating is not a second closure.
+    const rows = await prisma.shiftClosure.findMany({
+      where: { branchId: fx.branch, shiftTemplateId: fx.templateCrossingNaive },
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].businessDate.toISOString().slice(0, 10)).toBe(CROSSING.businessDate);
   }, 30_000);
 
   it('rejects a manual close without physicalCash (400) — the drawer count is the point', async () => {

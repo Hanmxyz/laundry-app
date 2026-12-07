@@ -11,7 +11,7 @@
  */
 import { NotFoundError, ValidationError, ConflictError } from '../../config/errors';
 import { PaginationParams } from '../../utils/pagination';
-import { jakartaBusinessDate, jakartaMinutesOfDay } from '../shared/jakarta';
+import { hhmmToMinutes, jakartaMinutesOfDay, shiftBusinessDate } from '../shared/jakarta';
 import { compareMoney, sumMoney, subtractMoney } from '../shared/money';
 import { normalizeIndonesianPhone } from '../shared/phone';
 import { requireWriteBranchId, WriteScope } from '../shared/tenant';
@@ -103,7 +103,8 @@ export class CreateOrderUsecase {
           'includes now, or activate an existing one.'
       );
     }
-    const shiftId = covering[0].id;
+    const shift = covering[0];
+    const shiftId = shift.id;
 
     const input: CreateOrderInput = {
       branchId,
@@ -127,7 +128,11 @@ export class CreateOrderUsecase {
         tenderedAmount: payment.tenderedAmount,
         reference: payment.reference,
       })),
-      businessDate: jakartaBusinessDate(now),
+      // The business date is the date the SHIFT opened, not today's calendar
+      // date: a 22:00-08:00 shift sells across midnight, and stamping the
+      // post-midnight half with the next date would file those notas outside
+      // the drawer recap of the shift that earned them.
+      businessDate: shiftBusinessDate(now, hhmmToMinutes(shift.startTime), hhmmToMinutes(shift.endTime)),
       shiftId,
       createdById: actorId,
       useFree: payload.useFree === true,

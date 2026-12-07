@@ -22,7 +22,12 @@
  * session-end auto close.
  */
 import { ConflictError } from '../../config/errors';
-import { CLOSE_GRACE_MINUTES, hhmmToMinutes, shiftWindow } from '../shared/jakarta';
+import {
+  CLOSE_GRACE_MINUTES,
+  hhmmToMinutes,
+  previousBusinessDate,
+  shiftWindow,
+} from '../shared/jakarta';
 
 /** The fields of a shift template this guard needs — nothing else. */
 export interface CloseTimingTemplate {
@@ -44,33 +49,63 @@ function minutesToHhmm(minutes: number): string {
 }
 
 /**
- * 409 when the window has not ended; otherwise reports whether this close is late.
+ * 409 when the window has not ended; otherwise reports the business date the
+ * close is FILED under plus whether it is late.
  *
- * `businessDate` is the date the shift was FILED under (its window's start
- * date), so a midnight-crossing shift resolves to an `endAt` on the following
- * calendar day — see `shiftWindow`.
+ * `businessDate` is what the client sent: the date the shift STARTED. A
+ * midnight-crossing shift (22:00-08:00) is the one case where a correct client
+ * and a naive one disagree — after midnight the naive client stamps the
+ * calendar date it is standing on, which is one day too late, and the window it
+ * names has not even opened. Rather than dead-ending that close with "not ended
+ * yet" for a shift that visibly ended hours ago, the previous occurrence is
+ * tried when the window crosses midnight and the previous one has ended; the
+ * date actually used comes back in `businessDate` and is what the closure row,
+ * its recap and its void check are keyed on.
+ *
+ * A same-day window is never re-dated: there is no earlier occurrence to fall
+ * back to, so an unended window stays a 409.
  */
 export function assertCloseAllowed(
   template: CloseTimingTemplate,
   businessDate: string,
   now: Date
-): { late: boolean; endAt: Date; deadlineAt: Date } {
+): { businessDate: string; late: boolean; endAt: Date; deadlineAt: Date } {
   const start = hhmmToMinutes(template.startTime);
   const end = hhmmToMinutes(template.endTime);
   const grace = template.closeGraceMinutes ?? CLOSE_GRACE_MINUTES;
-  const { endAt, deadlineAt } = shiftWindow(businessDate, start, end, grace);
 
-  if (now.getTime() < endAt.getTime()) {
-    // Name the shift, its window and the first instant a close is accepted, so
-    // the operator knows exactly how long to wait instead of retrying blindly.
-    const endLabel = minutesToHhmm(end);
-    throw new ConflictError(
-      `Shift window not ended yet — the shift ${template.name} ` +
-        `(${template.startTime}-${template.endTime}) has not ended: its window closes at ` +
-        `${endLabel} Jakarta, and a close is accepted from that instant on. Closing ` +
-        `mid-shift would freeze a snapshot the rest of the shift contradicts.`
-    );
+  const asSent = shiftWindow(businessDate, start, end, grace);
+  if (now.getTime() >= asSent.endAt.getTime()) {
+    return {
+      businessDate,
+      late: now.getTime() >= asSent.deadlineAt.getTime(),
+      endAt: asSent.endAt,
+      deadlineAt: asSent.deadlineAt,
+    };
   }
 
-  return { late: now.getTime() >= deadlineAt.getTime(), endAt, deadlineAt };
+  // The night that opened yesterday. Only a crossing window has one, and it is
+  // the shift a post-midnight close is actually about.
+  if (start > end) {
+    const openedYesterday = previousBusinessDate(businessDate);
+    const previous = shiftWindow(openedYesterday, start, end, grace);
+    if (now.getTime() >= previous.endAt.getTime()) {
+      return {
+        businessDate: openedYesterday,
+        late: now.getTime() >= previous.deadlineAt.getTime(),
+        endAt: previous.endAt,
+        deadlineAt: previous.deadlineAt,
+      };
+    }
+  }
+
+  // Name the shift, its window and the first instant a close is accepted, so
+  // the operator knows exactly how long to wait instead of retrying blindly.
+  const endLabel = minutesToHhmm(end);
+  throw new ConflictError(
+    `Shift window not ended yet — the shift ${template.name} ` +
+      `(${template.startTime}-${template.endTime}) has not ended: its window closes at ` +
+      `${endLabel} Jakarta, and a close is accepted from that instant on. Closing ` +
+      `mid-shift would freeze a snapshot the rest of the shift contradicts.`
+  );
 }

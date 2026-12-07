@@ -741,6 +741,29 @@ describe('docs/apicontractMobile.json', () => {
     expect(settle.notes).toContain('KASIR');
   });
 
+  it('documents the business date as the day the SHIFT opened, not the calendar date', () => {
+    const api = contract as Record<string, any>;
+
+    // Order create: the nota is stamped server-side, and the stamp follows the
+    // covering window across midnight. A client that assumes "today" would file
+    // half a night of takings outside the recap of the shift that earned them.
+    const create = api.createNota;
+    expect(create.notes).toContain('COVERING SHIFT OPENED');
+    expect(create.notes).toContain('read businessDate off the response');
+
+    // Close: the request carries the shift start date, and a crossing shift
+    // closed after midnight is re-dated instead of dead-ended on "has not
+    // ended" for a window that visibly finished hours ago.
+    const close = api.tutupKasir;
+    expect(close.notes).toContain('date the shift STARTED');
+    expect(close.notes).toContain('files the close under the previous date');
+    expect(close.notes).toContain('trust the response, not the request');
+
+    // The auto close lands on the same date, or the drawer count would be
+    // looked up under a row that does not exist.
+    expect(api.tutupKasir_auto.notes).toContain('files the row under the previous date');
+  });
+
   it('ships a create-service example the server would actually accept', () => {
     // The example is the only input a client copies verbatim, so a body the API
     // rejects is worse than no example: the client blames its own code. Parse it

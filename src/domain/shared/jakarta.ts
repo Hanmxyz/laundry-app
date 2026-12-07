@@ -151,6 +151,11 @@ export function shiftBusinessDate(now: Date, start: number, end: number): string
   return jakartaBusinessDate(now);
 }
 
+/** `date` minus one calendar day, still `YYYY-MM-DD`. */
+export function previousBusinessDate(date: string): string {
+  return jakartaBusinessDate(new Date(jakartaDateAtMinutesUtc(date, 0).getTime() - DAY_MS));
+}
+
 /**
  * Absolute instants for a shift filed under `businessDate`.
  *

@@ -85,29 +85,33 @@ export class CreateShiftClosureUsecase {
     }
 
     // (2) The window must be over. Closing mid-shift would freeze a recap that
-    // the remaining transactions of the shift immediately contradict.
+    // the remaining transactions of the shift immediately contradict. The date
+    // that comes back is the one the close is FILED under: for a
+    // midnight-crossing shift closed after midnight the client's calendar date
+    // is one day too late, and the shift that just ended opened the day before.
     const now = new Date();
-    const { late } = assertCloseAllowed(template, payload.businessDate, now);
+    const timing = assertCloseAllowed(template, payload.businessDate, now);
+    const businessDate = timing.businessDate;
 
     // (3) A shift with an unresolved void is not settleable.
-    await this.repository.assertNoPendingVoid(branchId, payload.businessDate, payload.shiftTemplateId);
+    await this.repository.assertNoPendingVoid(branchId, businessDate, payload.shiftTemplateId);
 
     // Recompute the recap NOW — client-supplied takings are never trusted.
     const recap = await this.recapRepository.computeShiftRecap(
       branchId,
-      payload.businessDate,
+      businessDate,
       payload.shiftTemplateId
     );
     if (!recap) throw new NotFoundError('Shift template');
 
     const input: CreateShiftClosureInput = {
       branchId,
-      businessDate: payload.businessDate,
+      businessDate,
       shiftTemplateId: payload.shiftTemplateId,
       recap,
       physicalCash: payload.physicalCash,
       settledAt: now,
-      late,
+      late: timing.late,
       closedBy: actorId,
     };
 
@@ -155,22 +159,24 @@ export class AutoCloseShiftUsecase {
 
     // (a) The shift window must have ENDED. Lateness is irrelevant here: an
     // auto close carries no drawer count, so there is nothing to be late about.
-    assertCloseAllowed(template, payload.businessDate, new Date());
+    // The returned date is authoritative — a post-midnight auto close of a
+    // crossing shift is filed under the day the window opened.
+    const businessDate = assertCloseAllowed(template, payload.businessDate, new Date()).businessDate;
 
     // (b) No PENDING void request on any order of that (branch, date, shift).
-    await this.repository.assertNoPendingVoid(branchId, payload.businessDate, payload.shiftTemplateId);
+    await this.repository.assertNoPendingVoid(branchId, businessDate, payload.shiftTemplateId);
 
     // Recompute the recap NOW — identical to the manual close.
     const recap = await this.recapRepository.computeShiftRecap(
       branchId,
-      payload.businessDate,
+      businessDate,
       payload.shiftTemplateId
     );
     if (!recap) throw new NotFoundError('Shift template');
 
     const input: CreateShiftClosureInput = {
       branchId,
-      businessDate: payload.businessDate,
+      businessDate,
       shiftTemplateId: payload.shiftTemplateId,
       recap,
       physicalCash: null, // an auto close never carries a drawer count
