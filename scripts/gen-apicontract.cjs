@@ -72,10 +72,49 @@ function redact(key, value) {
  * Returns `undefined` for "not mine — leave the value alone", so `trim` can tell
  * a placeholder (which may legitimately be `null`) from a pass-through.
  */
-function stabilize(key, value) {
+/** Employee codes minted by this generator — see the `code` rule below. */
+const FIXTURE_CODE = /^EMP-(?:API|ACCT|NOACC)-[A-Z0-9]+$/;
+
+/**
+ * True for a row the database SEEDS and every run reads back unchanged: a
+ * catalogue service, a branch, a category, a unit. Recognized by carrying a
+ * `code` that is not one this generator minted. Their ids are part of the
+ * example (BEDCOVER really is the same id everywhere), so they are published
+ * verbatim instead of being flattened to 1.
+ */
+function isReferenceRow(parent) {
+  return (
+    parent !== null &&
+    typeof parent === 'object' &&
+    typeof parent.code === 'string' &&
+    !FIXTURE_CODE.test(parent.code)
+  );
+}
+
+function stabilize(key, value, parent) {
   // Server-assigned auto-increment ids. MUST stay a NUMBER: the client reads
   // them as numbers (apiContract.test.ts asserts typeof data.id === 'number').
-  if (typeof value === 'number' && (key === 'id' || /Id$/.test(key))) return 1;
+  //
+  // The value is NOT always 1, and that matters: a document that collapsed every
+  // id to the same number made unrelated screens contradict each other — the
+  // sell list showed `serviceId: 1` = CK-LIPAT while the availability screen
+  // showed `serviceId: 1` = BEDCOVER, so a reader could not tell whether they
+  // were the same row. Ids of REFERENCE rows (a catalogue service, a branch, a
+  // category — anything carrying a seeded `code`) are stable across runs, so
+  // they are published as-is and every screen agrees.
+  if (typeof value === 'number' && (key === 'id' || /Id$/.test(key))) {
+    // A request HEADER is an instruction, not fixture data: `X-Branch-Id` has to
+    // keep the branch the sample rows actually belong to, or the document tells
+    // the client to ask branch 1 for a branch 2 nota.
+    if (key === 'X-Branch-Id') return undefined;
+    if (isReferenceRow(parent)) return undefined;
+    // A cross-reference to seeded reference data is stable even when the parent
+    // row is not: an order item's `serviceId` points at the same catalogue row
+    // on every run. Keeping it real is what lets the reader match an order line
+    // to the service it names.
+    if (key === 'serviceId' || key === 'branchId') return undefined;
+    return 1;
+  }
   // Timestamps, but only an ISO INSTANT. A date-only field (`joinedAt:
   // "2026-01-01"`, `businessDate`) is a real example and is left alone.
   if (typeof value === 'string' && /At$/.test(key) && /^\d{4}-\d{2}-\d{2}T/.test(value)) {
@@ -84,7 +123,7 @@ function stabilize(key, value) {
   // Fixture employee codes only: anchored on the three prefixes this generator
   // mints, so seeded reference data (EMP-010, CK-Lipat, SMK-BS3) is untouched —
   // those are real values the client has to see.
-  if (typeof value === 'string' && /^EMP-(?:API|ACCT|NOACC)-[A-Z0-9]+$/.test(value)) return 'EMP-<code>';
+  if (typeof value === 'string' && FIXTURE_CODE.test(value)) return 'EMP-<code>';
   // Fixture phone numbers: the two doors above mint 0812… / 0813… + 8 digits.
   if (typeof value === 'string' && /^081[23]\d{8}$/.test(value)) return '<phone>';
   return undefined;
@@ -115,7 +154,9 @@ function trim(json, depth = 0, listLimit = 1, maxDepth = 3) {
       const hidden = redact(k, v);
       if (hidden !== undefined) { out[k] = hidden; continue; }
       // Second pass, for a value that is safe to publish but new on every run.
-      const stable = stabilize(k, v);
+      // The whole object is handed over so the rule can tell a seeded reference
+      // row (id is part of the example) from a fixture row (id is noise).
+      const stable = stabilize(k, v, json);
       out[k] = stable !== undefined ? stable : trim(v, depth + 1, listLimit, maxDepth);
     }
     return out;
@@ -188,22 +229,74 @@ function screen(url, method, request, response, opts) {
   // — that one returns ONLY retired rows. `includeInactive` is the widening.
   const servicesAll = await api('GET', '/api/services?limit=50&includeInactive=true', { token });
   const resolved = await api('GET', '/api/services/prices/resolved', { token, branchId: branch.id });
+  // Fetched here rather than further down: the sample builder below may need to
+  // switch an existing override row off, and it must pick one that ALREADY has a
+  // row so the run leaves no stray behind.
+  const prices = await api('GET', '/api/services/prices', { token, branchId: branch.id });
   // The widened read exists so a retired service's override is never orphaned:
   // the row is invisible in the default list, and the override list alone names
   // it only as a `serviceId` without a flag the client could act on.
-  const resolvedAll = await api(
+  let resolvedAll = await api(
     'GET',
     '/api/services/prices/resolved?includeInactive=true',
     { token, branchId: branch.id },
   );
-  // The widened list is ACTIVE-first, so the row a client actually needs to see
-  // in the contract — the retired one — sits at the tail and would be cut by the
-  // one-row sample. Lift it out: same envelope, same real row, no invention.
-  const resolvedRetired = (resolvedAll.json?.data ?? []).filter((row) => row.isActive === false);
-  const resolvedRetiredSample = resolvedRetired.length
-    ? { ...resolvedAll.json, data: [resolvedRetired[0]] }
+  // The widened list is ACTIVE-first, so the rows a client actually needs to see
+  // in the contract sit at the tail and would be cut by the one-row sample.
+  // There are TWO distinct reasons a row is inactive and the sample has to show
+  // both, or the reader cannot tell which flag to branch on: one row retired by
+  // the central office (`globallyActive: false`) and one this outlet switched
+  // off (`disabledByBranch: true`).
+  const retiredRows = (res) => (res.json?.data ?? []).filter((row) => row.isActive === false);
+  const hasBothReasons = (res) => {
+    const rows = retiredRows(res);
+    return (
+      rows.some((row) => row.globallyActive === false) &&
+      rows.some((row) => row.disabledByBranch === true && row.globallyActive !== false)
+    );
+  };
+  // Dev data only guarantees one of the two at any moment — an outlet that has
+  // switched everything back on has none of the second kind, and a sample that
+  // shows one reason teaches half the rule. The missing case is PRODUCED here,
+  // then undone immediately after the sample is built, so the branch ends on the
+  // flag it started with. A row that already holds an override is preferred; when
+  // the branch has none left to switch, a catalogue row is used and the override
+  // the toggle creates is left at the CATALOGUE price, so no effective price
+  // moves — the same row an outlet gets by switching that service off by hand.
+  let branchDisabledForSample = null;
+  if (!hasBothReasons(resolvedAll)) {
+    const sellable = (resolvedAll.json?.data ?? []).filter((row) => row.isActive === true);
+    const candidate = sellable.find((row) => row.overridden === true) ?? sellable[0];
+    if (candidate) {
+      await api('PATCH', `/api/services/prices/${candidate.serviceId}/status`, {
+        token,
+        branchId: branch.id,
+        body: { isActive: false },
+      });
+      branchDisabledForSample = candidate.serviceId;
+      resolvedAll = await api('GET', '/api/services/prices/resolved?includeInactive=true', {
+        token,
+        branchId: branch.id,
+      });
+    }
+  }
+  const resolvedRetired = retiredRows(resolvedAll);
+  const byCentral = resolvedRetired.find((row) => row.globallyActive === false);
+  const byBranch = resolvedRetired.find(
+    (row) => row.disabledByBranch === true && row.globallyActive !== false
+  );
+  const pickedInactive = [byCentral, byBranch].filter(Boolean);
+  const resolvedRetiredSample = pickedInactive.length
+    ? { ...resolvedAll.json, data: pickedInactive }
     : resolvedAll.json;
-  const prices = await api('GET', '/api/services/prices', { token, branchId: branch.id });
+  if (branchDisabledForSample !== null) {
+    await api('PATCH', `/api/services/prices/${branchDisabledForSample}/status`, {
+      token,
+      branchId: branch.id,
+      body: { isActive: true },
+    });
+    branchDisabledForSample = null;
+  }
   // Branch-level availability toggle. The round trip runs on a service that
   // ALREADY holds an override row, and restores the flag it found, so the run
   // leaves the dev branch exactly as it was: no stray row, no changed state.
@@ -810,9 +903,18 @@ function screen(url, method, request, response, opts) {
         method: 'POST',
         request: {
           header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
-          body: { code: 'SPESIAL-LOKAL', name: 'Cuci Sepatu Lokal', unitType: 'PCS', category: 'FULL_SERVICE', price: 15000 },
+          body: {
+            code: 'SPESIAL-LOKAL',
+            name: 'Cuci Sepatu Lokal',
+            unitType: 'ITEM',
+            category: 'FULL_SERVICE',
+            price: 15000,
+            durationMin: 45,
+            sortOrder: 10,
+            description: 'Cuci sepatu, selesai dalam 45 menit.',
+          },
         },
-        notes: 'Scope-enforced write: a BRANCH caller gets branchId forced from its session (any body branchId is ignored) — the row is that branch private service; an ALL/super caller writes the GLOBAL catalogue (branchId null). branchId is NEVER read from the body. Same schema for everyone; tracksStock/minStock/coinOut/durationMin/sortOrder/description optional.',
+        notes: 'TWO DIFFERENT ROWS COME OUT OF THIS ONE ROUTE, decided by WHO calls it, never by the body. A CENTRAL (ALL/super) caller writes the GLOBAL catalogue: branch_id is null and the row is automatically offered to EVERY branch, with no per-branch copy and nothing to distribute. A BRANCH caller writes its OWN private line: branch_id is forced from the session, the row appears only in that branch, and no other outlet can see it, price it, toggle it or sell it (403 "belongs to another branch"). `branchId` is NEVER read from the body — sending it is ignored, so there is no way to create a row on behalf of another branch. The example above is a BRANCH call: it becomes that outlet private service. Required: code, name, unitType, category, price. ENUMS ARE CLOSED — unitType is one of KG | ITEM | COIN | SASET | LOAD (there is no PCS), category is one of SELF_SERVICE | FULL_SERVICE | EXPRESS | ITEM; anything else is a 400, so do not invent a unit. `code` is UNIQUE ACROSS THE WHOLE TABLE, not per branch, so two branches cannot both mint the same code — a 409 "Service code is already in use" means pick another one. Optional: tracksStock, minStock, coinOut, durationMin, sortOrder, description; tracksStock is only valid with unitType ITEM (400 otherwise). Same schema for everyone.',
       },
 
       layanan_update: {
@@ -827,12 +929,15 @@ function screen(url, method, request, response, opts) {
 
       hargaOutlet_resolved: {
         ...screen('/api/services/prices/resolved', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, resolved.json),
-        notes: 'The sell list for THIS branch: only rows that are active BOTH centrally and here, so a service the outlet switched off is absent exactly like a retired one. `price` is the override when the branch holds one, else the catalogue `basePrice`. Every row still carries `isActive` (always true here), plus `globallyActive` and `disabledByBranch` so the client never has to infer which side made a row inactive. Need the hidden rows too (Harga Outlet, to review what it turned off)? Add `?includeInactive=true` — see hargaOutlet_resolved_inactive. Only an explicit `true` or `1` widens the list; any other value is ignored so a typo cannot put a disabled service back on a kasir screen.',
+        notes: 'The sell list for THIS branch: only rows that are active BOTH centrally and here, so a service the outlet switched off is absent exactly like a retired one. VISIBILITY IS ALSO BRANCH-SCOPED: a central catalogue row (branch_id null) appears in every branch, while a service a branch created for itself appears ONLY in that branch — never in a sibling outlet, and never even with ?includeInactive=true. `branchOwned` tells the two apart on the row itself (false = central catalogue, true = this outlet private line), so the client can label it without guessing from ids. `price` is the override when the branch holds one, else the catalogue `basePrice`. Every row still carries `isActive` (always true here), plus `globallyActive` and `disabledByBranch` so the client never has to infer which side made a row inactive. Need the hidden rows too (Harga Outlet, to review what it turned off)? Add `?includeInactive=true` — see hargaOutlet_resolved_inactive. Only an explicit `true` or `1` widens the list; any other value is ignored so a typo cannot put a disabled service back on a kasir screen.',
       },
 
       hargaOutlet_resolved_inactive: {
-        ...screen('/api/services/prices/resolved?includeInactive=true', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, resolvedRetiredSample),
-        notes: 'Same rows plus everything not sellable here, ACTIVE first, each flagged. TWO different reasons produce `isActive: false`, and the pair of flags separates them: `globallyActive: false` = retired by the central office (no branch can sell it), `disabledByBranch: true` = THIS outlet switched it off while head office still sells it elsewhere. The sample above is the first INACTIVE row lifted out of the tail — a one-row sample of an ACTIVE-first list would never show the flag this screen exists for. An inactive service can still hold an override (`overridden: true`); that row is a live number, not history, so render it dimmed rather than hiding it. Re-pricing a CENTRALLY retired service is still refused with 400; toggling availability is a different route (hargaOutlet_availability).',
+        // listLimit 2: the sample holds one row per inactive REASON, and the
+        // default one-row trim would silently drop the second one — the screen
+        // would then document half the rule it exists to explain.
+        ...screen('/api/services/prices/resolved?includeInactive=true', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, resolvedRetiredSample, { listLimit: 2 }),
+        notes: 'Same rows plus everything not sellable here, ACTIVE first, each flagged. TWO different reasons produce `isActive: false`, and the pair of flags separates them — the sample above deliberately holds one of each so the distinction is visible in data, not only in prose: `globallyActive: false` = retired by the central office (no branch can sell it, and no branch can switch it back on), `disabledByBranch: true` = THIS outlet switched it off while head office still sells it elsewhere. Gate the POS on `isActive` alone; use the other two only to EXPLAIN the row. Ownership is unchanged by this widening: a sibling branch private service never enters this list. An inactive service can still hold an override (`overridden: true`); that row is a live number, not history, so render it dimmed rather than hiding it. Re-pricing a CENTRALLY retired service is still refused with 400; toggling availability is a different route (hargaOutlet_availability).',
       },
 
       hargaOutlet_override_list: {
@@ -844,7 +949,7 @@ function screen(url, method, request, response, opts) {
         url: BASE + '/api/services/prices',
         method: 'PUT',
         request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id }, body: { serviceId: 1, price: '7500' } },
-        notes: 'Upserts THIS branch override. Same price = no price_histories row. Branch admin only (kasir 403). A price write never changes availability: a row the outlet disabled stays disabled until hargaOutlet_availability says otherwise.',
+        notes: 'Upserts THIS branch override. Same price = no price_histories row. Branch admin only (kasir 403). A price write never changes availability: a row the outlet disabled stays disabled until hargaOutlet_availability says otherwise. A service OWNED by another branch is refused with 403 "belongs to another branch" — that line is not sellable here, so an override on it would be a live number attached to something this outlet can never ring up.',
       },
 
       hargaOutlet_availability: {
@@ -855,7 +960,7 @@ function screen(url, method, request, response, opts) {
           body: { isActive: false },
         },
         response: trim(availabilitySample),
-        notes: 'Switches ONE service on or off for THIS branch only — the answer to "we do not sell Bed Cover here" that does not take the service away from the other outlets. `services.is_active` (the central retirement flag) is untouched; retiring a service for the whole chain is PATCH /api/services/:id/status and stays central-office only. Body is `{ isActive: boolean }` — required, strictly boolean (a string "false" is a 400, never coerced), no other keys. The service id is in the PATH. Response is the RESOLVED row, not an echo: `isActive` is the AND of both flags, `globallyActive` is head office, `disabledByBranch` is this outlet. Turning a service off that the branch never priced creates the override row at the CATALOGUE price, so the effective price does not move; turning it on never creates a row. A CENTRALLY retired service cannot be re-enabled here (400 "retired by the central office") — ask head office. A nota selling a branch-disabled service is refused with 400 "disabled for this branch", so a stale device cannot slip one through.',
+        notes: 'Switches ONE service on or off for THIS branch only — the answer to "we do not sell Bed Cover here" that does not take the service away from the other outlets. `services.is_active` (the central retirement flag) is untouched; retiring a service for the whole chain is PATCH /api/services/:id/status and stays central-office only. Body is `{ isActive: boolean }` — required, strictly boolean (a string "false" is a 400, never coerced), no other keys. The service id is in the PATH; nothing about the branch is in the body, it comes from the session or X-Branch-Id. Response is the RESOLVED row, not an echo: `isActive` is the AND of both flags, `globallyActive` is head office, `disabledByBranch` is this outlet, `branchOwned` says whether the service belongs to this branch (true) or is central catalogue (false). Turning a service off that the branch never priced creates the override row at the CATALOGUE price, so the effective price does not move; turning it on never creates a row. A CENTRALLY retired service cannot be re-enabled here (400 "retired by the central office") — ask head office. A service OWNED by another branch is refused with 403 "belongs to another branch" — only the owning branch controls its availability. A nota selling a branch-disabled service is refused with 400 "disabled for this branch", so a stale device cannot slip one through.',
       },
 
       priceHistories: screen('/api/price-histories?serviceId=&page=1&limit=20', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, priceHistories.json),

@@ -71,4 +71,11 @@ export interface ResolvedPriceView {
   globallyActive: boolean;
   /** True when THIS branch switched the service off (central still offers it). */
   disabledByBranch: boolean;
+  /**
+   * Who the service BELONGS to. `false` = a central catalogue row, offered to
+   * every branch. `true` = this branch's own private line, sellable here and
+   * nowhere else. The client needs this to label the row (and to explain why a
+   * sibling branch does not have it), without re-deriving ownership from ids.
+   */
+  branchOwned: boolean;
 }

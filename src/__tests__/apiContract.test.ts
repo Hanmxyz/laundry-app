@@ -25,6 +25,9 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+// The validator, not a copy of it: the documented example is parsed against the
+// same schema the route uses, so an example the API would reject fails the gate.
+import { createServiceSchema } from '../domain/services/validation';
 
 // `process.cwd()`, not `import.meta.url`: this project compiles to CommonJS
 // (`tsconfig.module: "commonjs"`), so `tsc` rejects `import.meta` outright. The
@@ -531,6 +534,45 @@ describe('docs/apicontractMobile.json', () => {
     // An override set before retirement is still a live number, not history.
     expect(retiredRows[0]).toHaveProperty('overridden');
 
+    // BOTH reasons a row can be unsellable must appear in the sample, each with
+    // its own flag, or the client learns to read `isActive` and nothing else and
+    // cannot explain the row to the user. A one-row sample cannot carry both,
+    // which is why the screen asks for listLimit 2.
+    expect(retiredRows.length).toBeGreaterThanOrEqual(2);
+    expect(retiredRows.some((row) => row.globallyActive === false)).toBe(true);
+    expect(
+      retiredRows.some((row) => row.globallyActive === true && row.disabledByBranch === true)
+    ).toBe(true);
+    // The flags are a partition, not two guesses: a branch-disabled row is still
+    // sold by head office, and a centrally retired row is not a branch decision.
+    for (const row of retiredRows) {
+      expect(typeof row.branchOwned).toBe('boolean');
+      if (row.disabledByBranch === true) expect(row.globallyActive).toBe(true);
+      if (row.globallyActive === false) expect(row.disabledByBranch).toBe(false);
+    }
+
+    // `serviceId` must mean the SAME service on every screen. The generator used
+    // to flatten every id to 1, so service 1 was CK-LIPAT in one sample and
+    // BEDCOVER in the next — a client cross-referencing the two was reading a
+    // contradiction that no assertion caught.
+    const codesById = new Map<number, string>();
+    const allOutletRows = [
+      ...(active.response.data as Array<Record<string, unknown>>),
+      ...retiredRows,
+      ...(overrides.response.data as Array<Record<string, unknown>>),
+    ];
+    for (const row of allOutletRows) {
+      const id = row.serviceId as number;
+      const code = row.code as string;
+      expect(typeof id).toBe('number');
+      expect(codesById.get(id) ?? code).toBe(code);
+      codesById.set(id, code);
+    }
+    // And the toggle screen must agree with the list screens about that id.
+    const toggled = (contract.hargaOutlet_availability as Record<string, any>).response.data;
+    expect(codesById.has(toggled.serviceId)).toBe(true);
+    expect(codesById.get(toggled.serviceId)).toBe(toggled.code);
+
     // The override list names its own rows — no join against /resolved needed,
     // which is what left a retired row blank.
     for (const row of overrides.response.data as Array<Record<string, unknown>>) {
@@ -540,7 +582,7 @@ describe('docs/apicontractMobile.json', () => {
     }
 
     // The refusal rule and the "only an explicit true widens it" rule.
-    expect(retired.notes).toContain('INACTIVE');
+    expect(retired.notes).toContain('refused with 400');
     expect(active.notes).toContain('includeInactive=true');
     expect(overrides.notes).toContain('isActive');
   });
@@ -569,6 +611,10 @@ describe('docs/apicontractMobile.json', () => {
     expect(toggle.notes).toContain('untouched');
     expect(toggle.notes).toContain('retired by the central office');
     expect(toggle.notes).toContain('disabled for this branch');
+    // Ownership is part of the contract now: a branch may only toggle its own
+    // private lines, and the response says which kind of row it is looking at.
+    expect(toggle.notes).toContain('belongs to another branch');
+    expect(typeof row.branchOwned).toBe('boolean');
 
     // The override list must expose the row's OWN flag, otherwise a client
     // reading only that list cannot tell whether the outlet disabled the row.
@@ -674,5 +720,35 @@ describe('docs/apicontractMobile.json', () => {
     expect(settle.notes).toContain('snapshot is NOT recomputed');
     expect(settle.notes).toContain('canUpdate');
     expect(settle.notes).toContain('KASIR');
+  });
+
+  it('ships a create-service example the server would actually accept', () => {
+    // The example is the only input a client copies verbatim, so a body the API
+    // rejects is worse than no example: the client blames its own code. Parse it
+    // against the REAL schema instead of restating the rules here, so the doc and
+    // the validator can never disagree again. This is what caught `unitType:
+    // "PCS"` — an enum member that does not exist.
+    const create = contract.layanan_create as Record<string, any>;
+    expect(create.method).toBe('POST');
+
+    const body = create.request.body as Record<string, unknown>;
+    // Non-empty and complete: every required field is present with a real value,
+    // never a placeholder or an empty object.
+    expect(Object.keys(body).length).toBeGreaterThanOrEqual(5);
+    for (const key of ['code', 'name', 'unitType', 'category', 'price']) {
+      expect(body).toHaveProperty(key);
+      expect(body[key]).not.toBeUndefined();
+      expect(body[key]).not.toBeNull();
+    }
+
+    const parsed = createServiceSchema.safeParse(body);
+    expect(parsed.success ? [] : parsed.error.issues).toEqual([]);
+
+    // The scope rule that decides which row comes out, stated in the note because
+    // it is behaviour: the same body means two different rows depending on caller.
+    expect(create.notes).toContain('EVERY branch');
+    expect(create.notes).toContain('private');
+    expect(create.notes).toContain('NEVER read from the body');
+    expect(create.notes).toContain('UNIQUE ACROSS THE WHOLE TABLE');
   });
 });

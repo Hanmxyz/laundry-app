@@ -7,7 +7,7 @@
  * mode: the branch believes it set a price and every nota still charges the
  * base one.
  */
-import { NotFoundError, ValidationError } from '../../config/errors';
+import { ForbiddenError, NotFoundError, ValidationError } from '../../config/errors';
 import { requireWriteBranchId, WriteScope } from '../shared/tenant';
 import { BranchPriceListResult, BranchPriceView, ResolvedPriceView } from './entity';
 import { BranchPriceRepository, UpsertBranchPriceInput } from './repository';
@@ -71,6 +71,18 @@ export class UpsertBranchPriceUsecase {
       );
     }
 
+    // Phase 3C ownership, restated on the price path: a branch-owned service is
+    // sellable only in its own branch, so an override on it from ANOTHER branch
+    // would be a live number attached to a line that branch can never ring up.
+    // Refused rather than silently written — the row would sit in the override
+    // list forever, looking like a price this outlet chose.
+    if (service.branchId !== null && service.branchId !== branchId) {
+      throw new ForbiddenError(
+        `Service "${service.name}" belongs to another branch and cannot be priced here. ` +
+          'Only its owning branch can set an override on it.'
+      );
+    }
+
     const input: UpsertBranchPriceInput = {
       branchId,
       serviceId: payload.serviceId,
@@ -124,6 +136,17 @@ export class SetBranchPriceStatusUsecase {
       throw new ValidationError(
         `Service "${service.name}" is retired by the central office, so a branch cannot re-enable it. ` +
           'Ask the central office to reactivate the service first.'
+      );
+    }
+
+    // Same ownership rule as the price write: a branch-owned service belongs to
+    // exactly one branch, and toggling availability on another branch's private
+    // row would write a flag that never has any effect — the service is not even
+    // in that branch's resolved list.
+    if (service.branchId !== null && service.branchId !== branchId) {
+      throw new ForbiddenError(
+        `Service "${service.name}" belongs to another branch and cannot be toggled here. ` +
+          'Only its owning branch controls its availability.'
       );
     }
 

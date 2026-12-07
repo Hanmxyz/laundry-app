@@ -61,6 +61,10 @@ const state: {
   svcRetired?: number;
   /** KG service, base 12000 — never priced by any branch. */
   svcBare?: number;
+  /** KG service OWNED by branch A — branch A's own private line. */
+  svcOwnedA?: number;
+  /** KG service OWNED by branch B — the row branch A must never see or touch. */
+  svcOwnedB?: number;
 } = {};
 
 async function loginToken(address: string): Promise<string> {
@@ -95,6 +99,7 @@ interface ResolvedRow {
   isActive: boolean;
   globallyActive: boolean;
   disabledByBranch: boolean;
+  branchOwned: boolean;
 }
 
 beforeAll(async () => {
@@ -160,7 +165,7 @@ beforeAll(async () => {
     });
   }
 
-  const mkService = (label: string, price: string) =>
+  const mkService = (label: string, price: string, ownerBranchId: number | null = null) =>
     prisma.service.create({
       data: {
         code: svcCode(label),
@@ -169,13 +174,17 @@ beforeAll(async () => {
         category: 'FULL_SERVICE',
         price,
         isActive: true,
-        branchId: null,
+        branchId: ownerBranchId,
       },
     });
 
   state.svcToggle = (await mkService('TOGGLE', '9000')).id;
   state.svcRetired = (await mkService('RETIRED', '11000')).id;
   state.svcBare = (await mkService('BARE', '12000')).id;
+  // Two PRIVATE lines, one per branch: the ownership rule needs both sides —
+  // branch A must see its own and never branch B's.
+  state.svcOwnedA = (await mkService('OWNA', '13000', branchA.id)).id;
+  state.svcOwnedB = (await mkService('OWNB', '14000', branchB.id)).id;
 
   // Retire one row centrally, through the API, so the suite exercises the real
   // retirement path rather than a hand-written UPDATE. An ALL-scoped fixture
@@ -395,6 +404,111 @@ describe('branch service availability — order flow', () => {
     // No half-written nota: the refusal happens inside the resolve step, so
     // the order row must not exist.
     const stray = await prisma.order.findFirst({ where: { customerName: 'BranchAvail Stale Device' } });
+    expect(stray).toBeNull();
+  }, 60_000);
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// 3. Ownership: a branch-owned service exists for ONE branch only
+//
+// The central office creates a catalogue row (branch_id null) and every branch
+// inherits it with no per-branch work. A branch that creates its own service
+// gets branch_id = its id, and that row must be invisible AND untouchable
+// everywhere else: not on a sibling's sell list, not priceable, not toggleable,
+// not sellable on a sibling's nota.
+// ────────────────────────────────────────────────────────────────────────────
+describe('branch-owned services — one branch only', () => {
+  it('a branch sees its OWN private service, flagged branchOwned', async () => {
+    const token = await loginToken(email('admina'));
+
+    const list = await api(token, 'get', '/api/services/prices/resolved', undefined, fx.branchA);
+    expect(list.status).toBe(200);
+
+    const own = (list.body.data as ResolvedRow[]).find((r) => r.serviceId === state.svcOwnedA);
+    expect(own).toBeDefined();
+    expect(own!.branchOwned).toBe(true);
+    expect(own!.isActive).toBe(true);
+
+    // Central catalogue rows are the opposite: visible here, not branch-owned.
+    // Asserted as a property of the list rather than by a specific id — the
+    // blocks above deliberately switch the suite's own global fixtures off, and
+    // the seeded catalogue is what is left.
+    expect((list.body.data as ResolvedRow[]).some((r) => r.branchOwned === false)).toBe(true);
+  }, 60_000);
+
+  it("another branch's private service is absent from the sell list, even with includeInactive", async () => {
+    const token = await loginToken(email('admina'));
+
+    const list = await api(token, 'get', '/api/services/prices/resolved', undefined, fx.branchA);
+    expect(list.status).toBe(200);
+    expect((list.body.data as ResolvedRow[]).some((r) => r.serviceId === state.svcOwnedB)).toBe(false);
+
+    // Widening to inactive rows must not widen OWNERSHIP: the filter is
+    // visibility, not availability, so a sibling's line stays out either way.
+    const all = await api(
+      token,
+      'get',
+      '/api/services/prices/resolved?includeInactive=true',
+      undefined,
+      fx.branchA
+    );
+    expect(all.status).toBe(200);
+    expect((all.body.data as ResolvedRow[]).some((r) => r.serviceId === state.svcOwnedB)).toBe(false);
+
+    // Branch B, of course, does see its own row.
+    const tokenB = await loginToken(email('adminb'));
+    const listB = await api(tokenB, 'get', '/api/services/prices/resolved', undefined, fx.branchB);
+    const ownB = (listB.body.data as ResolvedRow[]).find((r) => r.serviceId === state.svcOwnedB);
+    expect(ownB).toBeDefined();
+    expect(ownB!.branchOwned).toBe(true);
+  }, 60_000);
+
+  it("pricing another branch's private service is refused (403)", async () => {
+    const token = await loginToken(email('admina'));
+
+    const res = await api(
+      token,
+      'put',
+      '/api/services/prices',
+      { serviceId: state.svcOwnedB, price: '15000' },
+      fx.branchA
+    );
+    expect(res.status).toBe(403);
+    expect(String(res.body.error?.message ?? '')).toContain('belongs to another branch');
+
+    // Nothing was written: the refusal comes before the upsert.
+    const stray = await prisma.branchServicePrice.findFirst({
+      where: { branchId: fx.branchA, serviceId: state.svcOwnedB },
+    });
+    expect(stray).toBeNull();
+  }, 60_000);
+
+  it("toggling another branch's private service is refused (403)", async () => {
+    const token = await loginToken(email('admina'));
+
+    const res = await setStatus(token, state.svcOwnedB!, false, fx.branchA!);
+    expect(res.status).toBe(403);
+    expect(String(res.body.error?.message ?? '')).toContain('belongs to another branch');
+
+    const stray = await prisma.branchServicePrice.findFirst({
+      where: { branchId: fx.branchA, serviceId: state.svcOwnedB },
+    });
+    expect(stray).toBeNull();
+  }, 60_000);
+
+  it("a nota selling another branch's private service is refused (400)", async () => {
+    const token = await loginToken(email('admina'));
+
+    const res = await api(token, 'post', '/api/orders', {
+      customerName: 'BranchAvail Foreign Line',
+      items: [{ serviceId: state.svcOwnedB, qty: '1', unitPrice: '14000' }],
+    });
+    expect(res.status).toBe(400);
+    expect(String(res.body.error?.message ?? '')).toContain('belongs to another branch');
+
+    const stray = await prisma.order.findFirst({
+      where: { customerName: 'BranchAvail Foreign Line' },
+    });
     expect(stray).toBeNull();
   }, 60_000);
 });

@@ -506,7 +506,7 @@
         "meta": {
           "page": 1,
           "limit": 10,
-          "total": 14,
+          "total": 16,
           "totalPages": 2
         }
       }
@@ -523,7 +523,7 @@
         "success": true,
         "data": [
           {
-            "id": 1,
+            "id": 2,
             "code": "AKSESORIS",
             "name": "Aksesoris",
             "description": "Accessories and consumables sold at t...",
@@ -580,12 +580,12 @@
         "success": true,
         "data": [
           {
-            "id": 1,
-            "code": "CK-LIPAT",
-            "name": "Cuci Kering Lipat",
-            "unitType": "KG",
+            "id": 5,
+            "code": "BEDCOVER",
+            "name": "Bed Cover",
+            "unitType": "LOAD",
             "category": "FULL_SERVICE",
-            "price": "7000",
+            "price": "25000",
             "branchId": null,
             "isActive": true,
             "tracksStock": false,
@@ -593,7 +593,7 @@
             "coinOut": 0,
             "durationMin": 0,
             "sortOrder": 0,
-            "description": "Wash, dry and fold by weight",
+            "description": "Per piece",
             "createdAt": "2026-01-01T00:00:00.000Z",
             "updatedAt": "2026-01-01T00:00:00.000Z"
           }
@@ -601,7 +601,7 @@
         "meta": {
           "page": 1,
           "limit": 10,
-          "total": 16,
+          "total": 17,
           "totalPages": 2
         }
       }
@@ -618,12 +618,12 @@
         "success": true,
         "data": [
           {
-            "id": 1,
-            "code": "BEDCOVER",
-            "name": "Bed Cover",
-            "unitType": "ITEM",
-            "category": "FULL_SERVICE",
-            "price": "25000",
+            "id": 4,
+            "code": "CK",
+            "name": "Cuci Kering",
+            "unitType": "LOAD",
+            "category": "SELF_SERVICE",
+            "price": "6000",
             "branchId": null,
             "isActive": false,
             "tracksStock": false,
@@ -631,7 +631,7 @@
             "coinOut": 0,
             "durationMin": 0,
             "sortOrder": 0,
-            "description": "Per piece",
+            "description": "Wash and dry, self service",
             "createdAt": "2026-01-01T00:00:00.000Z",
             "updatedAt": "2026-01-01T00:00:00.000Z"
           }
@@ -656,12 +656,15 @@
         "body": {
           "code": "SPESIAL-LOKAL",
           "name": "Cuci Sepatu Lokal",
-          "unitType": "PCS",
+          "unitType": "ITEM",
           "category": "FULL_SERVICE",
-          "price": 15000
+          "price": 15000,
+          "durationMin": 45,
+          "sortOrder": 10,
+          "description": "Cuci sepatu, selesai dalam 45 menit."
         }
       },
-      "notes": "Scope-enforced write: a BRANCH caller gets branchId forced from its session (any body branchId is ignored) — the row is that branch private service; an ALL/super caller writes the GLOBAL catalogue (branchId null). branchId is NEVER read from the body. Same schema for everyone; tracksStock/minStock/coinOut/durationMin/sortOrder/description optional."
+      "notes": "TWO DIFFERENT ROWS COME OUT OF THIS ONE ROUTE, decided by WHO calls it, never by the body. A CENTRAL (ALL/super) caller writes the GLOBAL catalogue: branch_id is null and the row is automatically offered to EVERY branch, with no per-branch copy and nothing to distribute. A BRANCH caller writes its OWN private line: branch_id is forced from the session, the row appears only in that branch, and no other outlet can see it, price it, toggle it or sell it (403 \"belongs to another branch\"). `branchId` is NEVER read from the body — sending it is ignored, so there is no way to create a row on behalf of another branch. The example above is a BRANCH call: it becomes that outlet private service. Required: code, name, unitType, category, price. ENUMS ARE CLOSED — unitType is one of KG | ITEM | COIN | SASET | LOAD (there is no PCS), category is one of SELF_SERVICE | FULL_SERVICE | EXPRESS | ITEM; anything else is a 400, so do not invent a unit. `code` is UNIQUE ACROSS THE WHOLE TABLE, not per branch, so two branches cannot both mint the same code — a 409 \"Service code is already in use\" means pick another one. Optional: tracksStock, minStock, coinOut, durationMin, sortOrder, description; tracksStock is only valid with unitType ITEM (400 otherwise). Same schema for everyone."
     },
     "layanan_update": {
       "url": "http://localhost:3100/api/services/:id",
@@ -702,11 +705,12 @@
             "overridden": false,
             "isActive": true,
             "globallyActive": true,
-            "disabledByBranch": false
+            "disabledByBranch": false,
+            "branchOwned": false
           }
         ]
       },
-      "notes": "The sell list for THIS branch: only rows that are active BOTH centrally and here, so a service the outlet switched off is absent exactly like a retired one. `price` is the override when the branch holds one, else the catalogue `basePrice`. Every row still carries `isActive` (always true here), plus `globallyActive` and `disabledByBranch` so the client never has to infer which side made a row inactive. Need the hidden rows too (Harga Outlet, to review what it turned off)? Add `?includeInactive=true` — see hargaOutlet_resolved_inactive. Only an explicit `true` or `1` widens the list; any other value is ignored so a typo cannot put a disabled service back on a kasir screen."
+      "notes": "The sell list for THIS branch: only rows that are active BOTH centrally and here, so a service the outlet switched off is absent exactly like a retired one. VISIBILITY IS ALSO BRANCH-SCOPED: a central catalogue row (branch_id null) appears in every branch, while a service a branch created for itself appears ONLY in that branch — never in a sibling outlet, and never even with ?includeInactive=true. `branchOwned` tells the two apart on the row itself (false = central catalogue, true = this outlet private line), so the client can label it without guessing from ids. `price` is the override when the branch holds one, else the catalogue `basePrice`. Every row still carries `isActive` (always true here), plus `globallyActive` and `disabledByBranch` so the client never has to infer which side made a row inactive. Need the hidden rows too (Harga Outlet, to review what it turned off)? Add `?includeInactive=true` — see hargaOutlet_resolved_inactive. Only an explicit `true` or `1` widens the list; any other value is ignored so a typo cannot put a disabled service back on a kasir screen."
     },
     "hargaOutlet_resolved_inactive": {
       "url": "http://localhost:3100/api/services/prices/resolved?includeInactive=true",
@@ -722,21 +726,36 @@
         "message": "Resolved prices fetched",
         "data": [
           {
-            "serviceId": 1,
+            "serviceId": 4,
+            "code": "CK",
+            "name": "Cuci Kering",
+            "unitType": "LOAD",
+            "category": "SELF_SERVICE",
+            "price": "6000",
+            "basePrice": "6000",
+            "overridden": false,
+            "isActive": false,
+            "globallyActive": false,
+            "disabledByBranch": false,
+            "branchOwned": false
+          },
+          {
+            "serviceId": 5,
             "code": "BEDCOVER",
             "name": "Bed Cover",
-            "unitType": "ITEM",
+            "unitType": "LOAD",
             "category": "FULL_SERVICE",
             "price": "30000",
             "basePrice": "25000",
             "overridden": true,
             "isActive": false,
             "globallyActive": true,
-            "disabledByBranch": true
+            "disabledByBranch": true,
+            "branchOwned": false
           }
         ]
       },
-      "notes": "Same rows plus everything not sellable here, ACTIVE first, each flagged. TWO different reasons produce `isActive: false`, and the pair of flags separates them: `globallyActive: false` = retired by the central office (no branch can sell it), `disabledByBranch: true` = THIS outlet switched it off while head office still sells it elsewhere. The sample above is the first INACTIVE row lifted out of the tail — a one-row sample of an ACTIVE-first list would never show the flag this screen exists for. An inactive service can still hold an override (`overridden: true`); that row is a live number, not history, so render it dimmed rather than hiding it. Re-pricing a CENTRALLY retired service is still refused with 400; toggling availability is a different route (hargaOutlet_availability)."
+      "notes": "Same rows plus everything not sellable here, ACTIVE first, each flagged. TWO different reasons produce `isActive: false`, and the pair of flags separates them — the sample above deliberately holds one of each so the distinction is visible in data, not only in prose: `globallyActive: false` = retired by the central office (no branch can sell it, and no branch can switch it back on), `disabledByBranch: true` = THIS outlet switched it off while head office still sells it elsewhere. Gate the POS on `isActive` alone; use the other two only to EXPLAIN the row. Ownership is unchanged by this widening: a sibling branch private service never enters this list. An inactive service can still hold an override (`overridden: true`); that row is a live number, not history, so render it dimmed rather than hiding it. Re-pricing a CENTRALLY retired service is still refused with 400; toggling availability is a different route (hargaOutlet_availability)."
     },
     "hargaOutlet_override_list": {
       "url": "http://localhost:3100/api/services/prices",
@@ -752,14 +771,14 @@
         "message": "Branch prices fetched",
         "data": [
           {
-            "id": 1,
+            "id": 185,
             "branchId": 1,
-            "serviceId": 1,
+            "serviceId": 5,
             "price": "30000",
             "updatedAt": "2026-01-01T00:00:00.000Z",
             "code": "BEDCOVER",
             "name": "Bed Cover",
-            "unitType": "ITEM",
+            "unitType": "LOAD",
             "basePrice": "25000",
             "isActive": true,
             "branchActive": false
@@ -781,7 +800,39 @@
           "price": "7500"
         }
       },
-      "notes": "Upserts THIS branch override. Same price = no price_histories row. Branch admin only (kasir 403). A price write never changes availability: a row the outlet disabled stays disabled until hargaOutlet_availability says otherwise."
+      "notes": "Upserts THIS branch override. Same price = no price_histories row. Branch admin only (kasir 403). A price write never changes availability: a row the outlet disabled stays disabled until hargaOutlet_availability says otherwise. A service OWNED by another branch is refused with 403 \"belongs to another branch\" — that line is not sellable here, so an override on it would be a live number attached to something this outlet can never ring up."
+    },
+    "hargaOutlet_availability": {
+      "url": "http://localhost:3100/api/services/prices/<serviceId>/status",
+      "method": "PATCH",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        },
+        "body": {
+          "isActive": false
+        }
+      },
+      "response": {
+        "success": true,
+        "message": "Branch service availability updated",
+        "data": {
+          "serviceId": 5,
+          "code": "BEDCOVER",
+          "name": "Bed Cover",
+          "unitType": "LOAD",
+          "category": "FULL_SERVICE",
+          "price": "30000",
+          "basePrice": "25000",
+          "overridden": true,
+          "isActive": false,
+          "globallyActive": true,
+          "disabledByBranch": true,
+          "branchOwned": false
+        }
+      },
+      "notes": "Switches ONE service on or off for THIS branch only — the answer to \"we do not sell Bed Cover here\" that does not take the service away from the other outlets. `services.is_active` (the central retirement flag) is untouched; retiring a service for the whole chain is PATCH /api/services/:id/status and stays central-office only. Body is `{ isActive: boolean }` — required, strictly boolean (a string \"false\" is a 400, never coerced), no other keys. The service id is in the PATH; nothing about the branch is in the body, it comes from the session or X-Branch-Id. Response is the RESOLVED row, not an echo: `isActive` is the AND of both flags, `globallyActive` is head office, `disabledByBranch` is this outlet, `branchOwned` says whether the service belongs to this branch (true) or is central catalogue (false). Turning a service off that the branch never priced creates the override row at the CATALOGUE price, so the effective price does not move; turning it on never creates a row. A CENTRALLY retired service cannot be re-enabled here (400 \"retired by the central office\") — ask head office. A service OWNED by another branch is refused with 403 \"belongs to another branch\" — only the owning branch controls its availability. A nota selling a branch-disabled service is refused with 400 \"disabled for this branch\", so a stale device cannot slip one through."
     },
     "priceHistories": {
       "url": "http://localhost:3100/api/price-histories?serviceId=&page=1&limit=20",
@@ -797,7 +848,7 @@
         "data": [
           {
             "id": 1,
-            "serviceId": 1,
+            "serviceId": 2352,
             "branchId": null,
             "oldPrice": "9000",
             "newPrice": "9500",
@@ -1025,48 +1076,50 @@
       "request": {
         "header": {
           "Authorization": "Bearer <token>",
-          "X-Branch-Id": 1
+          "X-Branch-Id": 2
         }
       },
       "response": {
         "success": true,
         "data": [
           {
-            "id": 1,
-            "branchId": 1,
-            "code": "IST-20261205-006",
-            "businessDate": "2026-12-05",
-            "shiftId": 1,
-            "customerId": null,
-            "customerName": "Smoke Nota",
-            "customerPhone": null,
-            "status": "CANCELLED",
+            "id": 8332,
+            "branchId": 2,
+            "code": "IST-20261207-009",
+            "businessDate": "2026-12-07",
+            "shiftId": 426,
+            "customerId": 921,
+            "customerName": "Fauzan",
+            "customerPhone": "084561789456",
+            "status": "RECEIVED",
             "isFree": false,
             "receivedAt": "2026-01-01T00:00:00.000Z",
             "promisedAt": null,
             "finishedAt": null,
             "pickedUpAt": null,
-            "subtotal": "9500",
+            "subtotal": "96000",
             "discount": "0",
-            "total": "9500",
-            "paidAmount": "0",
-            "bbAmount": "9500",
-            "tenderedAmount": null,
-            "changeAmount": null,
+            "total": "96000",
+            "paidAmount": "96000",
+            "bbAmount": "0",
+            "tenderedAmount": "150000.00",
+            "changeAmount": "54000.00",
             "notes": null,
-            "createdById": 1,
-            "cashierName": "Admin Istiqomah",
+            "createdById": 7468,
+            "cashierName": "farhan",
             "items": [
               "..."
             ],
-            "payments": []
+            "payments": [
+              "..."
+            ]
           }
         ],
         "meta": {
           "page": 1,
           "limit": 1,
-          "total": 17,
-          "totalPages": 17
+          "total": 26,
+          "totalPages": 26
         }
       }
     },
@@ -1076,48 +1129,61 @@
       "request": {
         "header": {
           "Authorization": "Bearer <token>",
-          "X-Branch-Id": 1
+          "X-Branch-Id": 2
         }
       },
       "response": {
         "success": true,
         "data": {
-          "id": 1,
-          "branchId": 1,
-          "code": "IST-20261205-006",
-          "businessDate": "2026-12-05",
-          "shiftId": 1,
-          "customerId": null,
-          "customerName": "Smoke Nota",
-          "customerPhone": null,
-          "status": "CANCELLED",
+          "id": 8332,
+          "branchId": 2,
+          "code": "IST-20261207-009",
+          "businessDate": "2026-12-07",
+          "shiftId": 426,
+          "customerId": 921,
+          "customerName": "Fauzan",
+          "customerPhone": "084561789456",
+          "status": "RECEIVED",
           "isFree": false,
           "receivedAt": "2026-01-01T00:00:00.000Z",
           "promisedAt": null,
           "finishedAt": null,
           "pickedUpAt": null,
-          "subtotal": "9500",
+          "subtotal": "96000",
           "discount": "0",
-          "total": "9500",
-          "paidAmount": "0",
-          "bbAmount": "9500",
-          "tenderedAmount": null,
-          "changeAmount": null,
+          "total": "96000",
+          "paidAmount": "96000",
+          "bbAmount": "0",
+          "tenderedAmount": "150000.00",
+          "changeAmount": "54000.00",
           "notes": null,
-          "createdById": 1,
-          "cashierName": "Admin Istiqomah",
+          "createdById": 7468,
+          "cashierName": "farhan",
           "items": [
             {
               "id": 1,
               "serviceId": 1,
-              "name": "Smoke Branch Svc v2",
-              "qty": "1",
-              "unitPrice": "9500",
-              "subtotal": "9500",
+              "name": "Cuci Kering Lipat",
+              "qty": "2",
+              "unitPrice": "28000",
+              "subtotal": "56000",
               "notes": null
             }
           ],
-          "payments": []
+          "payments": [
+            {
+              "id": 1,
+              "method": "CASH",
+              "amount": "96000",
+              "tenderedAmount": "150000",
+              "changeAmount": "54000",
+              "reference": null,
+              "shiftId": 1,
+              "receivedById": 1,
+              "receivedByName": "farhan",
+              "paidAt": "2026-01-01T00:00:00.000Z"
+            }
+          ]
         }
       }
     },
@@ -1127,55 +1193,62 @@
       "request": {
         "header": {
           "Authorization": "Bearer <token>",
-          "X-Branch-Id": 1
+          "X-Branch-Id": 2
         }
       },
       "response": {
         "success": true,
         "data": {
           "branch": {
-            "id": 1,
+            "id": 2,
             "code": "BR-ISTIQOMAH",
             "name": "Istiqomah",
             "address": "Istiqomah branch",
             "phone": null
           },
-          "customer": null,
+          "customer": {
+            "id": 921,
+            "code": "CUST-B19B92D1",
+            "name": "Fauzan",
+            "phone": "084561789456"
+          },
           "order": {
-            "id": 1,
-            "branchId": 1,
-            "code": "IST-20261205-006",
-            "businessDate": "2026-12-05",
-            "shiftId": 1,
-            "customerId": null,
-            "customerName": "Smoke Nota",
-            "customerPhone": null,
-            "status": "CANCELLED",
+            "id": 8332,
+            "branchId": 2,
+            "code": "IST-20261207-009",
+            "businessDate": "2026-12-07",
+            "shiftId": 426,
+            "customerId": 921,
+            "customerName": "Fauzan",
+            "customerPhone": "084561789456",
+            "status": "RECEIVED",
             "isFree": false,
             "receivedAt": "2026-01-01T00:00:00.000Z",
             "promisedAt": null,
             "finishedAt": null,
             "pickedUpAt": null,
-            "subtotal": "9500",
+            "subtotal": "96000",
             "discount": "0",
-            "total": "9500",
-            "paidAmount": "0",
-            "bbAmount": "9500",
-            "tenderedAmount": null,
-            "changeAmount": null,
+            "total": "96000",
+            "paidAmount": "96000",
+            "bbAmount": "0",
+            "tenderedAmount": "150000.00",
+            "changeAmount": "54000.00",
             "notes": null,
-            "createdById": 1,
-            "cashierName": "Admin Istiqomah",
+            "createdById": 7468,
+            "cashierName": "farhan",
             "items": [
               "..."
             ],
-            "payments": []
+            "payments": [
+              "..."
+            ]
           },
           "balance": {
-            "total": "9500.00",
-            "paid": "0.00",
-            "remaining": "9500.00",
-            "fullyPaid": false
+            "total": "96000.00",
+            "paid": "96000.00",
+            "remaining": "0.00",
+            "fullyPaid": true
           },
           "printedAt": "2026-01-01T00:00:00.000Z"
         }
@@ -1286,7 +1359,7 @@
       "request": {
         "header": {
           "Authorization": "Bearer <token>",
-          "X-Branch-Id": 1
+          "X-Branch-Id": 2
         }
       },
       "response": {
@@ -1294,7 +1367,7 @@
         "data": [
           {
             "id": 1,
-            "branchId": 1,
+            "branchId": 2,
             "kind": "RESTOCK",
             "category": "RESTOCK",
             "amount": "150000.00",
@@ -1476,6 +1549,62 @@
       },
       "notes": "Auto-close fired by the app when a staff ends their session. Same close-timing rule as the manual close: 409 \"has not ended\" while the template window still contains the clock, and the 60-minute grace only decides `late` — it never refuses. Other guards: 409 when a PENDING void request blocks, 409 \"already closed\" for a second close (idempotent with manual POST /api/shift-closures via the same unique constraint). An auto close SETTLES NOTHING: `physicalCash`, `variance`, `settledAt`, `late` and `settledBy` all come back NULL and `settled` is false, because the last staff clocking out is not a drawer count. That is the CLOSED_UNSETTLED state, and it is not a dead end: any cashier of the branch (or its admin) counts the drawer later with PATCH /api/shift-closures/:id/settle { physicalCash }, which fills `physicalCash`/`variance`/`settledAt`/`late`/`settledBy` on the SAME row — it never creates a second closure. The count is accepted only ONCE (a second settle is 409), and only after the shift window has ENDED: inside the 1-hour grace `late` is false, past it the settle still succeeds with `late: true` and no upper bound. `physicalCash` is NOT accepted here. closedBy = the calling staff."
     },
+    "tutupKasir_settle": {
+      "url": "http://localhost:3100/api/shift-closures/:id/settle",
+      "method": "PATCH",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        },
+        "body": {
+          "physicalCash": "150000"
+        }
+      },
+      "response": {
+        "success": true,
+        "data": {
+          "id": 1,
+          "branchId": 1,
+          "businessDate": "2026-12-06",
+          "shiftTemplateId": 1,
+          "shiftName": "Shift Fixture",
+          "cash": "0",
+          "qris": "0",
+          "receivable": "0",
+          "expenses": "0",
+          "orderCount": 0,
+          "physicalCash": "150000",
+          "variance": "150000",
+          "settledAt": "2026-01-01T00:00:00.000Z",
+          "late": true,
+          "settled": true,
+          "settledBy": 1,
+          "settledByName": "Super Admin",
+          "snapshot": {
+            "cash": "0.00",
+            "date": "2026-12-06",
+            "qris": "0.00",
+            "shift": {
+              "id": 1,
+              "name": "Shift Fixture",
+              "endTime": "03:45",
+              "startTime": "03:00"
+            },
+            "branchId": 1,
+            "expenses": "0.00",
+            "branchName": "Central Office",
+            "orderCount": 0,
+            "perCashier": [],
+            "receivable": "0.00"
+          },
+          "closedBy": 1,
+          "closedByName": "Super Admin",
+          "closedAt": "2026-01-01T00:00:00.000Z"
+        }
+      },
+      "notes": "the drawer count for a shift that was AUTO-closed at logout (see tutupKasir_auto) — this is the only write-after-create the module has; `physicalCash` is the ONLY accepted field: the row identity is the URL id, and the date/shift/recap are already frozen on the row. Any other key (including `branchId`) is a 400 VALIDATION_ERROR; it UPDATEs the existing row: `physicalCash`, `variance` (= physicalCash - cash, server-computed), `settledAt`, `late` and `settledBy`/`settledByName` are filled in; the row count never grows, so the one-closure-per-(branch,date,shift) rule survives; the count is written ONCE: a second settle of the same row is 409 \"already settled\", and a row a MANUAL close already settled is 409 too — a settled closure is immutable history; the snapshot is NOT recomputed — it was frozen at close time and settling must not rewrite it; same timing rule as the close: the shift window must have ENDED (409 \"has not ended\" otherwise, which in practice never happens for an auto-closed row), inside the 60-minute grace `late: false`, past it the settle still succeeds with `late: true` and no upper bound. The sample above is past the grace, hence `late: true`; 200, not 201: nothing is created. 404 for an unknown id and for another branch's row (a foreign closure does not exist for this caller — never 403); GUARD: canUpdate on menu \"shiftClosures\" — KASIR and ADMIN_CABANG both hold it, because the drawer is counted by the cashier who worked the shift, not only by the owner"
+    },
     "laporanStokItem": {
       "url": "http://localhost:3100/api/reports/stock-items?from=2026-12-01&to=2026-12-31",
       "method": "GET",
@@ -1499,7 +1628,7 @@
       "request": {
         "header": {
           "Authorization": "Bearer <token>",
-          "X-Branch-Id": 1
+          "X-Branch-Id": 2
         }
       },
       "response": {
@@ -1516,15 +1645,15 @@
             "bucketDays": 7
           },
           "summary": {
-            "cash": "533000.00",
-            "qris": "106000.00",
+            "cash": "943000.00",
+            "qris": "136500.00",
             "expenses": "350000.00",
-            "netProfit": "289000.00",
-            "billed": "691000.00",
-            "orderCount": 14,
+            "netProfit": "729500.00",
+            "billed": "1138500.00",
+            "orderCount": 23,
             "receivable": {
-              "amount": "52000.00",
-              "orderCount": 2
+              "amount": "59000.00",
+              "orderCount": 1
             }
           },
           "shifts": [
@@ -1532,49 +1661,49 @@
               "id": 1,
               "name": "PAGI",
               "startTime": "08:00",
-              "endTime": "16:00",
-              "total": "198500.00"
+              "endTime": "15:10",
+              "total": "451000.00"
             },
             {
               "id": 1,
               "name": "SORE",
-              "startTime": "16:00",
-              "endTime": "22:00",
-              "total": "111000.00"
+              "startTime": "15:15",
+              "endTime": "17:00",
+              "total": "151000.00"
             },
             {
               "id": 1,
               "name": "MALAM",
-              "startTime": "22:00",
-              "endTime": "08:00",
-              "total": "381500.00"
+              "startTime": "17:15",
+              "endTime": "23:59",
+              "total": "536500.00"
             }
           ],
           "chart": {
             "bucketDays": 7,
-            "maxTotal": "691000.00",
+            "maxTotal": "1138500.00",
             "buckets": [
               {
                 "index": 0,
                 "start": "2026-12-02",
                 "end": "2026-12-08",
                 "label": "2-8 Des",
-                "total": "691000.00",
+                "total": "1138500.00",
                 "segments": [
                   {
                     "shiftId": 1,
                     "name": "PAGI",
-                    "total": "198500.00"
+                    "total": "451000.00"
                   },
                   {
                     "shiftId": 1,
                     "name": "SORE",
-                    "total": "111000.00"
+                    "total": "151000.00"
                   },
                   {
                     "shiftId": 1,
                     "name": "MALAM",
-                    "total": "381500.00"
+                    "total": "536500.00"
                   }
                 ]
               },
@@ -1605,45 +1734,43 @@
             ]
           },
           "orders": {
-            "total": 14,
-            "returned": 14,
+            "total": 23,
+            "returned": 23,
             "items": [
               {
-                "id": 1,
-                "code": "IST-20261205-005",
-                "businessDate": "2026-12-05",
+                "id": 8332,
+                "code": "IST-20261207-009",
+                "businessDate": "2026-12-07",
                 "shiftName": "MALAM",
-                "customerName": "Wahyu",
-                "total": "98000.00",
-                "paidAmount": "98000.00",
+                "customerName": "Fauzan",
+                "total": "96000.00",
+                "paidAmount": "96000.00",
                 "balance": "0.00",
-                "status": "PICKED_UP",
+                "status": "RECEIVED",
                 "paymentMethods": [
                   "CASH"
                 ]
               },
               {
-                "id": 1,
-                "code": "IST-20261205-004",
-                "businessDate": "2026-12-05",
+                "id": 8331,
+                "code": "IST-20261207-008",
+                "businessDate": "2026-12-07",
                 "shiftName": "MALAM",
-                "customerName": "Edo",
-                "total": "60000.00",
-                "paidAmount": "60000.00",
-                "balance": "0.00",
+                "customerName": "Farhan Karbondioksida",
+                "total": "59000.00",
+                "paidAmount": "0.00",
+                "balance": "59000.00",
                 "status": "RECEIVED",
-                "paymentMethods": [
-                  "QRIS"
-                ]
+                "paymentMethods": []
               },
               {
-                "id": 1,
-                "code": "IST-20261205-003",
-                "businessDate": "2026-12-05",
-                "shiftName": "MALAM",
-                "customerName": "Alpin",
-                "total": "63000.00",
-                "paidAmount": "63000.00",
+                "id": 7985,
+                "code": "IST-20261207-007",
+                "businessDate": "2026-12-07",
+                "shiftName": "SORE",
+                "customerName": "Suki Liar",
+                "total": "40000.00",
+                "paidAmount": "40000.00",
                 "balance": "0.00",
                 "status": "PICKED_UP",
                 "paymentMethods": [
@@ -1683,19 +1810,19 @@
       "request": {
         "header": {
           "Authorization": "Bearer <token>",
-          "X-Branch-Id": 1
+          "X-Branch-Id": 2
         }
       },
       "response": {
         "success": true,
         "data": {
-          "branchId": 1,
+          "branchId": 2,
           "branchName": "Istiqomah",
           "from": "2026-12-02",
           "to": "2026-12-04",
           "itemServices": [
             {
-              "id": 1,
+              "id": 1008,
               "code": "SABUN",
               "name": "Sabun"
             }
@@ -1707,7 +1834,7 @@
               "name": "Cuci Kering Lipat"
             },
             {
-              "id": 1,
+              "id": 3,
               "code": "KERING",
               "name": "Kering Saja"
             }
@@ -1717,7 +1844,7 @@
               "date": "2026-12-02",
               "shiftId": 1,
               "shiftName": "MALAM",
-              "branchId": 1,
+              "branchId": 2,
               "branchName": "Istiqomah",
               "cashierUserId": 1,
               "cashierName": "Suki",
@@ -1745,18 +1872,22 @@
                   "qty": 0,
                   "jumlah": "0.00"
                 },
+                "5": {
+                  "qty": 2,
+                  "jumlah": "55000.00"
+                },
                 "8": {
                   "qty": 0.5,
                   "jumlah": "6000.00"
                 }
               },
-              "total": "11500.00"
+              "total": "66500.00"
             },
             {
               "date": "2026-12-03",
               "shiftId": 1,
               "shiftName": "PAGI",
-              "branchId": 1,
+              "branchId": 2,
               "branchName": "Istiqomah",
               "cashierUserId": 1,
               "cashierName": "Suki",
@@ -1784,12 +1915,16 @@
                   "qty": 4,
                   "jumlah": "16000.00"
                 },
+                "5": {
+                  "qty": 6,
+                  "jumlah": "180000.00"
+                },
                 "8": {
                   "qty": 0,
                   "jumlah": "0.00"
                 }
               },
-              "total": "16000.00"
+              "total": "196000.00"
             }
           ],
           "groups": [
@@ -1797,14 +1932,14 @@
               "date": "2026-12-02",
               "shiftId": 1,
               "shiftName": "MALAM",
-              "branchId": 1,
+              "branchId": 2,
               "branchName": "Istiqomah",
               "cashierRows": [
                 {
                   "date": "2026-12-02",
                   "shiftId": 1,
                   "shiftName": "MALAM",
-                  "branchId": 1,
+                  "branchId": 2,
                   "branchName": "Istiqomah",
                   "cashierUserId": 1,
                   "cashierName": "Suki",
@@ -1814,14 +1949,14 @@
                   "orderCount": 4,
                   "items": "...",
                   "services": "...",
-                  "total": "11500.00"
+                  "total": "66500.00"
                 }
               ],
               "subtotal": {
                 "date": "2026-12-02",
                 "shiftId": 1,
                 "shiftName": "MALAM",
-                "branchId": 1,
+                "branchId": 2,
                 "branchName": "Istiqomah",
                 "cash": "84500.00",
                 "qris": "0.00",
@@ -1834,23 +1969,24 @@
                 "services": {
                   "1": "...",
                   "3": "...",
+                  "5": "...",
                   "8": "..."
                 },
-                "total": "11500.00"
+                "total": "66500.00"
               }
             },
             {
               "date": "2026-12-03",
               "shiftId": 1,
               "shiftName": "PAGI",
-              "branchId": 1,
+              "branchId": 2,
               "branchName": "Istiqomah",
               "cashierRows": [
                 {
                   "date": "2026-12-03",
                   "shiftId": 1,
                   "shiftName": "PAGI",
-                  "branchId": 1,
+                  "branchId": 2,
                   "branchName": "Istiqomah",
                   "cashierUserId": 1,
                   "cashierName": "Suki",
@@ -1860,14 +1996,14 @@
                   "orderCount": 1,
                   "items": "...",
                   "services": "...",
-                  "total": "16000.00"
+                  "total": "196000.00"
                 }
               ],
               "subtotal": {
                 "date": "2026-12-03",
                 "shiftId": 1,
                 "shiftName": "PAGI",
-                "branchId": 1,
+                "branchId": 2,
                 "branchName": "Istiqomah",
                 "cash": "198500.00",
                 "qris": "0.00",
@@ -1880,9 +2016,10 @@
                 "services": {
                   "1": "...",
                   "3": "...",
+                  "5": "...",
                   "8": "..."
                 },
-                "total": "16000.00"
+                "total": "196000.00"
               }
             }
           ],
@@ -1912,12 +2049,16 @@
                 "qty": 0,
                 "jumlah": "22000.00"
               },
+              "5": {
+                "qty": 0,
+                "jumlah": "295000.00"
+              },
               "8": {
                 "qty": 0,
                 "jumlah": "12000.00"
               }
             },
-            "total": "71000.00"
+            "total": "366000.00"
           },
           "transactions": [
             {
@@ -2016,39 +2157,39 @@
       "request": {
         "header": {
           "Authorization": "Bearer <token>",
-          "X-Branch-Id": 1
+          "X-Branch-Id": 2
         }
       },
       "response": {
         "success": true,
         "data": {
-          "branchId": 1,
+          "branchId": 2,
           "branchName": "Istiqomah",
           "from": "2026-12-07",
           "to": "2026-12-07",
           "totals": {
             "opening": 302,
             "in": 683,
-            "out": 0,
-            "closing": 985,
-            "movements": 4
+            "out": 11,
+            "closing": 974,
+            "movements": 8
           },
           "items": [
             {
-              "serviceId": 1,
+              "serviceId": 3257,
               "code": "DOWNY",
               "name": "Downy",
               "unitType": "SASET",
-              "branchId": 1,
+              "branchId": 2,
               "branchName": "Istiqomah",
               "isActive": true,
               "opening": 276,
               "in": 200,
-              "out": 0,
-              "closing": 476,
-              "counterQuantity": 476,
+              "out": 11,
+              "closing": 465,
+              "counterQuantity": 465,
               "counterMismatch": false,
-              "movements": 1,
+              "movements": 5,
               "byType": {
                 "OPENING": {
                   "in": 0,
@@ -2062,8 +2203,8 @@
                 },
                 "SALE": {
                   "in": 0,
-                  "out": 0,
-                  "count": 0
+                  "out": 11,
+                  "count": 4
                 },
                 "RESTORE": {
                   "in": 0,
@@ -2094,11 +2235,11 @@
               "hasCount": true
             },
             {
-              "serviceId": 1,
+              "serviceId": 3258,
               "code": "KRESEK",
               "name": "Kresek",
               "unitType": "SASET",
-              "branchId": 1,
+              "branchId": 2,
               "branchName": "Istiqomah",
               "isActive": true,
               "opening": 8,
@@ -2175,26 +2316,26 @@
           "totals": {
             "opening": 412,
             "in": 683,
-            "out": 0,
-            "closing": 1095,
-            "movements": 4
+            "out": 11,
+            "closing": 1084,
+            "movements": 8
           },
           "items": [
             {
-              "serviceId": 1,
+              "serviceId": 3257,
               "code": "DOWNY",
               "name": "Downy",
               "unitType": "SASET",
-              "branchId": 1,
+              "branchId": 2,
               "branchName": "Istiqomah",
               "isActive": true,
               "opening": 276,
               "in": 200,
-              "out": 0,
-              "closing": 476,
-              "counterQuantity": 476,
+              "out": 11,
+              "closing": 465,
+              "counterQuantity": 465,
               "counterMismatch": false,
-              "movements": 1,
+              "movements": 5,
               "byType": {
                 "OPENING": {
                   "in": 0,
@@ -2208,8 +2349,8 @@
                 },
                 "SALE": {
                   "in": 0,
-                  "out": 0,
-                  "count": 0
+                  "out": 11,
+                  "count": 4
                 },
                 "RESTORE": {
                   "in": 0,
@@ -2240,11 +2381,11 @@
               "hasCount": true
             },
             {
-              "serviceId": 1,
+              "serviceId": 3258,
               "code": "KRESEK",
               "name": "Kresek",
               "unitType": "SASET",
-              "branchId": 1,
+              "branchId": 2,
               "branchName": "Istiqomah",
               "isActive": true,
               "opening": 8,
@@ -2320,7 +2461,7 @@
       "request": {
         "header": {
           "Authorization": "Bearer <token>",
-          "X-Branch-Id": 1
+          "X-Branch-Id": 2
         }
       },
       "response": {
@@ -2328,49 +2469,49 @@
         "data": [
           {
             "id": 1,
-            "branchId": 1,
-            "serviceId": 1,
-            "serviceCode": "SABUN",
-            "serviceName": "Sabun",
-            "type": "PURCHASE",
-            "quantity": 150,
-            "quantityBefore": 150,
-            "quantityAfter": 300,
-            "note": "Restock expense #808",
-            "createdById": 1,
-            "createdByName": "Pak Istiqomah",
-            "branchName": "Istiqomah",
-            "createdAt": "2026-01-01T00:00:00.000Z"
-          },
-          {
-            "id": 1,
-            "branchId": 1,
-            "serviceId": 1,
+            "branchId": 2,
+            "serviceId": 3257,
             "serviceCode": "DOWNY",
             "serviceName": "Downy",
-            "type": "PURCHASE",
-            "quantity": 200,
-            "quantityBefore": 276,
-            "quantityAfter": 476,
-            "note": "Restock expense #796",
+            "type": "SALE",
+            "quantity": -1,
+            "quantityBefore": 466,
+            "quantityAfter": 465,
+            "note": "Order IST-20261207-008",
             "createdById": 1,
-            "createdByName": "Pak Istiqomah",
+            "createdByName": "farhan",
             "branchName": "Istiqomah",
             "createdAt": "2026-01-01T00:00:00.000Z"
           },
           {
             "id": 1,
-            "branchId": 1,
-            "serviceId": 1,
-            "serviceCode": "SABUN",
-            "serviceName": "Sabun",
-            "type": "ADJUSTMENT",
-            "quantity": 133,
-            "quantityBefore": 17,
-            "quantityAfter": 150,
-            "note": null,
+            "branchId": 2,
+            "serviceId": 3257,
+            "serviceCode": "DOWNY",
+            "serviceName": "Downy",
+            "type": "SALE",
+            "quantity": -7,
+            "quantityBefore": 473,
+            "quantityAfter": 466,
+            "note": "Order IST-20261207-005",
             "createdById": 1,
-            "createdByName": "Pak Istiqomah",
+            "createdByName": "rusdi",
+            "branchName": "Istiqomah",
+            "createdAt": "2026-01-01T00:00:00.000Z"
+          },
+          {
+            "id": 1,
+            "branchId": 2,
+            "serviceId": 3257,
+            "serviceCode": "DOWNY",
+            "serviceName": "Downy",
+            "type": "SALE",
+            "quantity": -1,
+            "quantityBefore": 474,
+            "quantityAfter": 473,
+            "note": "Order IST-20261207-002",
+            "createdById": 1,
+            "createdByName": "rusliambarita",
             "branchName": "Istiqomah",
             "createdAt": "2026-01-01T00:00:00.000Z"
           }
@@ -2378,8 +2519,8 @@
         "meta": {
           "page": 1,
           "limit": 3,
-          "total": 4,
-          "totalPages": 2
+          "total": 8,
+          "totalPages": 3
         }
       },
       "notes": "The drill-down behind ONE row of laporanStok: the raw ledger lines, newest first. `quantity` is a SIGNED delta — positive raised the shelf, negative lowered it — so the client shows it with an explicit sign instead of an absolute number. Filters: `from`/`to` (Asia/Jakarta day boundaries, both optional), `type` (a StockMovementType; an unknown value is a 400 naming the allowed ones), `serviceId`, plus the usual `page`/`limit`. `createdByName` is null when the movement has no user behind it (a system adjustment), so render it as \"-\" rather than an empty cell."
@@ -2398,7 +2539,7 @@
         "message": "Branch stock fetched",
         "data": [
           {
-            "serviceId": 1,
+            "serviceId": 3257,
             "code": "DOWNY",
             "name": "Downy",
             "unitType": "SASET",
@@ -2517,15 +2658,15 @@
       "request": {
         "header": {
           "Authorization": "Bearer <token>",
-          "X-Branch-Id": 1
+          "X-Branch-Id": 2
         }
       },
       "response": {
         "success": true,
         "data": [
           {
-            "id": 1,
-            "branchId": 1,
+            "id": 1313,
+            "branchId": 2,
             "code": "CUST-007",
             "name": "Auto 2",
             "phone": "<phone>",
@@ -2598,7 +2739,7 @@
       "request": {
         "header": {
           "Authorization": "Bearer <token>",
-          "X-Branch-Id": 1
+          "X-Branch-Id": 2
         }
       },
       "response": {
@@ -2611,93 +2752,6 @@
         }
       }
     },
-    "_loyalty_rules": "qualified order = customerId set + LUNAS + PICKED_UP + not free; freeSlotsAvailable = floor(qualifiedCount / freeEvery) - consumedFreeNotas(non-cancelled); useFree=true order: ALL items priced 0, total 0, LUNAS + PICKED_UP immediately, admin/superadmin only (kasir 403); void approved on a free nota returns the slot automatically",
-    "hargaOutlet_availability": {
-      "url": "http://localhost:3100/api/services/prices/<serviceId>/status",
-      "method": "PATCH",
-      "request": {
-        "header": {
-          "Authorization": "Bearer <token>",
-          "X-Branch-Id": 1
-        },
-        "body": {
-          "isActive": false
-        }
-      },
-      "response": {
-        "success": true,
-        "message": "Branch service availability updated",
-        "data": {
-          "serviceId": 1,
-          "code": "BEDCOVER",
-          "name": "Bed Cover",
-          "unitType": "ITEM",
-          "category": "FULL_SERVICE",
-          "price": "30000",
-          "basePrice": "25000",
-          "overridden": true,
-          "isActive": false,
-          "globallyActive": true,
-          "disabledByBranch": true
-        }
-      },
-      "notes": "Switches ONE service on or off for THIS branch only — the answer to \"we do not sell Bed Cover here\" that does not take the service away from the other outlets. `services.is_active` (the central retirement flag) is untouched; retiring a service for the whole chain is PATCH /api/services/:id/status and stays central-office only. Body is `{ isActive: boolean }` — required, strictly boolean (a string \"false\" is a 400, never coerced), no other keys. The service id is in the PATH. Response is the RESOLVED row, not an echo: `isActive` is the AND of both flags, `globallyActive` is head office, `disabledByBranch` is this outlet. Turning a service off that the branch never priced creates the override row at the CATALOGUE price, so the effective price does not move; turning it on never creates a row. A CENTRALLY retired service cannot be re-enabled here (400 \"retired by the central office\") — ask head office. A nota selling a branch-disabled service is refused with 400 \"disabled for this branch\", so a stale device cannot slip one through."
-    },
-    "tutupKasir_settle": {
-      "url": "http://localhost:3100/api/shift-closures/:id/settle",
-      "method": "PATCH",
-      "request": {
-        "header": {
-          "Authorization": "Bearer <token>",
-          "X-Branch-Id": 1
-        },
-        "body": {
-          "physicalCash": "150000"
-        }
-      },
-      "response": {
-        "success": true,
-        "data": {
-          "id": 1,
-          "branchId": 1,
-          "businessDate": "2026-12-06",
-          "shiftTemplateId": 1,
-          "shiftName": "Shift Fixture",
-          "cash": "0",
-          "qris": "0",
-          "receivable": "0",
-          "expenses": "0",
-          "orderCount": 0,
-          "physicalCash": "150000",
-          "variance": "150000",
-          "settledAt": "2026-01-01T00:00:00.000Z",
-          "late": true,
-          "settled": true,
-          "settledBy": 1,
-          "settledByName": "Super Admin",
-          "snapshot": {
-            "cash": "0.00",
-            "date": "2026-12-06",
-            "qris": "0.00",
-            "shift": {
-              "id": 1,
-              "name": "Shift Fixture",
-              "endTime": "03:45",
-              "startTime": "03:00"
-            },
-            "branchId": 1,
-            "expenses": "0.00",
-            "branchName": "Central Office",
-            "orderCount": 0,
-            "perCashier": [],
-            "receivable": "0.00"
-          },
-          "closedBy": 1,
-          "closedByName": "Super Admin",
-          "closedAt": "2026-01-01T00:00:00.000Z"
-        }
-      },
-      "notes": "the drawer count for a shift that was AUTO-closed at logout (see tutupKasir_auto) — this is the only write-after-create the module has; `physicalCash` is the ONLY accepted field: the row identity is the URL id, and the date/shift/recap are already frozen on the row. Any other key (including `branchId`) is a 400 VALIDATION_ERROR; it UPDATEs the existing row: `physicalCash`, `variance` (= physicalCash - cash, server-computed), `settledAt`, `late` and `settledBy`/`settledByName` are filled in; the row count never grows, so the one-closure-per-(branch,date,shift) rule survives; the count is written ONCE: a second settle of the same row is 409 \"already settled\", and a row a MANUAL close already settled is 409 too — a settled closure is immutable history; the snapshot is NOT recomputed — it was frozen at close time and settling must not rewrite it; same timing rule as the close: the shift window must have ENDED (409 \"has not ended\" otherwise, which in practice never happens for an auto-closed row), inside the 60-minute grace `late: false`, past it the settle still succeeds with `late: true` and no upper bound. The sample above is past the grace, hence `late: true`; 200, not 201: nothing is created. 404 for an unknown id and for another branch's row (a foreign closure does not exist for this caller — never 403); GUARD: canUpdate on menu \"shiftClosures\" — KASIR and ADMIN_CABANG both hold it, because the drawer is counted by the cashier who worked the shift, not only by the owner"
-    }
+    "_loyalty_rules": "qualified order = customerId set + LUNAS + PICKED_UP + not free; freeSlotsAvailable = floor(qualifiedCount / freeEvery) - consumedFreeNotas(non-cancelled); useFree=true order: ALL items priced 0, total 0, LUNAS + PICKED_UP immediately, admin/superadmin only (kasir 403); void approved on a free nota returns the slot automatically"
   }
 }

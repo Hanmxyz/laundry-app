@@ -159,7 +159,17 @@ export class PrismaBranchPriceRepository implements BranchPriceRepository {
       prisma.service.findMany({
         // Central retirement is filtered in SQL; the branch flag can only be
         // decided after the join, so it is applied below.
-        where: options.includeInactive ? {} : { isActive: true },
+        //
+        // Branch VISIBILITY is filtered here too, and it has to be: a
+        // branch-owned service (branch_id non-null) is sellable only in its own
+        // branch, so letting another branch's private row into this list would
+        // put a line on the kasir's picker that every nota refuses. Same clause
+        // as the master catalogue list (`servicesRepository`): global rows plus
+        // this branch's own rows, never a sibling's.
+        where: {
+          ...(options.includeInactive ? {} : { isActive: true }),
+          OR: [{ branchId: null }, { branchId }],
+        },
         orderBy: [{ isActive: 'desc' }, { sortOrder: 'asc' }, { code: 'asc' }],
         select: {
           id: true,
@@ -169,6 +179,7 @@ export class PrismaBranchPriceRepository implements BranchPriceRepository {
           category: true,
           price: true,
           isActive: true,
+          branchId: true,
         },
       }),
       prisma.branchServicePrice.findMany({
@@ -195,6 +206,7 @@ export class PrismaBranchPriceRepository implements BranchPriceRepository {
         isActive: service.isActive && !disabledByBranch,
         globallyActive: service.isActive,
         disabledByBranch,
+        branchOwned: service.branchId !== null,
       };
     });
 
