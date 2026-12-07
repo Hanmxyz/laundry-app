@@ -6,13 +6,29 @@
  * wire, always.
  */
 
-/** One override row — the branch's own price for one service. */
+/**
+ * One override row — the branch's own price for one service.
+ *
+ * The service identity travels WITH the row. An override is keyed by
+ * `serviceId`, and a client that had to look the id up in a second call would
+ * render a nameless row for every service the other call filters out (a
+ * retired service is exactly the case: it is absent from the resolved list,
+ * so its override became an orphan the branch could neither see nor name).
+ */
 export interface BranchPriceView {
   id: number;
   branchId: number;
   serviceId: number;
   price: string;
   updatedAt: string;
+  /** Service identity, so the override list is self-describing. */
+  code: string;
+  name: string;
+  unitType: string;
+  /** The catalogue price, i.e. what this branch would charge without the override. */
+  basePrice: string;
+  /** False when the service is retired. The override is still live, not deleted. */
+  isActive: boolean;
 }
 
 export interface BranchPriceListResult {
@@ -21,9 +37,15 @@ export interface BranchPriceListResult {
 }
 
 /**
- * One row of the RESOLVED price list: every ACTIVE service with the effective
- * price for the branch. This is the kasir screen's one-call price list — the
- * client never has to merge the catalogue and the overrides itself.
+ * One row of the RESOLVED price list: every service with the effective price
+ * for the branch. This is the kasir screen's one-call price list — the client
+ * never has to merge the catalogue and the overrides itself.
+ *
+ * `isActive` is ALWAYS present. The default call returns only active services,
+ * so a kasir cannot sell a retired one by accident; `?includeInactive=true`
+ * adds the retired rows (flagged) because the Harga Outlet screen needs them —
+ * an override on a retired service is still a live number, and a list that
+ * hides it leaves the branch unable to review what it once set.
  */
 export interface ResolvedPriceView {
   serviceId: number;
@@ -37,4 +59,6 @@ export interface ResolvedPriceView {
   basePrice: string;
   /** True when the branch overrides the base price. */
   overridden: boolean;
+  /** False for a retired service. Only reachable with `?includeInactive=true`. */
+  isActive: boolean;
 }

@@ -22,9 +22,10 @@ export interface BranchPriceRepository {
   upsert(input: UpsertBranchPriceInput): Promise<BranchPriceView>;
 
   /**
-   * The RESOLVED price list for a branch: every ACTIVE service with
-   * `price = override ?? base`. One call so the kasir screen never has to
-   * merge the catalogue and the overrides itself.
+   * The RESOLVED price list for a branch: `price = override ?? base`, one row
+   * per service. `includeInactive` widens the set to retired services (flagged
+   * `isActive: false`) — off by default, because the kasir list must not offer
+   * a service the shop no longer sells.
    */
-  listResolved(branchId: number): Promise<ResolvedPriceView[]>;
+  listResolved(branchId: number, options?: { includeInactive?: boolean }): Promise<ResolvedPriceView[]>;
 }

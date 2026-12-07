@@ -53,7 +53,14 @@ export const listBranchPrices = async (
 
 /**
  * GET /api/services/prices/resolved — the kasir screen's ONE-CALL price list:
- * every ACTIVE service with `price = override ?? base`.
+ * `price = override ?? base` for every ACTIVE service.
+ *
+ * `?includeInactive=true` (or `1`) widens it to retired services, each flagged
+ * `isActive: false`. Harga Outlet needs that: an override set before the
+ * service was retired still sits in `branch_service_prices`, and a list that
+ * hides it makes the branch unable to see a number it is still on file for.
+ * Anything else in the query string is ignored — a typo must not silently
+ * widen a kasir's sell list, so only an explicit true/1 opts in.
  */
 export const listResolvedPrices = async (
   req: Request,
@@ -61,7 +68,10 @@ export const listResolvedPrices = async (
   next: NextFunction
 ): Promise<void> => {
   try {
-    const items = await listResolvedPricesUsecase.execute(writeScope(req));
+    const flag = String(req.query.includeInactive ?? '').toLowerCase();
+    const items = await listResolvedPricesUsecase.execute(writeScope(req), {
+      includeInactive: flag === 'true' || flag === '1',
+    });
     return void successResponse(res, items, 'Resolved prices fetched');
   } catch (err) {
     next(err);

@@ -405,6 +405,7 @@ describe('branch price overrides', () => {
       price: string;
       basePrice: string;
       overridden: boolean;
+      isActive: boolean;
     }[];
 
     const kg = rows.find((r) => r.serviceId === fx.svcKg);
@@ -415,6 +416,103 @@ describe('branch price overrides', () => {
     const plain = rows.find((r) => r.serviceId === fx.svcPlain);
     expect(plain?.price).toBe(plain?.basePrice);
     expect(plain?.overridden).toBe(false);
+
+    // `isActive` is on EVERY row, not only on the opt-in read: a client that
+    // renders a row before asking for retired ones still has the flag.
+    for (const row of rows) {
+      expect(row.isActive).toBe(true);
+    }
+  }, 30_000);
+
+  it('a retired service keeps its override visible, and only on request', async () => {
+    const token = await loginToken(email('admina'));
+
+    // A service priced by this branch, then retired. The override row survives
+    // retirement, which is exactly the case that used to vanish from every read.
+    const retired = await prisma.service.create({
+      data: {
+        code: `W6-RT-${RUNU}`,
+        name: `Wave6 Retired ${RUN}`,
+        unitType: 'ITEM',
+        category: 'SELF_SERVICE',
+        price: '4000.00',
+        isActive: true,
+      },
+    });
+
+    const set = await request(app)
+      .put('/api/services/prices')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ serviceId: retired.id, price: 4500 });
+    expect(set.status).toBe(200);
+    // The write returns the same wire shape as a row read from the list.
+    expect(set.body.data.code).toBe(`W6-RT-${RUNU}`);
+    expect(set.body.data.isActive).toBe(true);
+
+    await prisma.service.update({ where: { id: retired.id }, data: { isActive: false } });
+
+    // Default read: the kasir list must not offer a service the shop retired.
+    const defaults = await request(app)
+      .get('/api/services/prices/resolved')
+      .set('Authorization', `Bearer ${token}`);
+    expect(defaults.status).toBe(200);
+    expect((defaults.body.data as { serviceId: number }[]).some((r) => r.serviceId === retired.id)).toBe(false);
+
+    // Opt-in read: the row is back, flagged, with its override still winning.
+    const widened = await request(app)
+      .get('/api/services/prices/resolved')
+      .query({ includeInactive: 'true' })
+      .set('Authorization', `Bearer ${token}`);
+    expect(widened.status).toBe(200);
+    const row = (widened.body.data as {
+      serviceId: number;
+      price: string;
+      basePrice: string;
+      overridden: boolean;
+      isActive: boolean;
+    }[]).find((r) => r.serviceId === retired.id);
+    expect(row).toBeDefined();
+    expect(row?.isActive).toBe(false);
+    expect(row?.overridden).toBe(true);
+    expect(Number(row?.price)).toBe(4500);
+    expect(Number(row?.basePrice)).toBe(4000);
+
+    // A value that is not an explicit true/1 must NOT widen the list — a typo
+    // cannot turn a kasir's sell list into a retired-service menu.
+    const junk = await request(app)
+      .get('/api/services/prices/resolved')
+      .query({ includeInactive: 'yes' })
+      .set('Authorization', `Bearer ${token}`);
+    expect((junk.body.data as { serviceId: number }[]).some((r) => r.serviceId === retired.id)).toBe(false);
+
+    // The override list names the row itself, so no second call is needed to
+    // find out what `serviceId` is — that merge is what left it blank before.
+    const overrides = await request(app)
+      .get('/api/services/prices')
+      .set('Authorization', `Bearer ${token}`);
+    expect(overrides.status).toBe(200);
+    const orphan = (overrides.body.data as {
+      serviceId: number;
+      code: string;
+      name: string;
+      unitType: string;
+      basePrice: string;
+      isActive: boolean;
+    }[]).find((r) => r.serviceId === retired.id);
+    expect(orphan).toBeDefined();
+    expect(orphan?.code).toBe(`W6-RT-${RUNU}`);
+    expect(orphan?.name).toBe(`Wave6 Retired ${RUN}`);
+    expect(orphan?.unitType).toBe('ITEM');
+    expect(Number(orphan?.basePrice)).toBe(4000);
+    expect(orphan?.isActive).toBe(false);
+
+    // Retiring the service does not open the door to NEW overrides on it.
+    const refused = await request(app)
+      .put('/api/services/prices')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ serviceId: retired.id, price: 5000 });
+    expect(refused.status).toBe(400);
+    expect(String(refused.body.error.message)).toContain('INACTIVE');
   }, 30_000);
 
   it('re-submitting the price on file writes NO new history row', async () => {

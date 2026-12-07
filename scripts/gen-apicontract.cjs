@@ -183,6 +183,21 @@ function screen(url, method, request, response, opts) {
   const units = await api('GET', '/api/units', { token });
   const services = await api('GET', '/api/services', { token });
   const resolved = await api('GET', '/api/services/prices/resolved', { token, branchId: branch.id });
+  // The widened read exists so a retired service's override is never orphaned:
+  // the row is invisible in the default list, and the override list alone names
+  // it only as a `serviceId` without a flag the client could act on.
+  const resolvedAll = await api(
+    'GET',
+    '/api/services/prices/resolved?includeInactive=true',
+    { token, branchId: branch.id },
+  );
+  // The widened list is ACTIVE-first, so the row a client actually needs to see
+  // in the contract — the retired one — sits at the tail and would be cut by the
+  // one-row sample. Lift it out: same envelope, same real row, no invention.
+  const resolvedRetired = (resolvedAll.json?.data ?? []).filter((row) => row.isActive === false);
+  const resolvedRetiredSample = resolvedRetired.length
+    ? { ...resolvedAll.json, data: [resolvedRetired[0]] }
+    : resolvedAll.json;
   const prices = await api('GET', '/api/services/prices', { token, branchId: branch.id });
   const promos = await api('GET', '/api/promos', { token, branchId: branch.id });
   const loyaltySettings = await api('GET', '/api/loyalty-settings', { token });
@@ -645,9 +660,20 @@ function screen(url, method, request, response, opts) {
         notes: 'A BRANCH caller may only update its OWN rows (branch_id = its branch); a global or another branch row is 403 "not owned by your branch". A base-price change is appended to price-histories. Deactivate: PATCH /api/services/:id/status {status: INACTIVE} — same ownership rule.',
       },
 
-      hargaOutlet_resolved: screen('/api/services/prices/resolved', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, resolved.json),
+      hargaOutlet_resolved: {
+        ...screen('/api/services/prices/resolved', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, resolved.json),
+        notes: 'ACTIVE services only — this is the kasir sell list, so a retired service is absent on purpose. Every row carries `isActive` anyway (always true here), and `price` is the override when the branch holds one, else the catalogue `basePrice`. Need the retired rows too (Harga Outlet, to review an override set before the service was retired)? Add `?includeInactive=true` — see hargaOutlet_resolved_inactive. Only an explicit `true` or `1` widens the list; any other value is ignored so a typo cannot put a retired service back on a kasir screen.',
+      },
 
-      hargaOutlet_override_list: screen('/api/services/prices', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, prices.json),
+      hargaOutlet_resolved_inactive: {
+        ...screen('/api/services/prices/resolved?includeInactive=true', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, resolvedRetiredSample),
+        notes: 'Same rows plus retired services, ACTIVE first, each flagged `isActive: false`. The sample above is the first RETIRED row lifted out of that tail — a one-row sample of an ACTIVE-first list would never show the flag this screen exists for. A retired service can still hold an override (`overridden: true`); that row is a live number, not history, so render it dimmed rather than hiding it. A NEW override on a retired service is still refused with 400 ("... is INACTIVE ..."), so this list is for review, not for re-pricing.',
+      },
+
+      hargaOutlet_override_list: {
+        ...screen('/api/services/prices', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, prices.json),
+        notes: 'Override rows for THIS branch, each carrying its own service identity (`code`, `name`, `unitType`, `basePrice`, `isActive`) so the client never has to join against /resolved to name a row — that join is what left an override on a retired service unrenderable. `price` here is the override; `basePrice` is the catalogue price it replaces.',
+      },
 
       hargaOutlet_override_set: {
         url: BASE + '/api/services/prices',

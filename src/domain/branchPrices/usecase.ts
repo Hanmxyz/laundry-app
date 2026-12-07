@@ -31,9 +31,17 @@ export class ListBranchPricesUsecase {
 export class ListResolvedPricesUsecase {
   constructor(private readonly repository: BranchPriceRepository) {}
 
-  async execute(scope: WriteScope): Promise<ResolvedPriceView[]> {
+  /**
+   * `includeInactive` is passed through, never defaulted to true: the kasir
+   * screen consumes this same list to sell, and offering a retired service is
+   * a worse failure than an override the branch has to ask to see.
+   */
+  async execute(
+    scope: WriteScope,
+    options: { includeInactive?: boolean } = {}
+  ): Promise<ResolvedPriceView[]> {
     const branchId = requireWriteBranchId(scope, 'reading the resolved price list');
-    return this.repository.listResolved(branchId);
+    return this.repository.listResolved(branchId, options);
   }
 }
 

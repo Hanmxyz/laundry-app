@@ -25,22 +25,50 @@ type OverrideRow = {
   updatedAt: Date;
 };
 
-function toView(row: OverrideRow): BranchPriceView {
+/** An override row joined with the identity of the service it prices. */
+type OverrideRowWithService = OverrideRow & {
+  service: {
+    code: string;
+    name: string;
+    unitType: unknown;
+    price: { toString(): string };
+    isActive: boolean;
+  };
+};
+
+function toView(row: OverrideRowWithService): BranchPriceView {
   return {
     id: row.id,
     branchId: row.branchId,
     serviceId: row.serviceId,
     price: row.price.toString(),
     updatedAt: row.updatedAt.toISOString(),
+    code: row.service.code,
+    name: row.service.name,
+    unitType: String(row.service.unitType),
+    basePrice: row.service.price.toString(),
+    isActive: row.service.isActive,
   };
 }
 
 export class PrismaBranchPriceRepository implements BranchPriceRepository {
+  /**
+   * The branch's overrides, each carrying its service identity. The join is
+   * not decoration: `upsert` refuses a NEW override on a retired service, but
+   * an override set while the service was still active survives retirement —
+   * and without the join the client would render it as a bare `serviceId` that
+   * no other call can name.
+   */
   async listByBranch(branchId: number): Promise<BranchPriceListResult> {
     const [rows, total] = await Promise.all([
       prisma.branchServicePrice.findMany({
         where: { branchId },
         orderBy: [{ serviceId: 'asc' }],
+        include: {
+          service: {
+            select: { code: true, name: true, unitType: true, price: true, isActive: true },
+          },
+        },
       }),
       prisma.branchServicePrice.count({ where: { branchId } }),
     ]);
@@ -76,6 +104,13 @@ export class PrismaBranchPriceRepository implements BranchPriceRepository {
           price: input.price,
           updatedBy: input.updatedBy,
         },
+        // The saved row goes straight back to the client, so it carries the same
+        // service identity as a row read from the list — one wire shape, not two.
+        include: {
+          service: {
+            select: { code: true, name: true, unitType: true, price: true, isActive: true },
+          },
+        },
       });
 
       // The no-op rule: compare as MONEY (integer cents), never `!==` on the
@@ -100,16 +135,26 @@ export class PrismaBranchPriceRepository implements BranchPriceRepository {
   }
 
   /**
-   * Every ACTIVE service with the effective price for the branch:
-   * `price = override ?? base`. One call, so the kasir screen never has to
-   * merge the catalogue and the overrides itself.
+   * `price = override ?? base`, one row per service. ACTIVE services first, so
+   * the kasir's list keeps its familiar order when retired rows are included.
    */
-  async listResolved(branchId: number): Promise<ResolvedPriceView[]> {
+  async listResolved(
+    branchId: number,
+    options: { includeInactive?: boolean } = {}
+  ): Promise<ResolvedPriceView[]> {
     const [services, overrides] = await Promise.all([
       prisma.service.findMany({
-        where: { isActive: true },
-        orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }],
-        select: { id: true, code: true, name: true, unitType: true, category: true, price: true },
+        where: options.includeInactive ? {} : { isActive: true },
+        orderBy: [{ isActive: 'desc' }, { sortOrder: 'asc' }, { code: 'asc' }],
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          unitType: true,
+          category: true,
+          price: true,
+          isActive: true,
+        },
       }),
       prisma.branchServicePrice.findMany({
         where: { branchId },
@@ -130,6 +175,7 @@ export class PrismaBranchPriceRepository implements BranchPriceRepository {
         price: override ?? service.price.toString(),
         basePrice: service.price.toString(),
         overridden: override !== null,
+        isActive: service.isActive,
       };
     });
   }

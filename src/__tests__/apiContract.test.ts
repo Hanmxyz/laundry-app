@@ -474,4 +474,39 @@ describe('docs/apicontractMobile.json', () => {
     expect(screen.notes).toContain('type');
     expect(screen.notes).toContain('400');
   });
+
+  it('documents the retired-service price rows the kasir list hides on purpose', () => {
+    const active = contract.hargaOutlet_resolved;
+    const retired = contract.hargaOutlet_resolved_inactive;
+    const overrides = contract.hargaOutlet_override_list;
+
+    // Default read: the sell list. Every row is sellable, so every row says so.
+    expect(active.url).not.toContain('includeInactive');
+    for (const row of active.response.data as Array<Record<string, unknown>>) {
+      expect(row.isActive).toBe(true);
+      expect(row).toHaveProperty('overridden');
+      expect(row).toHaveProperty('basePrice');
+    }
+
+    // Opt-in read: the row a one-row sample of an ACTIVE-first list would drop.
+    expect(retired.url).toContain('includeInactive=true');
+    const retiredRows = retired.response.data as Array<Record<string, unknown>>;
+    expect(retiredRows.length).toBeGreaterThan(0);
+    expect(retiredRows[0].isActive).toBe(false);
+    // An override set before retirement is still a live number, not history.
+    expect(retiredRows[0]).toHaveProperty('overridden');
+
+    // The override list names its own rows — no join against /resolved needed,
+    // which is what left a retired row blank.
+    for (const row of overrides.response.data as Array<Record<string, unknown>>) {
+      for (const key of ['code', 'name', 'unitType', 'basePrice', 'isActive']) {
+        expect(row).toHaveProperty(key);
+      }
+    }
+
+    // The refusal rule and the "only an explicit true widens it" rule.
+    expect(retired.notes).toContain('INACTIVE');
+    expect(active.notes).toContain('includeInactive=true');
+    expect(overrides.notes).toContain('isActive');
+  });
 });
