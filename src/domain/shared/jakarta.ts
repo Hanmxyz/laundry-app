@@ -10,7 +10,28 @@
  * `jakartaMinutesOfDay` feeds the shift-template window matching: a shift is a
  * wall-clock window ("07:00-15:00"), so the resolution must compare against the
  * wall clock in Jakarta, not against UTC minutes.
+ *
+ * The `shift*` helpers below turn a shift template's `(startTime, endTime)` and
+ * a business date into absolute instants. They exist because a close is timed
+ * against the moment the shift ENDED, and a midnight-crossing window
+ * ("22:00-08:00") makes minute-of-day arithmetic ambiguous: 02:00 is "inside
+ * the window" but belongs to the previous business date.
  */
+
+/** Jakarta is a fixed UTC+07:00 offset — no DST, so the offset is exact. */
+const JAKARTA_OFFSET_MINUTES = 7 * 60;
+
+const MINUTE_MS = 60_000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
+
+/**
+ * Minutes of grace after a shift ends, during which a close is still on time.
+ *
+ * Inside [endAt, deadlineAt) the close is punctual; at or past `deadlineAt` it
+ * is allowed but flagged `late`. There is no upper bound — a close three days
+ * late is still a close, just a flagged one.
+ */
+export const CLOSE_GRACE_MINUTES = 60;
 
 /** The business date for `now`, in Asia/Jakarta: `YYYY-MM-DD`. */
 export function jakartaBusinessDate(now: Date = new Date()): string {
@@ -76,4 +97,75 @@ export function windowsOverlap(aStart: number, aEnd: number, bStart: number, bEn
   }
 
   return probes.some((minute) => windowContains(bStart, bEnd, minute));
+}
+
+/**
+ * The instant of a Jakarta wall-clock minute on `date` (`YYYY-MM-DD`).
+ *
+ * Jakarta has no DST, so a fixed +07:00 offset is exact: the wall clock is UTC
+ * plus 420 minutes. The arithmetic is done in UTC on purpose — building the
+ * instant from the process clock would file the same shift differently on a
+ * server running in UTC and one running in Jakarta.
+ *
+ * `minutes` may be < 0 or >= 1440 and still rolls the calendar date, which is
+ * what lets a midnight-crossing shift be expressed as
+ * `jakartaDateAtMinutesUtc(date, start)` plus a duration in minutes.
+ */
+export function jakartaDateAtMinutesUtc(date: string, minutes: number): Date {
+  const [year, month, day] = date.split('-').map(Number);
+  const midnightUtc = Date.UTC(year, month - 1, day, 0, 0, 0);
+  return new Date(midnightUtc + (minutes - JAKARTA_OFFSET_MINUTES) * MINUTE_MS);
+}
+
+/**
+ * Length of [start, end) in minutes; a midnight-crossing window wraps.
+ *
+ * Equal start/end is a zero-length window (0), not a 24-hour one: an empty
+ * window matches nothing in `windowContains`, so it must not claim a full day
+ * here either.
+ */
+export function shiftDurationMinutes(start: number, end: number): number {
+  return (end - start + 1440) % 1440;
+}
+
+/**
+ * The business date a shift belongs to: the date its window STARTED (Jakarta).
+ *
+ * For a midnight-crossing window ("22:00-08:00") the two halves of one physical
+ * night must share one business date, otherwise closing "MALAM D" freezes only
+ * the pre-midnight half and the post-midnight half is a second, separate close.
+ * So a time at 02:00 with window 22:00-08:00 belongs to the PREVIOUS day.
+ *
+ * A time before a non-crossing window opens (05:00 for 08:00-16:00) belongs to
+ * today — that is the shift which is about to start, and there is nothing
+ * earlier for it to be.
+ */
+export function shiftBusinessDate(now: Date, start: number, end: number): string {
+  const minutes = jakartaMinutesOfDay(now);
+  const crossesMidnight = start > end;
+  if (crossesMidnight && minutes < end) {
+    // The tail of a window that opened yesterday. Subtracting a fixed 24h is
+    // exact here because Jakarta never shifts its offset.
+    return jakartaBusinessDate(new Date(now.getTime() - DAY_MS));
+  }
+  return jakartaBusinessDate(now);
+}
+
+/**
+ * Absolute instants for a shift filed under `businessDate`.
+ *
+ * `endAt` is `startAt` plus the window duration, so a midnight-crossing shift
+ * ends on the following calendar day without any modular minute arithmetic.
+ * `deadlineAt` is the end of the grace window (`CLOSE_GRACE_MINUTES`), i.e. the
+ * instant from which a close counts as late.
+ */
+export function shiftWindow(
+  businessDate: string,
+  start: number,
+  end: number
+): { startAt: Date; endAt: Date; deadlineAt: Date } {
+  const startAt = jakartaDateAtMinutesUtc(businessDate, start);
+  const endAt = new Date(startAt.getTime() + shiftDurationMinutes(start, end) * MINUTE_MS);
+  const deadlineAt = new Date(endAt.getTime() + CLOSE_GRACE_MINUTES * MINUTE_MS);
+  return { startAt, endAt, deadlineAt };
 }

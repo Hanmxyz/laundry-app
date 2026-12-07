@@ -2,10 +2,11 @@ import { Router } from 'express';
 import { checkPermission } from '../../../middleware/permission';
 import { resolveScope } from '../../../middleware/branchScope';
 import { validateBody } from '../../../middleware/validate';
-import { upsertBranchPriceSchema } from '../../../domain/branchPrices/validation';
+import { upsertBranchPriceSchema, branchPriceStatusSchema } from '../../../domain/branchPrices/validation';
 import {
   listBranchPrices,
   listResolvedPrices,
+  setBranchPriceStatus,
   upsertBranchPrice,
 } from '../../http/branchPriceHandler';
 
@@ -58,6 +59,21 @@ router.put(
   ...resolveScope,
   validateBody(upsertBranchPriceSchema),
   upsertBranchPrice
+);
+
+/**
+ * PATCH /api/services/prices/:serviceId/status — this branch's OWN availability
+ * for one service (`{ isActive }`). Retiring the service globally is a
+ * different act, on a different route (`PATCH /api/services/:id/status`), and
+ * reserved for the central office: the point of this route is that one outlet
+ * can stop selling a service without taking it away from the others.
+ */
+router.patch(
+  '/:serviceId/status',
+  ...checkPermission('branchPrices', 'canUpdate'),
+  ...resolveScope,
+  validateBody(branchPriceStatusSchema),
+  setBranchPriceStatus
 );
 
 export default router;

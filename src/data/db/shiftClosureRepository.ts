@@ -35,6 +35,11 @@ function toView(row: ClosureRow): ShiftClosureView {
     orderCount: row.orderCount,
     physicalCash: row.physicalCash == null ? null : String(row.physicalCash),
     variance: row.variance == null ? null : String(row.variance),
+    settledAt: row.settledAt == null ? null : row.settledAt.toISOString(),
+    // NOT `Boolean(row.late)`: NULL means "not settled yet", which is a third
+    // state, not "on time".
+    late: row.late,
+    settled: row.settledAt != null,
     snapshot: row.snapshot as unknown as ShiftRecap,
     closedBy: row.closedBy,
     closedByName: row.closer?.name ?? null,
@@ -96,7 +101,7 @@ export class PrismaShiftClosureRepository implements ShiftClosureRepository {
     const cashCents = Math.round(Number(recap.cash) * 100);
 
     // variance = physical_cash - cash, computed SERVER-side. NULL when the
-    // operator did not count the drawer.
+    // operator did not count the drawer (an auto close settles nothing).
     let variance: string | null = null;
     if (input.physicalCash != null) {
       const physicalCents = Math.round(Number(input.physicalCash) * 100);
@@ -116,6 +121,8 @@ export class PrismaShiftClosureRepository implements ShiftClosureRepository {
           orderCount: recap.orderCount,
           physicalCash: input.physicalCash,
           variance,
+          settledAt: input.settledAt,
+          late: input.late,
           snapshot: recap as unknown as Prisma.InputJsonValue,
           closedBy: input.closedBy,
         },

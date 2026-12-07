@@ -2,9 +2,13 @@
  * Zod schemas for the shift-closure write side.
  *
  * The server RECOMPUTES the recap — the payload carries only WHAT is being
- * closed (date + template) plus the optional physical cash count (uangFisik).
+ * closed (date + template) plus the physical cash count (uangFisik).
  * Client-supplied takings are never accepted, and `branchId` never comes from
  * a payload.
+ *
+ * `physicalCash` is REQUIRED on a manual close: a close is a settlement, and
+ * the drawer count is the thing being settled. Omitting it is a 400, not a
+ * close without a variance.
  */
 import { z } from 'zod';
 
@@ -19,11 +23,10 @@ export const createShiftClosureSchema = z
       .int('shiftTemplateId must be a positive integer')
       .positive('shiftTemplateId must be a positive integer'),
     physicalCash: z
-      .string()
+      .string({ message: 'physicalCash is required — a close must carry the counted drawer' })
       .trim()
       .regex(MONEY_RE, 'physicalCash must be a decimal string with up to 2 decimal places')
-      .refine((value) => Number(value) >= 0, { message: 'physicalCash cannot be negative' })
-      .optional(),
+      .refine((value) => Number(value) >= 0, { message: 'physicalCash cannot be negative' }),
     branchId: z
       .never({ message: 'branchId cannot be set from the payload — it is resolved from the session.' })
       .optional(),

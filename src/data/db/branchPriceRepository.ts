@@ -14,6 +14,7 @@ import {
 } from '../../domain/branchPrices/entity';
 import {
   BranchPriceRepository,
+  SetBranchActiveInput,
   UpsertBranchPriceInput,
 } from '../../domain/branchPrices/repository';
 
@@ -22,6 +23,7 @@ type OverrideRow = {
   branchId: number;
   serviceId: number;
   price: { toString(): string };
+  isActive: boolean;
   updatedAt: Date;
 };
 
@@ -48,6 +50,7 @@ function toView(row: OverrideRowWithService): BranchPriceView {
     unitType: String(row.service.unitType),
     basePrice: row.service.price.toString(),
     isActive: row.service.isActive,
+    branchActive: row.isActive,
   };
 }
 
@@ -135,8 +138,18 @@ export class PrismaBranchPriceRepository implements BranchPriceRepository {
   }
 
   /**
-   * `price = override ?? base`, one row per service. ACTIVE services first, so
-   * the kasir's list keeps its familiar order when retired rows are included.
+   * `price = override ?? base`, one row per service.
+   *
+   * Availability is the AND of two flags that belong to two different people:
+   * the central office retires a service (`services.is_active`) and a branch
+   * stops selling it (`branch_service_prices.is_active`). Neither may override
+   * the other — a branch cannot resurrect a retired service, and the central
+   * office does not have to retire a service globally just because one outlet
+   * stopped offering it. A branch with no override row has no opinion, which
+   * reads as active.
+   *
+   * ACTIVE rows come first so the kasir's list keeps its familiar order when
+   * the retired ones are included.
    */
   async listResolved(
     branchId: number,
@@ -144,6 +157,8 @@ export class PrismaBranchPriceRepository implements BranchPriceRepository {
   ): Promise<ResolvedPriceView[]> {
     const [services, overrides] = await Promise.all([
       prisma.service.findMany({
+        // Central retirement is filtered in SQL; the branch flag can only be
+        // decided after the join, so it is applied below.
         where: options.includeInactive ? {} : { isActive: true },
         orderBy: [{ isActive: 'desc' }, { sortOrder: 'asc' }, { code: 'asc' }],
         select: {
@@ -158,25 +173,80 @@ export class PrismaBranchPriceRepository implements BranchPriceRepository {
       }),
       prisma.branchServicePrice.findMany({
         where: { branchId },
-        select: { serviceId: true, price: true },
+        select: { serviceId: true, price: true, isActive: true },
       }),
     ]);
 
-    const overrideByService = new Map(overrides.map((row) => [row.serviceId, row.price.toString()]));
+    const overrideByService = new Map(overrides.map((row) => [row.serviceId, row]));
 
-    return services.map((service) => {
+    const rows: ResolvedPriceView[] = services.map((service) => {
       const override = overrideByService.get(service.id) ?? null;
+      const disabledByBranch = override !== null && !override.isActive;
+      const price = override === null ? service.price.toString() : override.price.toString();
       return {
         serviceId: service.id,
         code: service.code,
         name: service.name,
         unitType: String(service.unitType),
         category: String(service.category),
-        price: override ?? service.price.toString(),
+        price,
         basePrice: service.price.toString(),
         overridden: override !== null,
-        isActive: service.isActive,
+        isActive: service.isActive && !disabledByBranch,
+        globallyActive: service.isActive,
+        disabledByBranch,
       };
+    });
+
+    return options.includeInactive ? rows : rows.filter((row) => row.isActive);
+  }
+
+  /** One resolved row, for the response of a status toggle. */
+  async resolvedOne(branchId: number, serviceId: number): Promise<ResolvedPriceView | null> {
+    const rows = await this.listResolved(branchId, { includeInactive: true });
+    return rows.find((row) => row.serviceId === serviceId) ?? null;
+  }
+
+  /**
+   * Flip the branch's availability flag.
+   *
+   * Turning a service OFF on a branch that never priced it must not invent a
+   * price: the row is created carrying the CATALOGUE price, so the effective
+   * price stays exactly what it was and only the availability moved. Turning
+   * one ON writes nothing when there is no row — absence already means active,
+   * and a row written just to say "yes" would clutter the override list with a
+   * number the branch never chose.
+   *
+   * No `price_histories` row: availability is not a price change, and logging
+   * it there would corrupt the price audit trail with entries whose old and
+   * new price are identical.
+   */
+  async setActive(input: SetBranchActiveInput): Promise<void> {
+    const key = { branchId_serviceId: { branchId: input.branchId, serviceId: input.serviceId } };
+
+    await prisma.$transaction(async (tx) => {
+      const existing = await tx.branchServicePrice.findUnique({ where: key, select: { id: true } });
+
+      if (existing) {
+        await tx.branchServicePrice.update({
+          where: key,
+          data: { isActive: input.isActive, updatedBy: input.updatedBy },
+        });
+        return;
+      }
+
+      // No row and the caller wants it active: the fallback already says so.
+      if (input.isActive) return;
+
+      await tx.branchServicePrice.create({
+        data: {
+          branchId: input.branchId,
+          serviceId: input.serviceId,
+          price: input.basePrice,
+          isActive: false,
+          updatedBy: input.updatedBy,
+        },
+      });
     });
   }
 }

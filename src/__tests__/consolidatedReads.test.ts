@@ -285,7 +285,7 @@ describe('consolidated reads (ALL scope, no branch selected)', () => {
     const res = await request(app)
       .post('/api/shift-closures')
       .set('Authorization', `Bearer ${token}`)
-      .send({ businessDate: TODAY, shiftTemplateId: fx.templateA });
+      .send({ businessDate: TODAY, shiftTemplateId: fx.templateA, physicalCash: '0.00' });
     expect(res.status).toBe(400);
     expect(res.body.error.message).toMatch(/Select a branch/i);
   }, 30_000);

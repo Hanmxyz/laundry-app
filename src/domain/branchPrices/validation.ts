@@ -24,3 +24,21 @@ export const upsertBranchPriceSchema = z
   .strict();
 
 export type UpsertBranchPricePayload = z.infer<typeof upsertBranchPriceSchema>;
+
+/**
+ * Availability toggle for one service in the caller's branch.
+ *
+ * `isActive` is REQUIRED and strictly boolean: a body that omits it must not
+ * be read as "deactivate", and a body of `{ isActive: 'false' }` must not be
+ * coerced into truthy nonsense. The service is named in the PATH, never in the
+ * body, so there is exactly one way to address it.
+ */
+export const branchPriceStatusSchema = z
+  .object({
+    isActive: z.boolean({
+      message: 'isActive is required and must be a boolean (true or false)',
+    }),
+  })
+  .strict();
+
+export type BranchPriceStatusPayload = z.infer<typeof branchPriceStatusSchema>;

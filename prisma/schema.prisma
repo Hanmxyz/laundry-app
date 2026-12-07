@@ -735,6 +735,10 @@ model ShiftClosure {
   physicalCash    Decimal? @map("physical_cash") @db.Decimal(14, 2)
   /// physical_cash - cash. NULL when physical_cash was not supplied.
   variance        Decimal? @map("variance") @db.Decimal(14, 2)
+  /// When the drawer was counted. NULL = closed but not settled yet.
+  settledAt       DateTime? @map("settled_at") @db.DateTime(3)
+  /// Settled past the grace window. NULL = not settled yet (never "on time").
+  late            Boolean?  @map("late")
   /// The full rekap (incl. per-cashier breakdown) frozen at close time.
   snapshot        Json     @map("snapshot")
   closedBy        Int?     @map("closed_by")
@@ -891,6 +895,11 @@ model BranchServicePrice {
   branchId  Int      @map("branch_id")
   serviceId Int      @map("service_id")
   price     Decimal  @map("price") @db.Decimal(14, 2)
+  /// Whether THIS branch still sells the service. The catalogue flag
+  /// (`services.is_active`) is the central office's kill switch; this one is
+  /// the branch's own. Sellable = both true. A missing row means "no opinion",
+  /// which reads as active.
+  isActive  Boolean  @default(true) @map("is_active")
   updatedBy Int?     @map("updated_by")
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")

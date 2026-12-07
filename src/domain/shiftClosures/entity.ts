@@ -21,6 +21,12 @@ export interface ShiftClosureView {
   physicalCash: string | null;
   /** physicalCash - cash; null when no physical count was supplied. */
   variance: string | null;
+  /** When the drawer was counted (ISO); null = closed but not settled yet. */
+  settledAt: string | null;
+  /** Settled past the grace window; null = not settled yet (never "on time"). */
+  late: boolean | null;
+  /** Derived: the drawer has been counted, i.e. `settledAt != null`. */
+  settled: boolean;
   snapshot: ShiftRecap;
   closedBy: number | null;
   closedByName: string | null;

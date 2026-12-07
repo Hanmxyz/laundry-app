@@ -204,6 +204,25 @@ function screen(url, method, request, response, opts) {
     ? { ...resolvedAll.json, data: [resolvedRetired[0]] }
     : resolvedAll.json;
   const prices = await api('GET', '/api/services/prices', { token, branchId: branch.id });
+  // Branch-level availability toggle. The round trip runs on a service that
+  // ALREADY holds an override row, and restores the flag it found, so the run
+  // leaves the dev branch exactly as it was: no stray row, no changed state.
+  // The captured response is the DISABLE call — that is the action the screen
+  // exists for, and its `disabledByBranch: true` / `globallyActive: true` pair
+  // is the distinction the client has to render.
+  const availabilitySeed = (prices.json?.data ?? [])[0] ?? null;
+  let availabilitySample = null;
+  if (availabilitySeed) {
+    const setStatus = (isActive) =>
+      api('PATCH', `/api/services/prices/${availabilitySeed.serviceId}/status`, {
+        token,
+        branchId: branch.id,
+        body: { isActive },
+      });
+    await setStatus(true);
+    availabilitySample = (await setStatus(false)).json;
+    if (availabilitySeed.branchActive) await setStatus(true);
+  }
   const promos = await api('GET', '/api/promos', { token, branchId: branch.id });
   const loyaltySettings = await api('GET', '/api/loyalty-settings', { token });
   // ---- shift template write surface ----
@@ -762,29 +781,40 @@ function screen(url, method, request, response, opts) {
           header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
           body: { name: 'Cuci Sepatu Lokal v2', price: 17000 },
         },
-        notes: 'A BRANCH caller may only update its OWN rows (branch_id = its branch); a global or another branch row is 403 "not owned by your branch". A base-price change is appended to price-histories. Deactivate: PATCH /api/services/:id/status {status: INACTIVE} — same ownership rule.',
+        notes: 'A BRANCH caller may only update its OWN rows (branch_id = its branch); a global or another branch row is 403 "not owned by your branch". A base-price change is appended to price-histories. Deactivate: PATCH /api/services/:id/status {status: INACTIVE} — same ownership rule. That flag is GLOBAL: it retires the service for every branch, so a branch that merely does not sell it uses PATCH /api/services/prices/:serviceId/status instead (see hargaOutlet_availability).',
       },
 
       hargaOutlet_resolved: {
         ...screen('/api/services/prices/resolved', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, resolved.json),
-        notes: 'ACTIVE services only — this is the kasir sell list, so a retired service is absent on purpose. Every row carries `isActive` anyway (always true here), and `price` is the override when the branch holds one, else the catalogue `basePrice`. Need the retired rows too (Harga Outlet, to review an override set before the service was retired)? Add `?includeInactive=true` — see hargaOutlet_resolved_inactive. Only an explicit `true` or `1` widens the list; any other value is ignored so a typo cannot put a retired service back on a kasir screen.',
+        notes: 'The sell list for THIS branch: only rows that are active BOTH centrally and here, so a service the outlet switched off is absent exactly like a retired one. `price` is the override when the branch holds one, else the catalogue `basePrice`. Every row still carries `isActive` (always true here), plus `globallyActive` and `disabledByBranch` so the client never has to infer which side made a row inactive. Need the hidden rows too (Harga Outlet, to review what it turned off)? Add `?includeInactive=true` — see hargaOutlet_resolved_inactive. Only an explicit `true` or `1` widens the list; any other value is ignored so a typo cannot put a disabled service back on a kasir screen.',
       },
 
       hargaOutlet_resolved_inactive: {
         ...screen('/api/services/prices/resolved?includeInactive=true', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, resolvedRetiredSample),
-        notes: 'Same rows plus retired services, ACTIVE first, each flagged `isActive: false`. The sample above is the first RETIRED row lifted out of that tail — a one-row sample of an ACTIVE-first list would never show the flag this screen exists for. A retired service can still hold an override (`overridden: true`); that row is a live number, not history, so render it dimmed rather than hiding it. A NEW override on a retired service is still refused with 400 ("... is INACTIVE ..."), so this list is for review, not for re-pricing.',
+        notes: 'Same rows plus everything not sellable here, ACTIVE first, each flagged. TWO different reasons produce `isActive: false`, and the pair of flags separates them: `globallyActive: false` = retired by the central office (no branch can sell it), `disabledByBranch: true` = THIS outlet switched it off while head office still sells it elsewhere. The sample above is the first INACTIVE row lifted out of the tail — a one-row sample of an ACTIVE-first list would never show the flag this screen exists for. An inactive service can still hold an override (`overridden: true`); that row is a live number, not history, so render it dimmed rather than hiding it. Re-pricing a CENTRALLY retired service is still refused with 400; toggling availability is a different route (hargaOutlet_availability).',
       },
 
       hargaOutlet_override_list: {
         ...screen('/api/services/prices', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, prices.json),
-        notes: 'Override rows for THIS branch, each carrying its own service identity (`code`, `name`, `unitType`, `basePrice`, `isActive`) so the client never has to join against /resolved to name a row — that join is what left an override on a retired service unrenderable. `price` here is the override; `basePrice` is the catalogue price it replaces.',
+        notes: 'Override rows for THIS branch, each carrying its own service identity (`code`, `name`, `unitType`, `basePrice`, `isActive`) so the client never has to join against /resolved to name a row — that join is what left an override on a retired service unrenderable. `price` here is the override; `basePrice` is the catalogue price it replaces. `isActive` is the CATALOGUE flag; `branchActive` is this outlet\'s own availability for the row — a row can be `isActive: true, branchActive: false` (head office sells it, we do not).',
       },
 
       hargaOutlet_override_set: {
         url: BASE + '/api/services/prices',
         method: 'PUT',
         request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id }, body: { serviceId: 1, price: '7500' } },
-        notes: 'Upserts THIS branch override. Same price = no price_histories row. Branch admin only (kasir 403).',
+        notes: 'Upserts THIS branch override. Same price = no price_histories row. Branch admin only (kasir 403). A price write never changes availability: a row the outlet disabled stays disabled until hargaOutlet_availability says otherwise.',
+      },
+
+      hargaOutlet_availability: {
+        url: BASE + '/api/services/prices/<serviceId>/status',
+        method: 'PATCH',
+        request: {
+          header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
+          body: { isActive: false },
+        },
+        response: trim(availabilitySample),
+        notes: 'Switches ONE service on or off for THIS branch only — the answer to "we do not sell Bed Cover here" that does not take the service away from the other outlets. `services.is_active` (the central retirement flag) is untouched; retiring a service for the whole chain is PATCH /api/services/:id/status and stays central-office only. Body is `{ isActive: boolean }` — required, strictly boolean (a string "false" is a 400, never coerced), no other keys. The service id is in the PATH. Response is the RESOLVED row, not an echo: `isActive` is the AND of both flags, `globallyActive` is head office, `disabledByBranch` is this outlet. Turning a service off that the branch never priced creates the override row at the CATALOGUE price, so the effective price does not move; turning it on never creates a row. A CENTRALLY retired service cannot be re-enabled here (400 "retired by the central office") — ask head office. A nota selling a branch-disabled service is refused with 400 "disabled for this branch", so a stale device cannot slip one through.',
       },
 
       priceHistories: screen('/api/price-histories?serviceId=&page=1&limit=20', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, priceHistories.json),
@@ -1003,7 +1033,14 @@ function screen(url, method, request, response, opts) {
         url: BASE + '/api/shift-closures',
         method: 'POST',
         request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id }, body: { businessDate: '2026-12-02', shiftTemplateId: 1, physicalCash: '150000' } },
-        notes: 'Server RECOMPUTES the recap and freezes it. One closure per (branch,date,shift) = 409 duplicate. Immutable — no update/delete.',
+        notes:
+          'Server RECOMPUTES the recap and freezes it. Closing is a SETTLEMENT, so two timing rules apply. ' +
+          '(1) The shift window must have ENDED: a close while the template window still contains the clock is 409 "has not ended", and the message names the earliest close time in Jakarta HH:MM — surface it, do not retry blindly. ' +
+          '(2) The grace is 60 minutes after the window end. Inside it the close is punctual (`late: false`); at or past it the close still succeeds with 201 but is flagged `late: true`. There is NO upper bound — a close three days late is accepted and simply reported as late, so never hide the button. ' +
+          '`physicalCash` is REQUIRED here (400 without it) and is the drawer count; `variance` = physicalCash - cash is computed server-side, never sent. ' +
+          'The response carries `settledAt` (ISO instant the drawer was counted), `late` (boolean, null only when not settled) and `settled` (derived: settledAt != null). ' +
+          'A midnight-crossing window (e.g. 22:00-08:00) ends on the FOLLOWING calendar day, and the grace is measured from that real end, not from the date the shift is filed under. ' +
+          'One closure per (branch,date,shift) = 409 duplicate. Immutable — no update/delete.',
       },
 
       tutupKasir_list: screen('/api/shift-closures?from=2026-12-01&to=2026-12-31', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, closures.json),
@@ -1012,7 +1049,7 @@ function screen(url, method, request, response, opts) {
         url: BASE + '/api/shift-closures/auto',
         method: 'POST',
         request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id }, body: { businessDate: '2026-12-02', shiftTemplateId: 1 } },
-        notes: 'Auto-close fired by the app when a staff ends their session. Guards: 409 "Shift window not ended yet" while the template window is still open, 409 when a PENDING void request blocks, 409 "already closed" for a second close (idempotent with manual POST /api/shift-closures via the same unique constraint). physicalCash is NOT accepted — the operator counts physical cash only on manual close. closedBy = the calling staff.',
+        notes: 'Auto-close fired by the app when a staff ends their session. Same close-timing rule as the manual close: 409 "has not ended" while the template window still contains the clock, and the 60-minute grace only decides `late` — it never refuses. Other guards: 409 when a PENDING void request blocks, 409 "already closed" for a second close (idempotent with manual POST /api/shift-closures via the same unique constraint). An auto close SETTLES NOTHING: `physicalCash`, `variance`, `settledAt` and `late` all come back NULL and `settled` is false, because the last staff clocking out is not a drawer count. Only an owner counting the drawer turns that into a settled closure. `physicalCash` is NOT accepted here. closedBy = the calling staff.',
       },
 
       laporanStokItem: screen('/api/reports/stock-items?from=2026-12-01&to=2026-12-31', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, stockItems.json),

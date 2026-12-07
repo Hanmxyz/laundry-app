@@ -27,8 +27,10 @@ export interface BranchPriceView {
   unitType: string;
   /** The catalogue price, i.e. what this branch would charge without the override. */
   basePrice: string;
-  /** False when the service is retired. The override is still live, not deleted. */
+  /** False when the service is retired CENTRALLY. The override is still live, not deleted. */
   isActive: boolean;
+  /** This branch's own availability flag. False = the branch does not sell it. */
+  branchActive: boolean;
 }
 
 export interface BranchPriceListResult {
@@ -59,6 +61,14 @@ export interface ResolvedPriceView {
   basePrice: string;
   /** True when the branch overrides the base price. */
   overridden: boolean;
-  /** False for a retired service. Only reachable with `?includeInactive=true`. */
+  /**
+   * EFFECTIVE availability in this branch: the central flag AND the branch's
+   * own flag. This is the number a POS must gate on — a service the central
+   * office still offers but this branch switched off is NOT sellable here.
+   */
   isActive: boolean;
+  /** The central catalogue flag, unchanged by branch decisions. */
+  globallyActive: boolean;
+  /** True when THIS branch switched the service off (central still offers it). */
+  disabledByBranch: boolean;
 }

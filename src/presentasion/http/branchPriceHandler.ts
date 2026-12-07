@@ -10,11 +10,15 @@ import { Request, Response, NextFunction } from 'express';
 import {
   ListBranchPricesUsecase,
   ListResolvedPricesUsecase,
+  SetBranchPriceStatusUsecase,
   UpsertBranchPriceUsecase,
 } from '../../domain/branchPrices/usecase';
 import { branchPriceRepository } from '../../data/db/branchPriceRepository';
 import { servicesRepository } from '../../data/db/servicesRepository';
-import type { UpsertBranchPricePayload } from '../../domain/branchPrices/validation';
+import type {
+  BranchPriceStatusPayload,
+  UpsertBranchPricePayload,
+} from '../../domain/branchPrices/validation';
 import { toWriteScope, WriteScope } from '../../domain/shared/tenant';
 import { UnauthorizedError } from '../../config/errors';
 import { parseIdParam } from '../../utils/params';
@@ -23,6 +27,7 @@ import { successResponse } from '../../utils/response';
 const listBranchPricesUsecase = new ListBranchPricesUsecase(branchPriceRepository);
 const listResolvedPricesUsecase = new ListResolvedPricesUsecase(branchPriceRepository);
 const upsertBranchPriceUsecase = new UpsertBranchPriceUsecase(branchPriceRepository, servicesRepository);
+const setBranchPriceStatusUsecase = new SetBranchPriceStatusUsecase(branchPriceRepository, servicesRepository);
 
 /** The branch a request applies to, taken from the SESSION only. */
 function writeScope(req: Request): WriteScope {
@@ -91,6 +96,35 @@ export const upsertBranchPrice = async (
       req.user?.id ?? null
     );
     return void successResponse(res, row, 'Branch price saved');
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * PATCH /api/services/prices/:serviceId/status — switch ONE service on or off
+ * for this branch only.
+ *
+ * This is not a retirement: `services.is_active` is untouched, so the other
+ * branches keep selling the service. The response is the RESOLVED row, because
+ * the effective answer is the AND of the central flag and the branch flag, and
+ * the client should render what the server will enforce rather than what it
+ * just asked for.
+ */
+export const setBranchPriceStatus = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const serviceId = parseIdParam(req.params.serviceId, 'serviceId');
+    const row = await setBranchPriceStatusUsecase.execute(
+      serviceId,
+      req.body as BranchPriceStatusPayload,
+      writeScope(req),
+      req.user?.id ?? null
+    );
+    return void successResponse(res, row, 'Branch service availability updated');
   } catch (err) {
     next(err);
   }

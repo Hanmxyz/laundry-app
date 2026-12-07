@@ -24,12 +24,37 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import app from '../app';
 import { prisma } from '../config/database';
-import { jakartaBusinessDate } from '../domain/shared/jakarta';
+import { jakartaBusinessDate, jakartaMinutesOfDay } from '../domain/shared/jakarta';
 
 const RUN = `${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`;
 const RUNU = RUN.toUpperCase();
 const PASSWORD = 'Wave4!Passw0rd';
-const TODAY = jakartaBusinessDate();
+const MINUTE_OF_DAY = jakartaMinutesOfDay();
+
+/** `minutes` after midnight -> `HH:MM`. */
+const hhmm = (minutes: number): string =>
+  `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+
+/**
+ * The window of `templateA` — a shift that has ALREADY ENDED, two minutes ago.
+ *
+ * A close is only accepted once the shift window is over, so a `00:00-23:59`
+ * window would now be a 409 for most of the day. The window is therefore
+ * computed from the Jakarta clock at fixture time: it opens at 00:00 and ends
+ * two minutes before the suite runs.
+ *
+ * Midnight edge: two minutes before midnight is the PREVIOUS day, and a window
+ * that ends before it starts is a midnight-CROSSING one, which the guard reads
+ * as ending ~24h later — so the close would be refused. When the Jakarta clock
+ * is within a few minutes of midnight the whole fixture (orders included, since
+ * the recap is matched by business date + shift) moves to YESTERDAY instead.
+ */
+const SHIFT_START = '00:00';
+const SHIFT_END = hhmm(((MINUTE_OF_DAY - 2) % 1440 + 1440) % 1440);
+/** The business date this suite files everything under (see the midnight edge above). */
+const SHIFT_DATE = MINUTE_OF_DAY < 5
+  ? jakartaBusinessDate(new Date(Date.now() - 24 * 60 * 60 * 1000))
+  : jakartaBusinessDate();
 
 const email = (label: string) => `w4.${label}.${RUN}@test.local`;
 
@@ -117,15 +142,19 @@ beforeAll(async () => {
   fx.ownerA = (await mkUser('ownera', branchA.id, ownerRole.id)).id;
   fx.cashierB = (await mkUser('kasirb', branchB.id, cashierRole.id)).id;
 
-  const allDay = { startTime: new Date('1970-01-01T00:00:00.000Z'), endTime: new Date('1970-01-01T23:59:00.000Z') };
+  // An already-ENDED window: closing a shift requires its window to be over.
+  const endedWindow = {
+    startTime: new Date(`1970-01-01T${SHIFT_START}:00.000Z`),
+    endTime: new Date(`1970-01-01T${SHIFT_END}:00.000Z`),
+  };
   fx.templateA = (
     await prisma.shiftTemplate.create({
-      data: { branchId: branchA.id, name: `Shift A ${RUN}`, ...allDay, isActive: true },
+      data: { branchId: branchA.id, name: `Shift A ${RUN}`, ...endedWindow, isActive: true },
     })
   ).id;
   fx.templateB = (
     await prisma.shiftTemplate.create({
-      data: { branchId: branchB.id, name: `Shift B ${RUN}`, ...allDay, isActive: true },
+      data: { branchId: branchB.id, name: `Shift B ${RUN}`, ...endedWindow, isActive: true },
     })
   ).id;
 
@@ -147,13 +176,13 @@ beforeAll(async () => {
   // Order 3 (cashierA): total 10000, paid 10000 CASH — then VOIDED via an
   //   approved void: excluded from the recap entirely.
   // Expense: LISTRIK 50000 ACTIVE (+ one INACTIVE 99999 that must not count).
-  const businessDate = new Date(`${TODAY}T00:00:00.000Z`);
+  const businessDate = new Date(`${SHIFT_DATE}T00:00:00.000Z`);
 
   const mkOrder = async (seq: number, createdBy: number, total: string, paid: string, bb: string) =>
     prisma.order.create({
       data: {
         branchId: branchA.id,
-        code: `IST-${TODAY.replaceAll('-', '')}-${String(seq).padStart(3, '0')}`,
+        code: `IST-${SHIFT_DATE.replaceAll('-', '')}-${String(seq).padStart(3, '0')}`,
         dailySeq: seq,
         businessDate,
         shiftId: fx.templateA as number,
@@ -225,7 +254,7 @@ beforeAll(async () => {
   await prisma.order.create({
     data: {
       branchId: branchB.id,
-      code: `IST-${TODAY.replaceAll('-', '')}-001`,
+      code: `IST-${SHIFT_DATE.replaceAll('-', '')}-001`,
       dailySeq: 1,
       businessDate,
       shiftId: fx.templateB as number,
@@ -270,16 +299,16 @@ describe('GET /api/reports/shift-recap', () => {
     const token = await loginToken(email('kasira'));
 
     const res = await request(app)
-      .get(`/api/reports/shift-recap?date=${TODAY}&shiftTemplateId=${fx.templateA}`)
+      .get(`/api/reports/shift-recap?date=${SHIFT_DATE}&shiftTemplateId=${fx.templateA}`)
       .set('Authorization', `Bearer ${token}`);
 
     expect(res.status).toBe(200);
     const data = res.body.data;
-    expect(data.date).toBe(TODAY);
+    expect(data.date).toBe(SHIFT_DATE);
     expect(data.shift.id).toBe(fx.templateA);
     expect(data.shift.name).toContain('Shift A');
-    expect(data.shift.startTime).toBe('00:00');
-    expect(data.shift.endTime).toBe('23:59');
+    expect(data.shift.startTime).toBe(SHIFT_START);
+    expect(data.shift.endTime).toBe(SHIFT_END);
 
     // CASH 10000 (order1; order3's 10000 is voided out) — QRIS 8000 (order2).
     expect(Number(data.cash)).toBe(10000);
@@ -296,7 +325,7 @@ describe('GET /api/reports/shift-recap', () => {
     const token = await loginToken(email('kasira'));
 
     const res = await request(app)
-      .get(`/api/reports/shift-recap?date=${TODAY}&shiftTemplateId=${fx.templateA}`)
+      .get(`/api/reports/shift-recap?date=${SHIFT_DATE}&shiftTemplateId=${fx.templateA}`)
       .set('Authorization', `Bearer ${token}`);
 
     expect(res.status).toBe(200);
@@ -329,7 +358,7 @@ describe('GET /api/reports/shift-recap', () => {
     const token = await loginToken(email('kasira'));
 
     const foreign = await request(app)
-      .get(`/api/reports/shift-recap?date=${TODAY}&shiftTemplateId=${fx.templateB}`)
+      .get(`/api/reports/shift-recap?date=${SHIFT_DATE}&shiftTemplateId=${fx.templateB}`)
       .set('Authorization', `Bearer ${token}`);
     expect(foreign.status).toBe(404);
 
@@ -350,14 +379,14 @@ describe('shift closures', () => {
     const res = await request(app)
       .post('/api/shift-closures')
       .set('Authorization', `Bearer ${token}`)
-      .send({ businessDate: TODAY, shiftTemplateId: fx.templateA, physicalCash: '9500.00' });
+      .send({ businessDate: SHIFT_DATE, shiftTemplateId: fx.templateA, physicalCash: '9500.00' });
 
     expect(res.status).toBe(201);
     const data = res.body.data;
     state.closureId = data.id as number;
 
     expect(data.branchId).toBe(fx.branchA);
-    expect(data.businessDate).toBe(TODAY);
+    expect(data.businessDate).toBe(SHIFT_DATE);
     expect(data.shiftTemplateId).toBe(fx.templateA);
     expect(data.shiftName).toContain('Shift A');
     // Server-recomputed — same numbers as the live recap.
@@ -382,7 +411,7 @@ describe('shift closures', () => {
     const res = await request(app)
       .post('/api/shift-closures')
       .set('Authorization', `Bearer ${token}`)
-      .send({ businessDate: TODAY, shiftTemplateId: fx.templateA });
+      .send({ businessDate: SHIFT_DATE, shiftTemplateId: fx.templateA, physicalCash: '0.00' });
 
     expect(res.status).toBe(409);
     expect(String(res.body.error.message)).toMatch(/already closed/);
@@ -392,7 +421,7 @@ describe('shift closures', () => {
     const token = await loginToken(email('ownera'));
 
     const list = await request(app)
-      .get(`/api/shift-closures?from=${TODAY}&to=${TODAY}`)
+      .get(`/api/shift-closures?from=${SHIFT_DATE}&to=${SHIFT_DATE}`)
       .set('Authorization', `Bearer ${token}`);
     expect(list.status).toBe(200);
     const ids = (list.body.data as { id: number }[]).map((row) => row.id);
@@ -426,9 +455,9 @@ describe('shift closures', () => {
     const token = await loginToken(email('kasira'));
 
     for (const body of [
-      { businessDate: TODAY, shiftTemplateId: fx.templateA, cash: '1' },
-      { businessDate: TODAY, shiftTemplateId: fx.templateA, branchId: fx.branchB },
-      { businessDate: 'today', shiftTemplateId: fx.templateA },
+      { businessDate: SHIFT_DATE, shiftTemplateId: fx.templateA, physicalCash: '0.00', cash: '1' },
+      { businessDate: SHIFT_DATE, shiftTemplateId: fx.templateA, physicalCash: '0.00', branchId: fx.branchB },
+      { businessDate: 'today', shiftTemplateId: fx.templateA, physicalCash: '0.00' },
     ]) {
       const res = await request(app).post('/api/shift-closures').set('Authorization', `Bearer ${token}`).send(body);
       expect(res.status).toBe(400);
@@ -452,7 +481,7 @@ describe('shift closures', () => {
     // unpaid — created directly with paidAmount set, but no Payment rows, so
     // cash/qris are 0 and the receivable is 0 because bbAmount is 0).
     const recap = await request(app)
-      .get(`/api/reports/shift-recap?date=${TODAY}&shiftTemplateId=${fx.templateB}`)
+      .get(`/api/reports/shift-recap?date=${SHIFT_DATE}&shiftTemplateId=${fx.templateB}`)
       .set('Authorization', `Bearer ${token}`);
     expect(recap.status).toBe(200);
     expect(recap.body.data.orderCount).toBe(1);

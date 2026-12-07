@@ -517,6 +517,10 @@ describe('docs/apicontractMobile.json', () => {
       expect(row.isActive).toBe(true);
       expect(row).toHaveProperty('overridden');
       expect(row).toHaveProperty('basePrice');
+      // Two flags, two owners: the AND is `isActive`, and the client needs the
+      // parts to tell "head office retired it" from "we turned it off".
+      expect(row).toHaveProperty('globallyActive');
+      expect(row).toHaveProperty('disabledByBranch');
     }
 
     // Opt-in read: the row a one-row sample of an ACTIVE-first list would drop.
@@ -539,6 +543,39 @@ describe('docs/apicontractMobile.json', () => {
     expect(retired.notes).toContain('INACTIVE');
     expect(active.notes).toContain('includeInactive=true');
     expect(overrides.notes).toContain('isActive');
+  });
+
+  it('documents the branch-level availability toggle that does not retire the service', () => {
+    const toggle = contract.hargaOutlet_availability as Record<string, any>;
+
+    // The id is in the PATH, not the body — that is what makes it per service
+    // rather than a bulk flip, and a client building the URL needs to know.
+    expect(toggle.url).toContain('/api/services/prices/');
+    expect(toggle.url).toContain('/status');
+    expect(toggle.method).toBe('PATCH');
+    expect(toggle.request.body).toEqual({ isActive: false });
+
+    // The sample must show the case this route exists for: still sold by head
+    // office, switched off here. `isActive: false` alone would be
+    // indistinguishable from a retirement.
+    const row = toggle.response.data as Record<string, unknown>;
+    expect(row.isActive).toBe(false);
+    expect(row.globallyActive).toBe(true);
+    expect(row.disabledByBranch).toBe(true);
+
+    // The rules a client cannot infer from the request: the flag is strict, the
+    // catalogue flag is untouched, and retirement still wins over the branch.
+    expect(toggle.notes).toContain('strictly boolean');
+    expect(toggle.notes).toContain('untouched');
+    expect(toggle.notes).toContain('retired by the central office');
+    expect(toggle.notes).toContain('disabled for this branch');
+
+    // The override list must expose the row's OWN flag, otherwise a client
+    // reading only that list cannot tell whether the outlet disabled the row.
+    const overrides = contract.hargaOutlet_override_list;
+    for (const override of overrides.response.data as Array<Record<string, unknown>>) {
+      expect(override).toHaveProperty('branchActive');
+    }
   });
 
   it('documents includeInactive on the catalogue, with a retired sample row', () => {

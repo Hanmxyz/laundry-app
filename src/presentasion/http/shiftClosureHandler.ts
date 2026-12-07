@@ -20,7 +20,11 @@ import { createdResponse, paginatedResponse, successResponse } from '../../utils
 
 const listUsecase = new ListShiftClosuresUsecase(shiftClosureRepository);
 const getUsecase = new GetShiftClosureUsecase(shiftClosureRepository);
-const createUsecase = new CreateShiftClosureUsecase(shiftClosureRepository, shiftRecapRepository);
+const createUsecase = new CreateShiftClosureUsecase(
+  shiftClosureRepository,
+  shiftRecapRepository,
+  shiftTemplateRepository
+);
 const autoCloseUsecase = new AutoCloseShiftUsecase(
   shiftClosureRepository,
   shiftRecapRepository,

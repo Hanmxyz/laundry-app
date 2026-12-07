@@ -12,8 +12,12 @@ export interface CreateShiftClosureInput {
   shiftTemplateId: number;
   /** The server-recomputed recap, frozen at close time. */
   recap: ShiftRecap;
-  /** Uang fisik counted by the operator; null when not supplied. */
+  /** Uang fisik counted by the operator; null only for an auto close. */
   physicalCash: string | null;
+  /** When the drawer was counted. NULL = closed but not settled (auto close). */
+  settledAt: Date | null;
+  /** Whether that count fell past the grace window. NULL = not settled yet. */
+  late: boolean | null;
   closedBy: number | null;
 }
 

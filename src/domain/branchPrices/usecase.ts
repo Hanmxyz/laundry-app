@@ -11,7 +11,7 @@ import { NotFoundError, ValidationError } from '../../config/errors';
 import { requireWriteBranchId, WriteScope } from '../shared/tenant';
 import { BranchPriceListResult, BranchPriceView, ResolvedPriceView } from './entity';
 import { BranchPriceRepository, UpsertBranchPriceInput } from './repository';
-import { UpsertBranchPricePayload } from './validation';
+import { BranchPriceStatusPayload, UpsertBranchPricePayload } from './validation';
 import { ServiceRepository } from '../services/repository';
 
 export class ListBranchPricesUsecase {
@@ -79,5 +79,69 @@ export class UpsertBranchPriceUsecase {
     };
 
     return this.repository.upsert(input);
+  }
+}
+
+/**
+ * Switch one service ON or OFF for the caller's branch only.
+ *
+ * This is the branch-level answer to a problem the global flag could not
+ * solve: a service the catalogue still sells, which THIS outlet does not want
+ * on its sell list. Retiring it globally would take it away from every other
+ * branch, so the decision is stored per branch instead.
+ *
+ * Two refusals, both 400:
+ *
+ *   * the service must exist — an availability flag on an unknown id is a
+ *     typo that would silently do nothing,
+ *   * a CENTRALLY retired service cannot be switched on by a branch. The
+ *     central office is the only one who may un-retire it; letting a branch
+ *     flip its own flag would produce a row that says "active" while the
+ *     catalogue says "retired", and the effective answer would still be no.
+ *     Switching OFF is always allowed — including on an already retired
+ *     service, which is a harmless no-op.
+ */
+export class SetBranchPriceStatusUsecase {
+  constructor(
+    private readonly repository: BranchPriceRepository,
+    private readonly services: ServiceRepository
+  ) {}
+
+  async execute(
+    serviceId: number,
+    payload: BranchPriceStatusPayload,
+    scope: WriteScope,
+    actorId: number | null
+  ): Promise<ResolvedPriceView> {
+    const branchId = requireWriteBranchId(scope, 'changing service availability for a branch');
+
+    const service = await this.services.findById(serviceId);
+    if (!service) {
+      throw new NotFoundError('Service');
+    }
+
+    if (payload.isActive && !service.isActive) {
+      throw new ValidationError(
+        `Service "${service.name}" is retired by the central office, so a branch cannot re-enable it. ` +
+          'Ask the central office to reactivate the service first.'
+      );
+    }
+
+    await this.repository.setActive({
+      branchId,
+      serviceId,
+      isActive: payload.isActive,
+      basePrice: service.price,
+      updatedBy: actorId,
+    });
+
+    // Read the row back instead of echoing the request: the effective flags are
+    // the AND of two owners' decisions, and the client must render what the
+    // server will actually enforce on the next nota.
+    const resolved = await this.repository.resolvedOne(branchId, serviceId);
+    if (!resolved) {
+      throw new NotFoundError('Service');
+    }
+    return resolved;
   }
 }

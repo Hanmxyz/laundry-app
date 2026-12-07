@@ -694,6 +694,15 @@ export class PrismaOrderRepository implements OrderRepository {
 
     const serviceById = new Map(services.map((service) => [service.id, service]));
 
+    // The branch's availability flags for exactly these services. A free nota
+    // charges nothing, but it still moves goods, so a service this outlet
+    // switched off must not leave the shelf through it.
+    const disabledRows = await tx.branchServicePrice.findMany({
+      where: { branchId: input.branchId, serviceId: { in: serviceIds }, isActive: false },
+      select: { serviceId: true },
+    });
+    const disabledByBranch = new Set(disabledRows.map((row) => row.serviceId));
+
     const lines: ResolvedLine[] = [];
 
     for (const item of input.items) {
@@ -706,6 +715,11 @@ export class PrismaOrderRepository implements OrderRepository {
       if (!service.isActive) {
         throw new ValidationError(
           `Service "${service.name}" is INACTIVE and cannot be sold on a new nota.`
+        );
+      }
+      if (disabledByBranch.has(service.id)) {
+        throw new ValidationError(
+          `Service "${service.name}" is disabled for this branch and cannot be sold on a new nota.`
         );
       }
       // Phase 3C: a branch-owned service is sellable ONLY in its own branch.
@@ -791,9 +805,9 @@ export class PrismaOrderRepository implements OrderRepository {
     // this read or not yet applied — it can never be half-applied.
     const overrides = await tx.branchServicePrice.findMany({
       where: { branchId: input.branchId, serviceId: { in: serviceIds } },
-      select: { serviceId: true, price: true },
+      select: { serviceId: true, price: true, isActive: true },
     });
-    const overrideByService = new Map(overrides.map((row) => [row.serviceId, row.price.toString()]));
+    const overrideByService = new Map(overrides.map((row) => [row.serviceId, row]));
 
     // Active promos only: the resolver decides windows/targets; is_active was
     // already the coarse filter. Central by design — a promo applies to every
@@ -873,7 +887,19 @@ export class PrismaOrderRepository implements OrderRepository {
         );
       }
 
-      const overridePrice = overrideByService.get(service.id) ?? null;
+      const overrideRow = overrideByService.get(service.id) ?? null;
+
+      // The branch's OWN availability, on top of the central one. A service
+      // the catalogue still sells but this outlet switched off must not be
+      // sellable here — the POS picker already hides it, and this is the write
+      // side holding on its own so a stale device cannot slip a nota through.
+      if (overrideRow !== null && !overrideRow.isActive) {
+        throw new ValidationError(
+          `Service "${service.name}" is disabled for this branch and cannot be sold on a new nota.`
+        );
+      }
+
+      const overridePrice = overrideRow === null ? null : overrideRow.price.toString();
 
       const resolved = resolveLinePrice(
         {
