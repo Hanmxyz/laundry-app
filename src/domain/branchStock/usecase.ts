@@ -15,10 +15,16 @@
  *     operator did nothing wrong) and not a zero-delta ledger row (which would
  *     claim the shelf moved when it did not).
  */
-import { NotFoundError } from '../../config/errors';
+import { NotFoundError, ValidationError } from '../../config/errors';
 import { PaginationParams } from '../../utils/pagination';
 import { optionalReadBranchId, requireWriteBranchId, WriteScope } from '../shared/tenant';
-import { BranchStockView, SetStockResult, StockMovementListResult } from './entity';
+import {
+  BranchStockView,
+  isStockMovementType,
+  SetStockResult,
+  STOCK_MOVEMENT_TYPES,
+  StockMovementListResult,
+} from './entity';
 import { BranchStockRepository } from './repository';
 import { SetBranchStockPayload } from './validation';
 
@@ -85,18 +91,64 @@ export class SetBranchStockUsecase {
   }
 }
 
-/** Read the append-only movement history for the caller's scope. */
+/**
+ * Raw, still-untrusted movement filters as they arrive from the query string.
+ * The usecase is where they become typed or become a 400.
+ */
+export interface StockMovementQuery {
+  type?: string;
+  from?: string;
+  to?: string;
+}
+
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Read one optional query-string value as a trimmed string. */
+function readOptional(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed === '' ? undefined : trimmed;
+}
+
+/**
+ * Read the append-only movement history for the caller's scope.
+ *
+ * `serviceId` and the `type`/`from`/`to` filters are all read EXPLICITLY here
+ * rather than through the generic filter whitelist: `type` has to be validated
+ * against the enum (an unknown reason must be a 400 naming the allowed values,
+ * not an empty page), and `from`/`to` have to become Jakarta day boundaries.
+ */
 export class ListStockMovementsUsecase {
   constructor(private readonly repository: BranchStockRepository) {}
 
   async execute(
     params: PaginationParams,
     scope: Record<string, unknown>,
-    serviceId?: number
+    serviceId?: number,
+    query: StockMovementQuery = {}
   ): Promise<StockMovementListResult> {
+    const type = readOptional(query.type);
+    const from = readOptional(query.from);
+    const to = readOptional(query.to);
+
+    if (type !== undefined && !isStockMovementType(type)) {
+      throw new ValidationError(
+        `type must be one of: ${STOCK_MOVEMENT_TYPES.join(', ')}`
+      );
+    }
+    if (from !== undefined && !DATE_ONLY.test(from)) {
+      throw new ValidationError('from must be a YYYY-MM-DD string');
+    }
+    if (to !== undefined && !DATE_ONLY.test(to)) {
+      throw new ValidationError('to must be a YYYY-MM-DD string');
+    }
+    if (from !== undefined && to !== undefined && from > to) {
+      throw new ValidationError('from must not be later than to');
+    }
+
     // Consolidated read: `scope` carries no branchId, so the repository's
     // where clause simply has no branch filter — every branch's movements are
     // listed, each row already carrying its own branchId.
-    return this.repository.listMovements(params, scope, serviceId);
+    return this.repository.listMovements(params, scope, serviceId, { type, from, to });
   }
 }

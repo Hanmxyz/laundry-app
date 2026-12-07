@@ -1807,6 +1807,212 @@
       },
       "notes": "Same computation as laporanStokItem but streams an .xlsx (Content-Disposition attachment). Paper-ledger layout: per (date, shift, staff) row each stock item (Sabun/Downy/Kresek, tracksStock services) gets Stok/Jual/Sisa/BB/Qris/Cash/Jumlah columns, TOTAL per shift row, grand JUMLAH row. Money columns formatted #,##0."
     },
+    "laporanStok": {
+      "url": "http://localhost:3100/api/reports/stock-movements?from=2026-12-06&to=2026-12-06",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        }
+      },
+      "response": {
+        "success": true,
+        "data": {
+          "branchId": 1,
+          "branchName": "Istiqomah",
+          "from": "2026-12-06",
+          "to": "2026-12-06",
+          "totals": {
+            "opening": 18,
+            "in": 284,
+            "out": 0,
+            "closing": 302,
+            "movements": 2
+          },
+          "items": [
+            {
+              "serviceId": 1,
+              "code": "DOWNY",
+              "name": "Downy",
+              "unitType": "SASET",
+              "branchId": 1,
+              "branchName": "Istiqomah",
+              "isActive": true,
+              "opening": 0,
+              "in": 276,
+              "out": 0,
+              "closing": 276,
+              "counterQuantity": 276,
+              "counterMismatch": null,
+              "movements": 1,
+              "byType": {
+                "OPENING": {
+                  "in": 276,
+                  "out": 0,
+                  "count": 1
+                },
+                "ADJUSTMENT": {
+                  "in": 0,
+                  "out": 0,
+                  "count": 0
+                },
+                "SALE": {
+                  "in": 0,
+                  "out": 0,
+                  "count": 0
+                },
+                "RESTORE": {
+                  "in": 0,
+                  "out": 0,
+                  "count": 0
+                },
+                "TRANSFER_IN": {
+                  "in": 0,
+                  "out": 0,
+                  "count": 0
+                },
+                "TRANSFER_OUT": {
+                  "in": 0,
+                  "out": 0,
+                  "count": 0
+                },
+                "PURCHASE": {
+                  "in": 0,
+                  "out": 0,
+                  "count": 0
+                },
+                "PURCHASE_VOID": {
+                  "in": 0,
+                  "out": 0,
+                  "count": 0
+                }
+              },
+              "hasCount": true
+            },
+            {
+              "serviceId": 1,
+              "code": "KRESEK",
+              "name": "Kresek",
+              "unitType": "SASET",
+              "branchId": 1,
+              "branchName": "Istiqomah",
+              "isActive": true,
+              "opening": 0,
+              "in": 8,
+              "out": 0,
+              "closing": 8,
+              "counterQuantity": 208,
+              "counterMismatch": null,
+              "movements": 1,
+              "byType": {
+                "OPENING": {
+                  "in": 8,
+                  "out": 0,
+                  "count": 1
+                },
+                "ADJUSTMENT": {
+                  "in": 0,
+                  "out": 0,
+                  "count": 0
+                },
+                "SALE": {
+                  "in": 0,
+                  "out": 0,
+                  "count": 0
+                },
+                "RESTORE": {
+                  "in": 0,
+                  "out": 0,
+                  "count": 0
+                },
+                "TRANSFER_IN": {
+                  "in": 0,
+                  "out": 0,
+                  "count": 0
+                },
+                "TRANSFER_OUT": {
+                  "in": 0,
+                  "out": 0,
+                  "count": 0
+                },
+                "PURCHASE": {
+                  "in": 0,
+                  "out": 0,
+                  "count": 0
+                },
+                "PURCHASE_VOID": {
+                  "in": 0,
+                  "out": 0,
+                  "count": 0
+                }
+              },
+              "hasCount": true
+            }
+          ]
+        }
+      },
+      "notes": "Kartu stok: ONE row per stock-tracked service for the window, quantities are PIECES (integers), never money strings. `opening` is the sum of every ledger delta strictly BEFORE `from` (Asia/Jakarta midnight), `in` is the positive sum inside the window, `out` the absolute value of the negative sum, and `closing = opening + in - out` — the client can assert that identity on every row. `byType` splits `in`/`out`/`count` per movement reason (SALE, PURCHASE, PURCHASE_VOID, ADJUSTMENT, ...); one reason can appear on BOTH sides because ADJUSTMENT is used for a correction up and a correction down. `counterQuantity` is the live shelf number and is a SEPARATE fact from `closing`; `counterMismatch` is only computed when `to` reaches today (a past window has no live counter to compare against) and is the audit signal when the two disagree. A service that was deactivated but still moved inside the window stays on the report with `isActive: false` — a history report must not hide a discontinued item. Rows are ordered by service code."
+    },
+    "laporanStok_all": {
+      "url": "http://localhost:3100/api/reports/stock-movements?from=2026-12-06&to=2026-12-06",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>"
+        }
+      },
+      "notes": "CONSOLIDATED (owner only, ALL scope): omit X-Branch-Id -> one row per (branch, service) and every row carries branchId/branchName. Quantities are NEVER summed across branches: two shelves holding 10 each are two rows, not one row of 20, because a summed number exists on no shelf. `data.branchId` is null and `data.branchName` reads \"ALL BRANCHES\". Branch-scoped callers are always pinned to their own branch. Range guards: both dates are required (YYYY-MM-DD), `from` may not be after `to`, and the window may not exceed 366 days — all three are 400."
+    },
+    "laporanStok_excel": {
+      "url": "http://localhost:3100/api/reports/stock-movements/excel?from=2026-12-06&to=2026-12-06",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 2
+        }
+      },
+      "notes": "Same computation as laporanStok but streams an .xlsx (Content-Disposition attachment, filename stock-movements-<branch>-<from>_<to>.xlsx). Columns: Kode | Nama | Satuan | Awal | Masuk | Keluar | Akhir | Counter | Selisih | Gerakan, plus a JUMLAH row. In consolidated mode a Branch column is added."
+    },
+    "riwayatStok": {
+      "url": "http://localhost:3100/api/branch-stocks/movements?from=2026-12-06&to=2026-12-06",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        }
+      },
+      "response": {
+        "success": true,
+        "data": [
+          {
+            "id": 1,
+            "branchId": 1,
+            "serviceId": 1,
+            "serviceCode": "SABUN",
+            "serviceName": "Sabun",
+            "type": "ADJUSTMENT",
+            "quantity": 133,
+            "quantityBefore": 17,
+            "quantityAfter": 150,
+            "note": null,
+            "createdById": 1,
+            "createdByName": "Pak Istiqomah",
+            "branchName": "Istiqomah",
+            "createdAt": "2026-01-01T00:00:00.000Z"
+          }
+        ],
+        "meta": {
+          "page": 1,
+          "limit": 1,
+          "total": 6,
+          "totalPages": 6
+        }
+      },
+      "notes": "The drill-down behind ONE row of laporanStok: the raw ledger lines, newest first. `quantity` is a SIGNED delta — positive raised the shelf, negative lowered it — so the client shows it with an explicit sign instead of an absolute number. Filters: `from`/`to` (Asia/Jakarta day boundaries, both optional), `type` (a StockMovementType; an unknown value is a 400 naming the allowed ones), `serviceId`, plus the usual `page`/`limit`. `createdByName` is null when the movement has no user behind it (a system adjustment), so render it as \"-\" rather than an empty cell."
+    },
     "stok": {
       "url": "http://localhost:3100/api/branch-stocks",
       "method": "GET",

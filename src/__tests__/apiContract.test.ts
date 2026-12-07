@@ -378,4 +378,80 @@ describe('docs/apicontractMobile.json', () => {
     // must say so and write nothing, not silently half-apply.
     expect(screen.notes).toContain('409');
   });
+
+  it('documents the stock card row, with the ledger identity the client can assert', () => {
+    const screen = contract.laporanStok;
+    const data = screen.response.data;
+    const rows: Array<Record<string, unknown>> = data.items;
+
+    expect(screen.method).toBe('GET');
+    expect(screen.url).toContain('/api/reports/stock-movements');
+    expect(rows.length).toBeGreaterThan(0);
+
+    for (const row of rows) {
+      // Quantities are PIECES. A client that formats them as money would print
+      // "276.00 saset".
+      for (const key of ['opening', 'in', 'out', 'closing', 'movements']) {
+        expect(typeof row[key]).toBe('number');
+        expect(Number.isInteger(row[key] as number)).toBe(true);
+      }
+      // The one identity every row must satisfy, so the client never has to
+      // recompute a balance from the movement list.
+      expect(row.closing).toBe((row.opening as number) + (row.in as number) - (row.out as number));
+      // The per-reason breakdown is what the drill-down links to; a collapsed
+      // `byType` would leave the client with four numbers and no story.
+      const byType = row.byType as Record<string, { in: number; out: number; count: number }>;
+      expect(byType.SALE).toBeDefined();
+      expect(byType.PURCHASE).toBeDefined();
+      expect(typeof byType.SALE.count).toBe('number');
+      // Deactivated-but-moved items stay on the report, so the flag has to exist.
+      expect(typeof row.isActive).toBe('boolean');
+      expect(row).toHaveProperty('counterQuantity');
+      expect(row).toHaveProperty('counterMismatch');
+    }
+
+    // Totals are the column sums of the rows in the sample, and the client shows
+    // them in the footer.
+    expect(data.totals.closing).toBe(
+      (data.totals.opening as number) + (data.totals.in as number) - (data.totals.out as number)
+    );
+  });
+
+  it('documents the stock card as never summing quantities across branches', () => {
+    // Two shelves holding 10 each are two rows, not one row of 20: a summed
+    // number exists on no shelf. The consolidated screen has no captured body
+    // (the generator runs as a single-branch caller), so the rule lives in the
+    // note — and that note is the contract.
+    const screen = contract.laporanStok_all;
+
+    expect(screen.method).toBe('GET');
+    expect(screen.url).toContain('/api/reports/stock-movements');
+    expect(screen.request.header).not.toHaveProperty('X-Branch-Id');
+    expect(screen.notes).toContain('NEVER summed across branches');
+    expect(screen.notes).toContain('branchId');
+    expect(screen.notes).toContain('366');
+  });
+
+  it('documents the movement drill-down as the signed ledger behind one card row', () => {
+    const screen = contract.riwayatStok;
+    const rows: Array<Record<string, unknown>> = screen.response.data;
+
+    expect(screen.url).toContain('/api/branch-stocks/movements');
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      // A SIGNED delta, not an absolute quantity: the client renders the sign.
+      expect(typeof row.quantity).toBe('number');
+      expect(row).toHaveProperty('quantityBefore');
+      expect(row).toHaveProperty('quantityAfter');
+      expect(row.quantityBefore as number).toBeDefined();
+      // Null is a legitimate value (a movement with no user behind it), so the
+      // key must exist even when the sample has a name.
+      expect(row).toHaveProperty('createdByName');
+      expect(row).toHaveProperty('branchName');
+    }
+
+    // The two filters a client cannot discover from the sample URL alone.
+    expect(screen.notes).toContain('type');
+    expect(screen.notes).toContain('400');
+  });
 });

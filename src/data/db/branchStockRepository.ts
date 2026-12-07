@@ -8,18 +8,34 @@ import {
   StockMovementListResult,
   StockMovementRecord,
 } from '../../domain/branchStock/entity';
-import { BranchStockRepository, SetQuantityInput } from '../../domain/branchStock/repository';
+import {
+  BranchStockRepository,
+  MovementRange,
+  SetQuantityInput,
+} from '../../domain/branchStock/repository';
 import { PaginationParams } from '../../utils/pagination';
+import { jakartaDayEnd, jakartaDayStart } from '../../utils/jakartaRange';
 
-/** Shape of a movement row with its service joined in. */
+/** Shape of a movement row with its service and branch joined in. */
 type MovementWithService = Prisma.StockMovementGetPayload<{
-  include: { service: { select: { code: true; name: true } } };
+  include: {
+    service: { select: { code: true; name: true } };
+    branch: { select: { name: true } };
+  };
 }>;
 
 /**
  * Map a persisted row to the API shape.
+ *
+ * `createdByName` is passed in rather than joined: `stock_movements.created_by_id`
+ * carries no foreign key (the ledger must survive an account deletion), so
+ * Prisma has no relation to include. The caller resolves the handful of ids in
+ * one extra query.
  */
-function toMovementRecord(row: MovementWithService): StockMovementRecord {
+function toMovementRecord(
+  row: MovementWithService,
+  createdByNameById: Map<number, string>
+): StockMovementRecord {
   return {
     id: row.id,
     branchId: row.branchId,
@@ -32,6 +48,9 @@ function toMovementRecord(row: MovementWithService): StockMovementRecord {
     quantityAfter: row.quantityAfter,
     note: row.note,
     createdById: row.createdById,
+    createdByName:
+      row.createdById === null ? null : createdByNameById.get(row.createdById) ?? null,
+    branchName: row.branch.name,
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -176,7 +195,10 @@ export class PrismaBranchStockRepository implements BranchStockRepository {
           note: input.note ?? null,
           createdById: input.createdById ?? null,
         },
-        include: { service: { select: { code: true, name: true } } },
+        include: {
+          service: { select: { code: true, name: true } },
+          branch: { select: { name: true } },
+        },
       });
 
       const service = await tx.service.findUnique({
@@ -185,12 +207,19 @@ export class PrismaBranchStockRepository implements BranchStockRepository {
       });
       if (!service) throw new NotFoundError('Service');
 
+      // The writer's display name travels with the response; resolve it here so
+      // a fresh movement is not the one row in the ledger with a blank author.
+      const writer = movement.createdById
+        ? await tx.user.findUnique({ where: { id: movement.createdById }, select: { id: true, name: true } })
+        : null;
+      const names = new Map<number, string>(writer ? [[writer.id, writer.name]] : []);
+
       const view = toView(service, input.branchId);
 
       return {
         changed: true,
         stock: { ...view, quantity: quantityAfter, hasCount: true, updatedAt: movement.createdAt.toISOString() },
-        movement: toMovementRecord(movement),
+        movement: toMovementRecord(movement, names),
       };
     });
   }
@@ -198,7 +227,8 @@ export class PrismaBranchStockRepository implements BranchStockRepository {
   async listMovements(
     params: PaginationParams,
     scope: Record<string, unknown>,
-    serviceId?: number
+    serviceId?: number,
+    range: MovementRange = {}
   ): Promise<StockMovementListResult> {
     const where: Prisma.StockMovementWhereInput = {};
 
@@ -206,11 +236,25 @@ export class PrismaBranchStockRepository implements BranchStockRepository {
     // cross-tenant id simply matches nothing.
     if (typeof scope.branchId === 'number') where.branchId = scope.branchId;
     if (serviceId !== undefined) where.serviceId = serviceId;
+    if (range.type !== undefined) where.type = range.type;
+
+    // Day bounds are Jakarta days, not UTC days — see `utils/jakartaRange`.
+    if (range.from !== undefined || range.to !== undefined) {
+      const createdAt: Prisma.DateTimeFilter = {};
+      if (range.from !== undefined) createdAt.gte = jakartaDayStart(range.from);
+      if (range.to !== undefined) createdAt.lte = jakartaDayEnd(range.to);
+      where.createdAt = createdAt;
+    }
 
     const [rows, total] = await Promise.all([
       prisma.stockMovement.findMany({
         where,
-        include: { service: { select: { code: true, name: true } } },
+        include: {
+          service: { select: { code: true, name: true } },
+          branch: { select: { name: true } },
+        },
+        // Newest first, and stable: the id is monotonic, so two rows written in
+        // the same millisecond still come back in a deterministic order.
         orderBy: { id: 'desc' },
         skip: params.skip,
         take: params.take,
@@ -218,7 +262,15 @@ export class PrismaBranchStockRepository implements BranchStockRepository {
       prisma.stockMovement.count({ where }),
     ]);
 
-    return { items: rows.map(toMovementRecord), total };
+    // One extra query for the authors, not one per row. `created_by_id` has no
+    // FK relation, so this cannot be an include.
+    const authorIds = [...new Set(rows.map((row) => row.createdById).filter((id): id is number => id !== null))];
+    const authors = authorIds.length
+      ? await prisma.user.findMany({ where: { id: { in: authorIds } }, select: { id: true, name: true } })
+      : [];
+    const createdByNameById = new Map(authors.map((author) => [author.id, author.name]));
+
+    return { items: rows.map((row) => toMovementRecord(row, createdByNameById)), total };
   }
 
   async findStockTrackedService(serviceId: number): Promise<{ id: number; isActive: boolean } | null> {

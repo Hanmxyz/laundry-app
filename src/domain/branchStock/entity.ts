@@ -20,6 +20,31 @@ export const BRANCH_STOCK_SORT_FIELDS = ['code', 'name', 'quantity'] as const;
 /** Sortable columns for the movement history. */
 export const MOVEMENT_SORT_FIELDS = ['id', 'createdAt'] as const;
 
+/**
+ * Every reason a movement row can carry.
+ *
+ * Declared as a runtime array as well as a type so request validation can name
+ * the allowed values in a 400 message instead of hand-copying the union and
+ * letting the two drift apart.
+ */
+export const STOCK_MOVEMENT_TYPES = [
+  'OPENING',
+  'ADJUSTMENT',
+  'SALE',
+  'RESTORE',
+  'TRANSFER_IN',
+  'TRANSFER_OUT',
+  'PURCHASE',
+  'PURCHASE_VOID',
+] as const;
+
+export type StockMovementType = (typeof STOCK_MOVEMENT_TYPES)[number];
+
+/** Type guard used by query-string validation. */
+export function isStockMovementType(value: unknown): value is StockMovementType {
+  return typeof value === 'string' && (STOCK_MOVEMENT_TYPES as readonly string[]).includes(value);
+}
+
 /** Shelf status derived from quantity against the service's reorder threshold. */
 export type StockStatus = 'HABIS' | 'MENIPIS' | 'AMAN';
 
@@ -74,21 +99,21 @@ export interface StockMovementRecord {
    * `PURCHASE` is a restock expense raising the shelf counter; `PURCHASE_VOID`
    * is that same expense being voided and the counter dropping again.
    */
-  type:
-    | 'OPENING'
-    | 'ADJUSTMENT'
-    | 'SALE'
-    | 'RESTORE'
-    | 'TRANSFER_IN'
-    | 'TRANSFER_OUT'
-    | 'PURCHASE'
-    | 'PURCHASE_VOID';
+  type: StockMovementType;
   /** Signed delta: positive counted in, negative counted out. */
   quantity: number;
   quantityBefore: number;
   quantityAfter: number;
   note: string | null;
   createdById: number | null;
+  /**
+   * Name of the account that wrote the row, or null when the writer is unknown
+   * (system-generated openings, deleted accounts). Joined from `createdById`
+   * because the ledger stores only the id — and no FK, so it survives a delete.
+   */
+  createdByName: string | null;
+  /** Name of the branch holding the shelf. Present on every row. */
+  branchName: string;
   createdAt: string;
 }
 

@@ -7,6 +7,8 @@ import {
   getShiftRecapRows,
   getStockItemReport,
   getStockItemReportExcel,
+  getStockMovementReport,
+  getStockMovementReportExcel,
   getTransactionDashboard,
 } from '../../http/reportHandler';
 
@@ -32,6 +34,28 @@ router.get(
 
 /** GET /api/reports/stock-items?from=YYYY-MM-DD&to=YYYY-MM-DD — JSON twin. */
 router.get('/stock-items', ...checkPermission('reports', 'canRead'), ...resolveScope, getStockItemReport);
+
+/**
+ * Stock movement report (kartu stok) — opening / in / out / closing per item
+ * for a date range, with the per-reason split and the live counter for
+ * cross-check. `/stock-movements/excel` is declared BEFORE `/stock-movements`
+ * for the same reason as `/stock-items/excel` above: Express matches in
+ * declaration order.
+ */
+router.get(
+  '/stock-movements/excel',
+  ...checkPermission('reports', 'canRead'),
+  ...resolveScope,
+  getStockMovementReportExcel
+);
+
+/** GET /api/reports/stock-movements?from=YYYY-MM-DD&to=YYYY-MM-DD — JSON twin. */
+router.get(
+  '/stock-movements',
+  ...checkPermission('reports', 'canRead'),
+  ...resolveScope,
+  getStockMovementReport
+);
 
 /**
  * Shift recap REPORT (one row per date + shift + branch + cashier).

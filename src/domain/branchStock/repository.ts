@@ -9,7 +9,24 @@ import {
   BranchStockView,
   SetStockResult,
   StockMovementListResult,
+  StockMovementType,
 } from './entity';
+
+/**
+ * Narrowing filters for the movement history, all optional.
+ *
+ * `from`/`to` are Jakarta calendar days (`YYYY-MM-DD`) and are applied as
+ * `+07:00` day boundaries, not as UTC midnights. They arrive already validated
+ * by the usecase, so the repository only has to translate them.
+ */
+export interface MovementRange {
+  /** Only rows of this reason. */
+  type?: StockMovementType;
+  /** Inclusive lower bound, as a Jakarta day. */
+  from?: string;
+  /** Inclusive upper bound, as a Jakarta day. */
+  to?: string;
+}
 
 export interface SetQuantityInput {
   branchId: number;
@@ -55,11 +72,19 @@ export interface BranchStockRepository {
   /** One cell, for the response after a write. */
   findView(branchId: number, serviceId: number): Promise<BranchStockView | null>;
 
-  /** Scoped movement history, newest first. */
+  /**
+   * Scoped movement history, newest first.
+   *
+   * `serviceId` stays a positional argument of its own on purpose: it is read
+   * outside the filter whitelist so a single item's history can be pinned even
+   * when the caller's query string also carries unrelated filters. `range` adds
+   * the day window and the reason filter without disturbing that.
+   */
   listMovements(
     params: PaginationParams,
     scope: Record<string, unknown>,
-    serviceId?: number
+    serviceId?: number,
+    range?: MovementRange
   ): Promise<StockMovementListResult>;
 
   /**

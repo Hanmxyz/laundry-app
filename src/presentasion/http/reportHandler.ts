@@ -5,10 +5,13 @@ import { Request, Response, NextFunction } from 'express';
 import ExcelJS from 'exceljs';
 import { shiftRecapRepository } from '../../data/db/shiftRecapRepository';
 import { stockItemReportRepository } from '../../data/db/stockItemReportRepository';
+import { stockMovementReportRepository } from '../../data/db/stockMovementReportRepository';
 import { shiftRecapReportRepository } from '../../data/db/shiftRecapReportRepository';
 import { GetShiftRecapUsecase } from '../../domain/reports/usecase';
 import { GetStockItemReportUsecase } from '../../domain/reports/stockItemReport';
 import { StockItemReport } from '../../domain/reports/stockItemReport';
+import { GetStockMovementReportUsecase } from '../../domain/reports/stockMovementReport';
+import { StockMovementReport } from '../../domain/reports/stockMovementReport';
 import { GetShiftRecapReportUsecase, ShiftRecapReport } from '../../domain/reports/shiftRecapReport';
 import { GetTransactionReportUsecase } from '../../domain/reports/transactionReport';
 import { transactionReportRepository } from '../../data/db/transactionReportRepository';
@@ -22,6 +25,7 @@ import { successResponse } from '../../utils/response';
 
 const recapUsecase = new GetShiftRecapUsecase(shiftRecapRepository);
 const stockItemUsecase = new GetStockItemReportUsecase(stockItemReportRepository);
+const stockMovementUsecase = new GetStockMovementReportUsecase(stockMovementReportRepository);
 const shiftRecapReportUsecase = new GetShiftRecapReportUsecase(shiftRecapReportRepository);
 const transactionReportUsecase = new GetTransactionReportUsecase(transactionReportRepository);
 const transactionDashboardUsecase = new GetTransactionDashboardUsecase(transactionDashboardRepository);
@@ -214,6 +218,147 @@ async function buildStockItemWorkbook(report: StockItemReport): Promise<Buffer> 
       cell.fill = HEADER_FILL;
     }
     totalRow.getCell(1).font = { bold: true };
+  }
+
+  // Auto-fit-ish widths so the sheet is readable without opening Excel.
+  sheet.columns.forEach((column) => {
+    let width = 10;
+    column.eachCell?.({ includeEmpty: false }, (cell) => {
+      width = Math.max(width, String(cell.value ?? '').length + 2);
+    });
+    column.width = Math.min(width, 28);
+  });
+
+  const arrayBuffer = await workbook.xlsx.writeBuffer();
+  return Buffer.from(arrayBuffer as ArrayBuffer);
+}
+
+// ────────────────────────────────────────────────────────────────────────────
+// Stock movement report / kartu stok (JSON twin + Excel export)
+// ────────────────────────────────────────────────────────────────────────────
+
+/**
+ * GET /api/reports/stock-movements?from=YYYY-MM-DD&to=YYYY-MM-DD
+ *
+ * One row per stock-tracked item: opening balance at 00:00 Jakarta on `from`,
+ * pieces in, pieces out, closing balance, the per-reason split, and the live
+ * counter for cross-check. Pieces only — this report has no rupiah figure.
+ *
+ * A BRANCH-scoped caller is pinned to its own branch. An ALL-scoped caller may
+ * pick one with X-Branch-Id, or read CONSOLIDATED: one row per (branch, item),
+ * each tagged with its branch, because quantities from two shelves are never
+ * added together.
+ */
+export const getStockMovementReport = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const from = String(req.query.from ?? '');
+    const to = String(req.query.to ?? '');
+    const report = await stockMovementUsecase.execute(from, to, writeScope(req));
+    return void successResponse(res, report);
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * GET /api/reports/stock-movements/excel?from=YYYY-MM-DD&to=YYYY-MM-DD
+ *
+ * Streams the .xlsx of the same report: merged title row, bold grey header,
+ * thin borders, frozen header, and the ten columns of the paper stock card
+ * (code, name, unit, opening, in, out, closing, counter, difference, rows).
+ * `Selisih` is `Akhir - Counter` and is left BLANK when the branch has never
+ * counted the item — a zero there would read as "counted, and it matched".
+ */
+export const getStockMovementReportExcel = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const from = String(req.query.from ?? '');
+    const to = String(req.query.to ?? '');
+    const report = await stockMovementUsecase.execute(from, to, writeScope(req));
+    const buffer = await buildStockMovementWorkbook(report);
+
+    const filename = `stock-movements-${sanitizeFilename(report.branchName)}-${from}_${to}.xlsx`;
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.end(buffer);
+  } catch (error) {
+    next(error);
+  }
+};
+
+/** Stock card column layout, in sheet order (1-based column = index + 1). */
+const MOVEMENT_COLUMNS = [
+  'Kode',
+  'Nama',
+  'Satuan',
+  'Awal',
+  'Masuk',
+  'Keluar',
+  'Akhir',
+  'Counter',
+  'Selisih',
+  'Gerakan',
+] as const;
+
+/** First numeric column of the stock card sheet (Awal). */
+const MOVEMENT_FIRST_NUMERIC = 4;
+
+async function buildStockMovementWorkbook(report: StockMovementReport): Promise<Buffer> {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('Stock Movements', {
+    views: [{ state: 'frozen', ySplit: 2 }],
+  });
+
+  const lastColumnIndex = MOVEMENT_COLUMNS.length;
+
+  // Row 1: merged title.
+  sheet.mergeCells(1, 1, 1, lastColumnIndex);
+  const titleCell = sheet.getCell(1, 1);
+  titleCell.value = `STOCK MOVEMENT REPORT - ${report.branchName} ${report.from} to ${report.to}`;
+  titleCell.font = { bold: true, size: 12 };
+  titleCell.alignment = { horizontal: 'center' };
+
+  // Row 2: header.
+  const header = sheet.getRow(2);
+  header.values = [...MOVEMENT_COLUMNS];
+  for (let column = 1; column <= lastColumnIndex; column += 1) {
+    const cell = header.getCell(column);
+    cell.font = { bold: true };
+    cell.fill = HEADER_FILL;
+    cell.border = THIN_BORDER;
+    cell.alignment = { horizontal: 'center' };
+  }
+
+  for (const item of report.items) {
+    // Pieces are integers, so the diff is only meaningful where a counter
+    // exists; otherwise the cell stays empty rather than claiming 0.
+    const difference = item.counterQuantity === null ? null : item.closing - item.counterQuantity;
+
+    const sheetRow = sheet.addRow([
+      item.code,
+      item.name,
+      item.unitType,
+      item.opening,
+      item.in,
+      item.out,
+      item.closing,
+      item.counterQuantity,
+      difference,
+      item.movements,
+    ]);
+
+    for (let column = 1; column <= lastColumnIndex; column += 1) {
+      const cell = sheetRow.getCell(column);
+      cell.border = THIN_BORDER;
+      if (column >= MOVEMENT_FIRST_NUMERIC) cell.numFmt = '#,##0';
+    }
   }
 
   // Auto-fit-ish widths so the sheet is readable without opening Excel.

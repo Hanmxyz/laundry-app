@@ -214,6 +214,24 @@ function screen(url, method, request, response, opts) {
   const recap = await api('GET', '/api/reports/shift-recap', { token, branchId: branch.id });
   const closures = await api('GET', '/api/shift-closures', { token, branchId: branch.id });
   const stockItems = await api('GET', '/api/reports/stock-items', { token, branchId: branch.id });
+  // The stock history screens need a range that actually MOVED. A fixed calendar
+  // window can be empty on a seeded database, and an empty `items: []` would hide
+  // the whole row shape from the contract. So the sample day is the day of the
+  // newest movement in the first branch that has one.
+  let movementBranch = branch;
+  let movementSample = { status: 404, json: { data: [] } };
+  for (const b of branches.json.data || []) {
+    const m = await api('GET', '/api/branch-stocks/movements?limit=1', { token, branchId: b.id });
+    if (m.json?.data?.length) { movementSample = m; movementBranch = b; break; }
+  }
+  const movementDay = String(movementSample.json?.data?.[0]?.createdAt || '2026-12-01').slice(0, 10);
+  const movementRange = { from: movementDay, to: movementDay };
+  const stockMovementReport = await api(
+    'GET',
+    `/api/reports/stock-movements?from=${movementRange.from}&to=${movementRange.to}`,
+    { token, branchId: movementBranch.id },
+  );
+  console.log('movement branch:', movementBranch?.id, (stockMovementReport.json?.data?.items || []).length, 'card(s) on', movementDay);
   // The per-nota report needs a range that actually HAS notas, so it is captured
   // against `orderBranch` (the first branch that returned orders) rather than the
   // central branch, which is empty.
@@ -859,6 +877,74 @@ function screen(url, method, request, response, opts) {
         method: 'GET',
         request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } },
         notes: 'Same computation as laporanStokItem but streams an .xlsx (Content-Disposition attachment). Paper-ledger layout: per (date, shift, staff) row each stock item (Sabun/Downy/Kresek, tracksStock services) gets Stok/Jual/Sisa/BB/Qris/Cash/Jumlah columns, TOTAL per shift row, grand JUMLAH row. Money columns formatted #,##0.',
+      },
+
+      // ---- stock history (kartu stok) ----
+      // One row per (branch, service) for the requested window. `opening` comes
+      // from the ledger, not from the shelf counter, so the four numbers always
+      // reconcile: closing === opening + in - out.
+      laporanStok: {
+        ...screen(
+          `/api/reports/stock-movements?from=${movementRange.from}&to=${movementRange.to}`,
+          'GET',
+          { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': movementBranch.id } },
+          stockMovementReport.json,
+          // `byType` sits at depth 4, its `{in,out,count}` at depth 5. A shallower
+          // walk would collapse the breakdown to "..." and hide it from the client.
+          { listLimit: 2, maxDepth: 5 },
+        ),
+        notes:
+          'Kartu stok: ONE row per stock-tracked service for the window, quantities are PIECES (integers), ' +
+          'never money strings. `opening` is the sum of every ledger delta strictly BEFORE `from` (Asia/Jakarta ' +
+          'midnight), `in` is the positive sum inside the window, `out` the absolute value of the negative sum, ' +
+          'and `closing = opening + in - out` — the client can assert that identity on every row. `byType` splits ' +
+          '`in`/`out`/`count` per movement reason (SALE, PURCHASE, PURCHASE_VOID, ADJUSTMENT, ...); one reason can ' +
+          'appear on BOTH sides because ADJUSTMENT is used for a correction up and a correction down. ' +
+          '`counterQuantity` is the live shelf number and is a SEPARATE fact from `closing`; `counterMismatch` is ' +
+          'only computed when `to` reaches today (a past window has no live counter to compare against) and is the ' +
+          'audit signal when the two disagree. A service that was deactivated but still moved inside the window ' +
+          'stays on the report with `isActive: false` — a history report must not hide a discontinued item. ' +
+          'Rows are ordered by service code.',
+      },
+
+      laporanStok_all: {
+        url: BASE + `/api/reports/stock-movements?from=${movementRange.from}&to=${movementRange.to}`,
+        method: 'GET',
+        request: { header: { Authorization: 'Bearer <token>' } },
+        notes:
+          'CONSOLIDATED (owner only, ALL scope): omit X-Branch-Id -> one row per (branch, service) and every row ' +
+          'carries branchId/branchName. Quantities are NEVER summed across branches: two shelves holding 10 each ' +
+          'are two rows, not one row of 20, because a summed number exists on no shelf. `data.branchId` is null ' +
+          'and `data.branchName` reads "ALL BRANCHES". Branch-scoped callers are always pinned to their own ' +
+          'branch. Range guards: both dates are required (YYYY-MM-DD), `from` may not be after `to`, and the ' +
+          'window may not exceed 366 days — all three are 400.',
+      },
+
+      laporanStok_excel: {
+        url: BASE + `/api/reports/stock-movements/excel?from=${movementRange.from}&to=${movementRange.to}`,
+        method: 'GET',
+        request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': movementBranch.id } },
+        notes:
+          'Same computation as laporanStok but streams an .xlsx (Content-Disposition attachment, filename ' +
+          'stock-movements-<branch>-<from>_<to>.xlsx). Columns: Kode | Nama | Satuan | Awal | Masuk | Keluar | ' +
+          'Akhir | Counter | Selisih | Gerakan, plus a JUMLAH row. In consolidated mode a Branch column is added.',
+      },
+
+      riwayatStok: {
+        ...screen(
+          `/api/branch-stocks/movements?from=${movementRange.from}&to=${movementRange.to}`,
+          'GET',
+          { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': movementBranch.id } },
+          movementSample.json,
+          { listLimit: 3, maxDepth: 4 },
+        ),
+        notes:
+          'The drill-down behind ONE row of laporanStok: the raw ledger lines, newest first. `quantity` is a ' +
+          'SIGNED delta — positive raised the shelf, negative lowered it — so the client shows it with an explicit ' +
+          'sign instead of an absolute number. Filters: `from`/`to` (Asia/Jakarta day boundaries, both optional), ' +
+          '`type` (a StockMovementType; an unknown value is a 400 naming the allowed ones), `serviceId`, plus the ' +
+          'usual `page`/`limit`. `createdByName` is null when the movement has no user behind it (a system ' +
+          'adjustment), so render it as "-" rather than an empty cell.',
       },
 
       // ---- stock & coins ----

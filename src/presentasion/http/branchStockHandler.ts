@@ -91,7 +91,9 @@ export const setBranchStock = async (
 /**
  * GET /api/branch-stocks/movements
  *
- * Append-only history, newest first. `?serviceId=` narrows to one service.
+ * Append-only history, newest first. `?serviceId=` narrows to one service;
+ * `?from=`/`?to=` bound the window as Jakarta days; `?type=` keeps a single
+ * reason (PURCHASE, SALE, ADJUSTMENT, ...).
  *
  * IMPORTANT: this route is registered BEFORE the parameterised `/:serviceId`
  * route in the router, otherwise Express would match "movements" as a service id
@@ -103,7 +105,11 @@ export const listStockMovements = async (
   next: NextFunction
 ): Promise<void> => {
   try {
-    const params = parsePagination(req.query as PaginationQuery, ['note'], 'id', 'desc');
+    // `type` is whitelisted as a filter so it is recognised as a legitimate
+    // query key, but its value is still read explicitly below and validated
+    // against the enum — a whitelist pass-through would let an unknown reason
+    // become an empty page instead of a 400.
+    const params = parsePagination(req.query as PaginationQuery, ['note'], 'id', 'desc', ['type']);
 
     // Read the service filter explicitly: `serviceId` is NOT in the filter
     // whitelist because the repository maps it onto the same column it uses for
@@ -117,7 +123,12 @@ export const listStockMovements = async (
     const { items, total } = await listStockMovementsUsecase.execute(
       params,
       req.baseWhere ?? {},
-      serviceId
+      serviceId,
+      {
+        type: typeof req.query.type === 'string' ? req.query.type : undefined,
+        from: typeof req.query.from === 'string' ? req.query.from : undefined,
+        to: typeof req.query.to === 'string' ? req.query.to : undefined,
+      }
     );
 
     return void paginatedResponse(res, items, getPaginationMeta(params, total));
