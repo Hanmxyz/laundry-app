@@ -780,4 +780,110 @@ describe('shift-template CRUD', () => {
 
     expect(empty.status).toBe(400);
   }, 30_000);
+
+  it('flips isActive only through PATCH /status, and filters the list by it', async () => {
+    const token = await loginToken(email('kasirb'));
+
+    // Self-contained: branch B's windows from the test above are not relied on,
+    // so this test also passes when run alone.
+    await prisma.shiftTemplate.deleteMany({ where: { branchId: fx.branchB } });
+
+    const mkTemplate = async (name: string, startTime: string, endTime: string) => {
+      const res = await request(app)
+        .post('/api/shift-templates')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ name, startTime, endTime });
+
+      expect(res.status).toBe(201);
+      return res.body.data as Record<string, any>;
+    };
+
+    const malam = await mkTemplate('Shift Malam', '22:00', '06:00');
+    const pagi = await mkTemplate('Shift Pagi', '06:00', '22:00');
+
+    // PUT is content-only: the schema is strict, so isActive is REFUSED rather
+    // than silently dropped. A client that sends it gets a 400 naming the key.
+    const viaPut = await request(app)
+      .put(`/api/shift-templates/${malam.id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ name: 'Shift Malam', isActive: false });
+
+    expect(viaPut.status).toBe(400);
+    expect(String(viaPut.body.error.message)).toContain('isActive');
+
+    // Nothing moved: the refused PUT must not have written anything.
+    const untouched = await request(app)
+      .get(`/api/shift-templates/${malam.id}`)
+      .set('Authorization', `Bearer ${token}`);
+
+    expect(untouched.body.data.isActive).toBe(true);
+    expect(untouched.body.data.name).toBe('Shift Malam');
+
+    // The only activation path.
+    const retired = await request(app)
+      .patch(`/api/shift-templates/${malam.id}/status`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ isActive: false });
+
+    expect(retired.status).toBe(200);
+    expect(retired.body.data.isActive).toBe(false);
+
+    // The list is status-agnostic by default: both rows come back.
+    const all = await request(app)
+      .get('/api/shift-templates')
+      .set('Authorization', `Bearer ${token}`);
+
+    expect(all.body.data.map((row: Record<string, any>) => row.name).sort()).toEqual([
+      'Shift Malam',
+      'Shift Pagi',
+    ]);
+
+    // ?isActive is an exact-match filter on a BOOLEAN column, so the string from
+    // the query has to be coerced; a raw "false" used to reach Prisma and 400.
+    const onlyRetired = await request(app)
+      .get('/api/shift-templates?isActive=false')
+      .set('Authorization', `Bearer ${token}`);
+
+    expect(onlyRetired.status).toBe(200);
+    expect(onlyRetired.body.data.map((row: Record<string, any>) => row.id)).toEqual([malam.id]);
+
+    const onlyActive = await request(app)
+      .get('/api/shift-templates?isActive=true')
+      .set('Authorization', `Bearer ${token}`);
+
+    expect(onlyActive.status).toBe(200);
+    expect(onlyActive.body.data.map((row: Record<string, any>) => row.id)).toEqual([pagi.id]);
+
+    // An unrecognised spelling widens NOTHING — it is dropped, not passed to
+    // Prisma as a truthy string.
+    const bogus = await request(app)
+      .get('/api/shift-templates?isActive=bogus')
+      .set('Authorization', `Bearer ${token}`);
+
+    expect(bogus.status).toBe(200);
+    expect(bogus.body.data).toHaveLength(2);
+
+    // The query string is not a tenant selector: ?branchId= must not reach
+    // another branch's windows.
+    const crossBranch = await request(app)
+      .get(`/api/shift-templates?branchId=${fx.branchA}`)
+      .set('Authorization', `Bearer ${token}`);
+
+    expect(crossBranch.status).toBe(200);
+    for (const row of crossBranch.body.data as Array<Record<string, any>>) {
+      expect(row.branchId).toBe(fx.branchB);
+    }
+
+    // Malam is INACTIVE now but still occupies 22:00-06:00: the overlap guard
+    // reads every template of the branch, not just the live ones. A replacement
+    // with the same hours is a conflict, and the only way out is to EDIT the
+    // retired window away.
+    const replacement = await request(app)
+      .post('/api/shift-templates')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ name: 'Shift Malam Baru', startTime: '23:00', endTime: '05:00' });
+
+    expect(replacement.status).toBe(409);
+    expect(String(replacement.body.error.message)).toMatch(/overlap/i);
+  }, 60_000);
 });

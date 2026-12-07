@@ -811,14 +811,134 @@
       },
       "response": {
         "success": true,
-        "data": [],
+        "data": [
+          {
+            "id": 1,
+            "branchId": 1,
+            "name": "Shift Fixture",
+            "startTime": "03:00",
+            "endTime": "03:45",
+            "isActive": false,
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-01T00:00:00.000Z"
+          }
+        ],
         "meta": {
           "page": 1,
           "limit": 10,
-          "total": 0,
-          "totalPages": 0
+          "total": 1,
+          "totalPages": 1
         }
-      }
+      },
+      "notes": "Branch-scoped list, every row active or not — the sample row here is isActive:false on purpose: `isActive` is returned, never filtered out server-side, so a screen that only wants live windows filters on the client; filters: ?isActive=true|false|1|0 (exact match, coerced to a boolean — any other spelling is ignored, not a 400), ?search= (name, case-insensitive), ?page=&limit= (limit max 100), ?sort=&sortDir=asc|desc (sort fields: id, name, startTime, endTime, isActive, createdAt; default startTime asc); the query string is NOT a tenant selector: ?branchId= is ignored, the branch comes from the session or X-Branch-Id; A shift window is [startTime, endTime) in Jakarta wall-clock time; two templates of one branch may not overlap, and that guard counts INACTIVE rows too — deactivating a window does not free the hours, so retire it only when the window is gone for good; isActive=false is NOT a soft delete of history: orders already stamped with that shiftId keep it, and the reports still resolve the template name; Write surface: POST /api/shift-templates (create), PUT /api/shift-templates/:id (content only), PATCH /api/shift-templates/:id/status (the ONLY way to flip isActive). There is no DELETE route in this family"
+    },
+    "shiftTemplate_create": {
+      "url": "http://localhost:3100/api/shift-templates",
+      "method": "POST",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        },
+        "body": {
+          "name": "Shift Fixture",
+          "startTime": "03:00",
+          "endTime": "03:30"
+        }
+      },
+      "response": {
+        "success": true,
+        "message": "Shift template created",
+        "data": {
+          "id": 1,
+          "branchId": 1,
+          "name": "Shift Fixture",
+          "startTime": "03:00",
+          "endTime": "03:30",
+          "isActive": true,
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-01-01T00:00:00.000Z"
+        }
+      },
+      "notes": "branchId comes from the session (X-Branch-Id); sending it in the body is a 400 — a shift belongs to exactly one branch and is never created cross-branch; startTime/endTime are \"HH:MM\" strings, stored as minutes-of-day — NOT instants, so a client must never send a full ISO timestamp; a new template is born isActive:true — there is no isActive field on create; 409 when the name is taken in the branch, and 409 when the window overlaps any other template of the branch (message names the colliding shift); startTime == endTime is a 409: a window must cover at least one minute"
+    },
+    "shiftTemplate_update": {
+      "url": "http://localhost:3100/api/shift-templates/:id",
+      "method": "PUT",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        },
+        "body": {
+          "endTime": "03:45"
+        }
+      },
+      "response": {
+        "success": true,
+        "message": "Shift template updated",
+        "data": {
+          "id": 1,
+          "branchId": 1,
+          "name": "Shift Fixture",
+          "startTime": "03:00",
+          "endTime": "03:45",
+          "isActive": true,
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-01-01T00:00:00.000Z"
+        }
+      },
+      "notes": "CONTENT ONLY: name, startTime, endTime — at least one is required, and an empty body is a 400; isActive is NOT accepted here. The schema is strict, so sending it is a 400 \"Unrecognized key\" — see shiftTemplate_update_rejects_status; the overlap guard excludes the row being edited and re-checks the new window against the branch; a template of another branch is a 404, never a 403"
+    },
+    "shiftTemplate_update_rejects_status": {
+      "url": "http://localhost:3100/api/shift-templates/:id",
+      "method": "PUT",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        },
+        "body": {
+          "name": "Shift Fixture",
+          "isActive": false
+        }
+      },
+      "response": {
+        "success": false,
+        "error": {
+          "code": "VALIDATION_ERROR",
+          "message": "field: Unrecognized key: \"isActive\""
+        }
+      },
+      "notes": "This is the trap: isActive looks like an updateable field and is refused with 400 VALIDATION_ERROR (\"field: Unrecognized key: \\\"isActive\\\"\"). Toggling a shift is PATCH /api/shift-templates/:id/status, not this route."
+    },
+    "shiftTemplate_status": {
+      "url": "http://localhost:3100/api/shift-templates/:id/status",
+      "method": "PATCH",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        },
+        "body": {
+          "isActive": false
+        }
+      },
+      "response": {
+        "success": true,
+        "message": "Shift template is now INACTIVE",
+        "data": {
+          "id": 1,
+          "branchId": 1,
+          "name": "Shift Fixture",
+          "startTime": "03:00",
+          "endTime": "03:45",
+          "isActive": false,
+          "createdAt": "2026-01-01T00:00:00.000Z",
+          "updatedAt": "2026-01-01T00:00:00.000Z"
+        }
+      },
+      "notes": "body { isActive: boolean } — the ONLY activation path for a shift template; isActive=false stops the template from being resolved for NEW work: order create and payment stamping both look up the ACTIVE template whose [startTime, endTime) contains the current Jakarta time, so a branch whose every window is retired answers 409 \"No shift covers the current time\" on POST /api/orders and on POST /api/orders/:id/payments; deactivating does NOT free the hours: the overlap guard still counts the retired window, so a replacement with the same hours is a 409 until the retired one is edited away; it is not a delete: orders already stamped with this shiftId keep it, GET /api/shift-templates still returns the row with isActive:false, the auto-close route still resolves it (its lookup is by branch, not by status), and the shift recap/dashboard keep naming it; reactivating restores resolution immediately — no re-creation, no new id"
     },
     "createNota": {
       "url": "http://localhost:3100/api/orders",

@@ -47,8 +47,27 @@ export const listShiftTemplates = async (
 ): Promise<void> => {
   try {
     // `branchId` is intentionally NOT a filter: it is the tenant selector and
-    // comes from `resolveScope`, never from the query string.
-    const params = parsePagination(req.query as PaginationQuery, ['name'], 'startTime', 'asc');
+    // comes from `resolveScope`, never from the query string. The whitelist
+    // enforces that — without it every non-reserved query param became an
+    // exact-match filter, so `?branchId=` overrode the injected scope and
+    // `?isActive=false` handed Prisma the STRING "false" for a boolean column
+    // (a 400 from Prisma, not a filtered list).
+    const params = parsePagination(
+      req.query as PaginationQuery,
+      ['name'],
+      'startTime',
+      'asc',
+      ['isActive']
+    );
+
+    // Prisma needs a real boolean. Coerce the two accepted spellings and DROP
+    // anything else, so a typo widens nothing instead of erroring.
+    if (params.filters?.isActive !== undefined) {
+      const raw = String(params.filters.isActive).toLowerCase();
+      if (raw === 'true' || raw === '1') params.filters.isActive = true;
+      else if (raw === 'false' || raw === '0') params.filters.isActive = false;
+      else delete params.filters.isActive;
+    }
 
     const { items, total } = await listUsecase.execute(params, req.baseWhere ?? {});
     return void paginatedResponse(res, items, getPaginationMeta(params, total));

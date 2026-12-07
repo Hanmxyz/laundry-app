@@ -526,4 +526,44 @@ describe('docs/apicontractMobile.json', () => {
     expect(widened.notes).toContain('ONLY retired');
     expect(widened.notes).toContain('still wins');
   });
+
+  it('documents the shift-template write surface, including the isActive refusal', () => {
+    const api = contract as Record<string, any>;
+
+    // The list sample must be a RETIRED row: the central branch has no windows
+    // of its own, and a row that came back isActive:true would not show that
+    // the list is status-agnostic.
+    const list = api.shiftTemplates;
+    expect(list.method).toBe('GET');
+    expect(list.response.data[0].isActive).toBe(false);
+    expect(list.notes).toContain('?branchId=');
+
+    // Create: born active, times are HH:MM on the wire.
+    const create = api.shiftTemplate_create;
+    expect(create.method).toBe('POST');
+    expect(create.response.data.isActive).toBe(true);
+    expect(create.request.body.startTime).toMatch(/^\d{2}:\d{2}$/);
+
+    // Update: content only — the window moved, the status did not.
+    const update = api.shiftTemplate_update;
+    expect(update.method).toBe('PUT');
+    expect(update.response.data.isActive).toBe(true);
+
+    // The refusal a client hits when it treats isActive as an updateable field.
+    // Asserted on the REPLAYED body, because the whole point is that the message
+    // comes from the server, not from the note.
+    const refused = api.shiftTemplate_update_rejects_status;
+    expect(refused.method).toBe('PUT');
+    expect(refused.response.success).toBe(false);
+    expect(refused.response.error.code).toBe('VALIDATION_ERROR');
+    expect(refused.response.error.message).toContain('isActive');
+
+    // The only activation path, and the effect that matters to the client.
+    const status = api.shiftTemplate_status;
+    expect(status.method).toBe('PATCH');
+    expect(status.url).toContain('/status');
+    expect(status.response.data.isActive).toBe(false);
+    expect(status.notes).toContain('No shift covers the current time');
+    expect(status.notes).toContain('does NOT free the hours');
+  });
 });

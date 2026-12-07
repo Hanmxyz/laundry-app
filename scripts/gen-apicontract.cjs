@@ -206,7 +206,60 @@ function screen(url, method, request, response, opts) {
   const prices = await api('GET', '/api/services/prices', { token, branchId: branch.id });
   const promos = await api('GET', '/api/promos', { token, branchId: branch.id });
   const loyaltySettings = await api('GET', '/api/loyalty-settings', { token });
+  // ---- shift template write surface ----
+  // This family has NO delete route (the only activation path is PATCH status),
+  // so a fixture cannot be cleaned up through the API the way the employee
+  // fixtures are. Drop it straight from the DB before AND after the replay:
+  // a leftover row would block the next run's create, because two windows in
+  // one branch may not overlap — and it would also leak into the list sample
+  // below, so the drop comes first.
+  const SHIFT_FIXTURE = 'Shift Fixture';
+  const shiftFixtureWindow = { startTime: '03:00', endTime: '03:30' };
+  const dropShiftFixture = async () => {
+    const { prisma } = require('../dist/config/database');
+    await prisma.shiftTemplate.deleteMany({ where: { branchId: branch.id, name: SHIFT_FIXTURE } });
+  };
+  await dropShiftFixture();
+
+  const shiftCreate = await api('POST', '/api/shift-templates', {
+    token,
+    branchId: branch.id,
+    body: { name: SHIFT_FIXTURE, ...shiftFixtureWindow },
+  });
+  const shiftFixtureId = shiftCreate.json?.data?.id;
+  if (!shiftFixtureId) {
+    console.error('SHIFT FIXTURE CREATE FAILED:', JSON.stringify(shiftCreate).slice(0, 300));
+    process.exit(1);
+  }
+
+  // Content-only update: PUT moves the window. `isActive` is NOT accepted here.
+  const shiftUpdate = await api('PUT', `/api/shift-templates/${shiftFixtureId}`, {
+    token,
+    branchId: branch.id,
+    body: { endTime: '03:45' },
+  });
+
+  // The refusal a client hits when it sends isActive to PUT. Replayed, not
+  // typed out: the exact zod message is what the Android form has to surface.
+  const shiftPutRejectsStatus = await api('PUT', `/api/shift-templates/${shiftFixtureId}`, {
+    token,
+    branchId: branch.id,
+    body: { name: SHIFT_FIXTURE, isActive: false },
+  });
+
+  // The ONLY activation path.
+  const shiftStatus = await api('PATCH', `/api/shift-templates/${shiftFixtureId}/status`, {
+    token,
+    branchId: branch.id,
+    body: { isActive: false },
+  });
+
+  // Sampled AFTER the fixture is retired, and that is the point: the central
+  // branch starts with no windows at all, so a pre-fixture list would document
+  // an empty array and no row shape. A retired row in the sample also proves
+  // the list does not filter on status.
   const shiftTemplates = await api('GET', '/api/shift-templates', { token, branchId: branch.id });
+
   const stocks = await api('GET', '/api/branch-stocks', { token, branchId: branch.id });
   const stockMovements = await api('GET', '/api/branch-stocks/movements', { token, branchId: branch.id });
   const coinBalance = await api('GET', '/api/coin-movements/balance', { token, branchId: branch.id });
@@ -711,7 +764,66 @@ function screen(url, method, request, response, opts) {
       promos: screen('/api/promos', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, promos.json),
 
       // ---- shifts ----
-      shiftTemplates: screen('/api/shift-templates', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, shiftTemplates.json),
+      shiftTemplates: {
+        ...screen('/api/shift-templates', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, shiftTemplates.json),
+        notes: [
+          'Branch-scoped list, every row active or not — the sample row here is isActive:false on purpose: `isActive` is returned, never filtered out server-side, so a screen that only wants live windows filters on the client',
+          'filters: ?isActive=true|false|1|0 (exact match, coerced to a boolean — any other spelling is ignored, not a 400), ?search= (name, case-insensitive), ?page=&limit= (limit max 100), ?sort=&sortDir=asc|desc (sort fields: id, name, startTime, endTime, isActive, createdAt; default startTime asc)',
+          'the query string is NOT a tenant selector: ?branchId= is ignored, the branch comes from the session or X-Branch-Id',
+          'A shift window is [startTime, endTime) in Jakarta wall-clock time; two templates of one branch may not overlap, and that guard counts INACTIVE rows too — deactivating a window does not free the hours, so retire it only when the window is gone for good',
+          'isActive=false is NOT a soft delete of history: orders already stamped with that shiftId keep it, and the reports still resolve the template name',
+          'Write surface: POST /api/shift-templates (create), PUT /api/shift-templates/:id (content only), PATCH /api/shift-templates/:id/status (the ONLY way to flip isActive). There is no DELETE route in this family',
+        ].join('; '),
+      },
+
+      shiftTemplate_create: {
+        ...screen('/api/shift-templates', 'POST', {
+          header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
+          body: { name: 'Shift Fixture', startTime: '03:00', endTime: '03:30' },
+        }, shiftCreate.json),
+        notes: [
+          'branchId comes from the session (X-Branch-Id); sending it in the body is a 400 — a shift belongs to exactly one branch and is never created cross-branch',
+          'startTime/endTime are "HH:MM" strings, stored as minutes-of-day — NOT instants, so a client must never send a full ISO timestamp',
+          'a new template is born isActive:true — there is no isActive field on create',
+          '409 when the name is taken in the branch, and 409 when the window overlaps any other template of the branch (message names the colliding shift)',
+          'startTime == endTime is a 409: a window must cover at least one minute',
+        ].join('; '),
+      },
+
+      shiftTemplate_update: {
+        ...screen('/api/shift-templates/:id', 'PUT', {
+          header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
+          body: { endTime: '03:45' },
+        }, shiftUpdate.json),
+        notes: [
+          'CONTENT ONLY: name, startTime, endTime — at least one is required, and an empty body is a 400',
+          'isActive is NOT accepted here. The schema is strict, so sending it is a 400 "Unrecognized key" — see shiftTemplate_update_rejects_status',
+          'the overlap guard excludes the row being edited and re-checks the new window against the branch',
+          'a template of another branch is a 404, never a 403',
+        ].join('; '),
+      },
+
+      shiftTemplate_update_rejects_status: {
+        ...screen('/api/shift-templates/:id', 'PUT', {
+          header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
+          body: { name: 'Shift Fixture', isActive: false },
+        }, shiftPutRejectsStatus.json),
+        notes: 'This is the trap: isActive looks like an updateable field and is refused with 400 VALIDATION_ERROR ("field: Unrecognized key: \\"isActive\\""). Toggling a shift is PATCH /api/shift-templates/:id/status, not this route.',
+      },
+
+      shiftTemplate_status: {
+        ...screen('/api/shift-templates/:id/status', 'PATCH', {
+          header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
+          body: { isActive: false },
+        }, shiftStatus.json),
+        notes: [
+          'body { isActive: boolean } — the ONLY activation path for a shift template',
+          'isActive=false stops the template from being resolved for NEW work: order create and payment stamping both look up the ACTIVE template whose [startTime, endTime) contains the current Jakarta time, so a branch whose every window is retired answers 409 "No shift covers the current time" on POST /api/orders and on POST /api/orders/:id/payments',
+          'deactivating does NOT free the hours: the overlap guard still counts the retired window, so a replacement with the same hours is a 409 until the retired one is edited away',
+          'it is not a delete: orders already stamped with this shiftId keep it, GET /api/shift-templates still returns the row with isActive:false, the auto-close route still resolves it (its lookup is by branch, not by status), and the shift recap/dashboard keep naming it',
+          'reactivating restores resolution immediately — no re-creation, no new id',
+        ].join('; '),
+      },
 
       // ---- orders (nota) ----
       createNota: {
@@ -1094,4 +1206,10 @@ function screen(url, method, request, response, opts) {
   const out = path.join(__dirname, '..', 'docs', 'apicontractMobile.json');
   fs.writeFileSync(out, JSON.stringify(contract, null, 2));
   console.log('written:', out, fs.statSync(out).size, 'bytes');
+
+  // The shift fixture cannot be left behind — its window would block the next
+  // run's create — and the DB handle opened to drop it keeps the event loop
+  // alive, so the process has to close it explicitly or the run hangs.
+  await dropShiftFixture();
+  await require('../dist/config/database').prisma.$disconnect();
 })().catch((e) => { console.error(e); process.exit(1); });
