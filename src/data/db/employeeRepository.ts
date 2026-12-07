@@ -168,15 +168,23 @@ export class PrismaEmployeeRepository implements EmployeeRepository {
     const scopeWhere: Record<string, unknown> = {};
     if (typeof scope.branchId === 'number') scopeWhere.branchId = scope.branchId;
 
-    // Default list = ACTIVE only; `?status=INACTIVE` reopens retired rows. The
-    // value is re-validated so a typo cannot reach the enum column as a 500.
-    const where = buildWhereFilter(scoped, { ...scopeWhere, status: 'ACTIVE' });
-
+    // ── STATUS ──────────────────────────────────────────────────────────────
+    // NO status constraint by default: the branch list is the roster, and a
+    // person retired by a status flip is still staff — the row was never deleted
+    // (DELETE refuses once the linked login has history), so hiding it here is
+    // how a branch silently loses people it still employs on paper.
+    //
+    // `?status=` NARROWS to exactly one value, re-validated first so a typo
+    // cannot reach the enum column as a 500. There is no "hide inactive" flag:
+    // a client that wants the active subset asks for ?status=ACTIVE.
+    // ────────────────────────────────────────────────────────────────────────
     const requestedStatus = String(scoped.filters?.status ?? '').toUpperCase();
+
+    const where = buildWhereFilter(scoped, scopeWhere);
+    delete (where as Record<string, unknown>).status;
+
     if (FILTERABLE_STATUSES.has(requestedStatus)) {
       where.status = requestedStatus;
-    } else if ('status' in where) {
-      where.status = 'ACTIVE';
     }
 
     const [items, total] = await Promise.all([

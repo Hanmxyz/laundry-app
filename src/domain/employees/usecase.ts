@@ -104,6 +104,10 @@ function assertJoinedAtWindow(joinedAt: Date | null | undefined): void {
 export class ListEmployeesUsecase {
   constructor(private readonly repository: EmployeeRepository) {}
 
+  /**
+   * Every status comes back; `?status=` narrows it. A retired employee is a
+   * status flip, not a delete, so the branch roster has to keep showing them.
+   */
   async execute(params: PaginationParams, scope: Record<string, unknown>): Promise<EmployeeListResult> {
     return this.repository.findScoped(params, scope);
   }

@@ -427,3 +427,103 @@ describe('DELETE /api/employees/:id', () => {
     expect(await prisma.employee.count({ where: { id: foreign.id } })).toBe(1);
   }, 30_000);
 });
+
+// ────────────────────────────────────────────────────────────────────────────
+// 5. Listing a retired employee
+//
+// A status flip is the NORMAL way a person leaves: DELETE refuses once the login
+// has history, so the row stays forever and only loses ACTIVE. The branch list
+// therefore returns BOTH statuses — hiding INACTIVE rows would drop staff who
+// were never removed from anything.
+// ────────────────────────────────────────────────────────────────────────────
+describe('GET /api/employees status visibility', () => {
+  it('returns active and retired employees in the same branch list', async () => {
+    const token = await adminToken();
+
+    const created = await request(app)
+      .post('/api/employees')
+      .set('Authorization', `Bearer ${token}`)
+      .set('X-Branch-Id', String(fx.branchA))
+      .send({ code: empCode('ROSTER'), name: 'Siti Roster', phone: phone() });
+
+    expect(created.status).toBe(201);
+    const kept = created.body.data.id as number;
+
+    const live = await request(app)
+      .post('/api/employees')
+      .set('Authorization', `Bearer ${token}`)
+      .set('X-Branch-Id', String(fx.branchA))
+      .send({ code: empCode('ROSTER2'), name: 'Siti Roster Aktif', phone: phone() });
+
+    expect(live.status).toBe(201);
+    const active = live.body.data.id as number;
+
+    const retired = await request(app)
+      .patch(`/api/employees/${kept}/status`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('X-Branch-Id', String(fx.branchA))
+      .send({ status: 'INACTIVE' });
+
+    expect(retired.status).toBe(200);
+    expect(retired.body.data.status).toBe('INACTIVE');
+
+    const list = (qs: string) =>
+      request(app)
+        .get(`/api/employees?limit=100${qs}`)
+        .set('Authorization', `Bearer ${token}`)
+        .set('X-Branch-Id', String(fx.branchA));
+
+    // Default: BOTH statuses. The retired row is never deleted — it only loses
+    // ACTIVE — so a list that filtered it out would silently drop a person the
+    // branch still employs on paper.
+    const byDefault = await list('');
+    const defaultIds = (byDefault.body.data as Array<Record<string, any>>).map((r) => r.id);
+    expect(byDefault.status).toBe(200);
+    expect(defaultIds).toContain(active);
+    expect(defaultIds).toContain(kept);
+    expect(await prisma.employee.count({ where: { id: kept } })).toBe(1);
+
+    // The retired row comes back carrying its real status, which is what the
+    // client renders the badge from.
+    const retiredRow = (byDefault.body.data as Array<Record<string, any>>).find(
+      (r) => r.id === kept
+    );
+    expect(retiredRow?.status).toBe('INACTIVE');
+
+    // ?status= still NARROWS to exactly one value, for a picker that must not
+    // offer a retired employee.
+    const onlyRetired = await list('&status=INACTIVE');
+    const retiredIds = (onlyRetired.body.data as Array<Record<string, any>>).map((r) => r.id);
+    expect(retiredIds).toContain(kept);
+    expect(retiredIds).not.toContain(active);
+
+    const onlyActive = await list('&status=ACTIVE');
+    const activeIds = (onlyActive.body.data as Array<Record<string, any>>).map((r) => r.id);
+    expect(activeIds).toContain(active);
+    expect(activeIds).not.toContain(kept);
+
+    // A status value outside the enum is ignored, not an error: the list comes
+    // back unfiltered rather than 500-ing on the enum column.
+    const bogus = await list('&status=FIRED');
+    expect(bogus.status).toBe(200);
+    const bogusIds = (bogus.body.data as Array<Record<string, any>>).map((r) => r.id);
+    expect(bogusIds).toContain(kept);
+    expect(bogusIds).toContain(active);
+
+    // The legacy widener is a no-op now — it is not a documented filter, so it
+    // must not resurrect the old "ACTIVE only unless widened" behaviour.
+    const legacy = await list('&includeInactive=false');
+    const legacyIds = (legacy.body.data as Array<Record<string, any>>).map((r) => r.id);
+    expect(legacyIds).toContain(kept);
+
+    // Detail by id never applied the status filter, and still does not: a retired
+    // employee's own screen has to open.
+    const detail = await request(app)
+      .get(`/api/employees/${kept}`)
+      .set('Authorization', `Bearer ${token}`)
+      .set('X-Branch-Id', String(fx.branchA));
+
+    expect(detail.status).toBe(200);
+    expect(detail.body.data.status).toBe('INACTIVE');
+  }, 60_000);
+});

@@ -173,7 +173,7 @@
             "address": null,
             "position": "Helper",
             "joinedAt": null,
-            "status": "ACTIVE",
+            "status": "INACTIVE",
             "createdAt": "2026-01-01T00:00:00.000Z",
             "updatedAt": "2026-01-01T00:00:00.000Z",
             "hasAccount": false,
@@ -201,12 +201,55 @@
         ],
         "meta": {
           "page": 1,
-          "limit": 10,
+          "limit": 100,
           "total": 3,
           "totalPages": 1
         }
       },
-      "notes": "Branch-scoped list (X-Branch-Id; a BRANCH caller is pinned to its own branch). Every row carries the DERIVED login link, which is NOT a column on employees — it is read from users.employee_id in one extra query for the whole page: hasAccount (boolean), accountId (users.id or null), accountUsername (users.username or null), accountEmail (users.email or null — NULL on a staff account is normal, not a bug). Use hasAccount to decide whether the row offers the create-login action or the manage-login action; never infer it from the name/phone, which also live on standalone accounts. GET /api/employees/:id returns the same four fields. Filters: ?search= (code/name/phone/position), ?status=ACTIVE|INACTIVE|PENDING, ?page=&limit= (max 100)."
+      "notes": "Branch-scoped list (X-Branch-Id; a BRANCH caller is pinned to its own branch). Every row carries the DERIVED login link, which is NOT a column on employees — it is read from users.employee_id in one extra query for the whole page: hasAccount (boolean), accountId (users.id or null), accountUsername (users.username or null), accountEmail (users.email or null — NULL on a staff account is normal, not a bug). Use hasAccount to decide whether the row offers the create-login action or the manage-login action; never infer it from the name/phone, which also live on standalone accounts. GET /api/employees/:id returns the same four fields. EVERY STATUS IS RETURNED: ACTIVE and INACTIVE employees both appear, and the sample above was replayed with one of each, because a person leaves by PATCH /:id/status and is never deleted (DELETE answers 409 once the linked login has history). Render status from the row — never assume every row is ACTIVE. ?status=ACTIVE|INACTIVE|PENDING NARROWS to one value; see pegawai_status_filter. Filters: ?search= (code/name/phone/position), ?status=, ?page=&limit= (max 100)."
+    },
+    "pegawai_status_filter": {
+      "url": "http://localhost:3100/api/employees",
+      "method": "GET",
+      "request": {
+        "query": {
+          "status": "INACTIVE",
+          "limit": 100
+        },
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 1
+        }
+      },
+      "response": {
+        "success": true,
+        "data": [
+          {
+            "id": 1,
+            "branchId": 1,
+            "code": "EMP-<code>",
+            "name": "Ahmad Tanpa Akun",
+            "phone": null,
+            "address": null,
+            "position": "Helper",
+            "joinedAt": null,
+            "status": "INACTIVE",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-01T00:00:00.000Z",
+            "hasAccount": false,
+            "accountId": null,
+            "accountUsername": null,
+            "accountEmail": null
+          }
+        ],
+        "meta": {
+          "page": 1,
+          "limit": 100,
+          "total": 1,
+          "totalPages": 1
+        }
+      },
+      "notes": "OPTIONAL narrowing for a screen that wants one status only, e.g. an archive tab of retired staff or a cashier picker that must not offer a retired employee. The default list already carries every status, so this flag is not needed to see retired people — it is needed to EXCLUDE the others. Accepted values are ACTIVE, INACTIVE, PENDING (case-insensitive); any other value is IGNORED and the list comes back unfiltered rather than erroring, so a stale client cannot break the screen. Tenancy is unaffected: the branch is still the session branch, and ?branchId= is not a filter."
     },
     "pegawai_create": {
       "url": "http://localhost:3100/api/employees",

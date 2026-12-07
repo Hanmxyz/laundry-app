@@ -81,6 +81,13 @@ function callerScope(req: Request): CallerScope {
   };
 }
 
+/**
+ * NOTE on `?includeInactive`: it is not in EMPLOYEE_FILTER_FIELDS, so it is
+ * dropped by the whitelist above and has no effect. That is deliberate — the
+ * list carries every status by default, and a client written against the older
+ * contract that still sends the flag keeps working instead of getting a 400.
+ */
+
 export const listEmployees = async (
   req: Request,
   res: Response,

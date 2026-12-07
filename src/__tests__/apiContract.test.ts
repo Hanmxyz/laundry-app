@@ -189,6 +189,37 @@ describe('docs/apicontractMobile.json', () => {
     expect(typeof del.response.data.id).toBe('number');
   });
 
+  it('documents that the employee list carries every status', () => {
+    // Retirement is a status flip, not a delete (DELETE answers 409 once the
+    // login has history), so the default page MUST hold both statuses. The
+    // sample is replayed between the flip and the delete, which is the only
+    // window where both rows exist — a hand-written sample would prove nothing.
+    const rows: Array<Record<string, unknown>> = contract.pegawai.response.data;
+    const statuses = rows.map((r) => r.status);
+    expect(statuses).toContain('ACTIVE');
+    expect(statuses).toContain('INACTIVE');
+
+    expect(contract.pegawai.notes).toContain('EVERY STATUS IS RETURNED');
+    expect(contract.pegawai.notes).toContain('never assume every row is ACTIVE');
+    expect(contract.pegawai.notes).toContain('pegawai_status_filter');
+
+    // The narrowing form is separate and replayed against the retired row only.
+    const retired = contract.pegawai_status_filter;
+
+    expect(retired.url).toContain('/api/employees');
+    expect(retired.method).toBe('GET');
+    expect(retired.request.query.status).toBe('INACTIVE');
+    expect(retired.response.data[0].status).toBe('INACTIVE');
+
+    // Why the flag is optional rather than required, and that a bad value is
+    // ignored instead of erroring.
+    expect(retired.notes).toContain('not needed to see retired people');
+    expect(retired.notes).toContain('IGNORED');
+
+    // The widener is gone from the contract: it would be a lie now.
+    expect((contract as Record<string, unknown>).pegawai_include_inactive).toBeUndefined();
+  });
+
   it('documents the self-service password door as a separate screen', () => {
     // Two password doors, two screens. A client written from `pegawai_reset_password`
     // alone would send an operator-only PUT from the cashier's profile page, which

@@ -407,6 +407,7 @@ function screen(url, method, request, response, opts) {
   let empPasswordReset = { status: 0, json: { note: 'password-reset replay could not run' } };
   let authChangePassword = { status: 0, json: { note: 'change-password replay could not run' } };
   let empStatus = { status: 0, json: { note: 'status replay could not run' } };
+  let empListRetired = { status: 0, json: { note: 'retired-only list replay could not run' } };
   let empDelete = { status: 0, json: { note: 'delete replay could not run' } };
 
   try {
@@ -467,11 +468,9 @@ function screen(url, method, request, response, opts) {
     });
     empNoAccountId = empNoAccount.json?.data?.id ?? null;
 
-    // Captured HERE, inside the try: the `finally` below deletes both fixtures,
-    // so a list taken after it would come back `data: []` — which is exactly the
-    // defect this block exists to fix. Two rows now demonstrate both states of
-    // the derived link in the contract itself.
-    employees = await api('GET', '/api/employees', { token, branchId: branch.id });
+    // The list is captured AFTER the status flip below, not here: the default
+    // page now carries every status, and a sample taken while both fixtures are
+    // still ACTIVE would not show that. See the flip block.
 
     // ---- the lifecycle routes, REPLAYED against the same fixtures ----
     // Every one of these returns a body the client has to parse, and a typed-out
@@ -510,6 +509,19 @@ function screen(url, method, request, response, opts) {
         branchId: branch.id,
         body: { status: 'INACTIVE' },
       });
+
+      // Captured HERE, between the flip and the delete, so the page really does
+      // hold one INACTIVE row next to the ACTIVE ones — the only state that
+      // proves the default list carries both. `limit=100` so both fixtures land
+      // on the same page as the seeded staff.
+      employees = await api('GET', '/api/employees?limit=100', { token, branchId: branch.id });
+
+      // The narrowing form, for a screen that wants the retired subset only.
+      empListRetired = await api('GET', '/api/employees?status=INACTIVE&limit=100', {
+        token,
+        branchId: branch.id,
+      });
+
       // Deleted LAST: a row that never worked a shift is the only deletable case
       // (anything with history answers 409), and this fixture is exactly that.
       empDelete = await api('DELETE', `/api/employees/${empNoAccountId}`, {
@@ -612,7 +624,23 @@ function screen(url, method, request, response, opts) {
         method: 'GET',
         request: trim({ header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }),
         response: trim(employees.json, 0, 2),
-        notes: 'Branch-scoped list (X-Branch-Id; a BRANCH caller is pinned to its own branch). Every row carries the DERIVED login link, which is NOT a column on employees — it is read from users.employee_id in one extra query for the whole page: hasAccount (boolean), accountId (users.id or null), accountUsername (users.username or null), accountEmail (users.email or null — NULL on a staff account is normal, not a bug). Use hasAccount to decide whether the row offers the create-login action or the manage-login action; never infer it from the name/phone, which also live on standalone accounts. GET /api/employees/:id returns the same four fields. Filters: ?search= (code/name/phone/position), ?status=ACTIVE|INACTIVE|PENDING, ?page=&limit= (max 100).',
+        notes: 'Branch-scoped list (X-Branch-Id; a BRANCH caller is pinned to its own branch). Every row carries the DERIVED login link, which is NOT a column on employees — it is read from users.employee_id in one extra query for the whole page: hasAccount (boolean), accountId (users.id or null), accountUsername (users.username or null), accountEmail (users.email or null — NULL on a staff account is normal, not a bug). Use hasAccount to decide whether the row offers the create-login action or the manage-login action; never infer it from the name/phone, which also live on standalone accounts. GET /api/employees/:id returns the same four fields. EVERY STATUS IS RETURNED: ACTIVE and INACTIVE employees both appear, and the sample above was replayed with one of each, because a person leaves by PATCH /:id/status and is never deleted (DELETE answers 409 once the linked login has history). Render status from the row — never assume every row is ACTIVE. ?status=ACTIVE|INACTIVE|PENDING NARROWS to one value; see pegawai_status_filter. Filters: ?search= (code/name/phone/position), ?status=, ?page=&limit= (max 100).',
+      },
+
+      /**
+       * The narrowing form. REPLAYED after the status flip above and before the
+       * delete, so the sample contains the retired row and nothing else — proof
+       * that `?status=` filters rather than just being ignored.
+       */
+      pegawai_status_filter: {
+        url: BASE + '/api/employees',
+        method: 'GET',
+        request: trim({
+          query: { status: 'INACTIVE', limit: 100 },
+          header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
+        }),
+        response: trim(empListRetired.json, 0, 3),
+        notes: 'OPTIONAL narrowing for a screen that wants one status only, e.g. an archive tab of retired staff or a cashier picker that must not offer a retired employee. The default list already carries every status, so this flag is not needed to see retired people — it is needed to EXCLUDE the others. Accepted values are ACTIVE, INACTIVE, PENDING (case-insensitive); any other value is IGNORED and the list comes back unfiltered rather than erroring, so a stale client cannot break the screen. Tenancy is unaffected: the branch is still the session branch, and ?branchId= is not a filter.',
       },
 
       pegawai_create: {

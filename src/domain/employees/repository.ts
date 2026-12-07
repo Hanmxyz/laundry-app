@@ -25,7 +25,13 @@ import {
  * whole provision, so a usecase cannot accidentally split it in two.
  */
 export interface EmployeeRepository {
-  /** Paginated, tenant-scoped list. INACTIVE rows only when asked for explicitly. */
+  /**
+   * Paginated, tenant-scoped list.
+   *
+   * Every status by default — the branch list IS the roster, and a retired
+   * employee's row still exists (a status flip, never a delete). `?status=`
+   * narrows to one value when a screen only wants the live subset.
+   */
   findScoped(params: PaginationParams, scope: Record<string, unknown>): Promise<EmployeeListResult>;
 
   /** Single row INSIDE the scope; a foreign branch's row is `null` -> 404, never 403. */

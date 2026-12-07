@@ -31,7 +31,14 @@ const router = Router();
  * account that has no branch.
  */
 
-/** GET /api/employees — scoped list. INACTIVE rows only with `?status=INACTIVE`. */
+/**
+ * GET /api/employees — scoped list, EVERY status.
+ *
+ * Active and retired employees both come back, pinned to the caller's branch.
+ * A person leaves by a status flip (DELETE refuses once the login has history),
+ * so hiding INACTIVE rows would drop staff who were never removed. `?status=`
+ * narrows to one value when a screen wants the live subset only.
+ */
 router.get('/', ...checkPermission('employees', 'canRead'), ...resolveScope, listEmployees);
 
 /** GET /api/employees/:id — outside the caller's scope this is a 404, not a 403. */

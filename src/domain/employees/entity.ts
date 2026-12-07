@@ -73,6 +73,9 @@ export interface EmployeeRecord {
  * `branchId` is DELIBERATELY ABSENT: it is the tenant selector, injected from
  * the session by `resolveScope`. Whitelisting it would let a client merge a
  * foreign branch id on top of the injected scope.
+ *
+ * `status` IS here, but it only ever NARROWS: the list carries every status by
+ * default, so this key exists to ask for one subset, not to widen.
  */
 export const EMPLOYEE_FILTER_FIELDS = ['code', 'name', 'phone', 'position', 'status'] as const;
 
@@ -88,7 +91,13 @@ export const EMPLOYEE_SORT_FIELDS = [
   'updatedAt',
 ] as const;
 
-/** Statuses reachable through PATCH /api/employees/:id/status. No DELETE exists. */
+/**
+ * Statuses reachable through PATCH /api/employees/:id/status.
+ *
+ * Retirement is a STATUS, not a delete: a person with history keeps their row
+ * forever and only loses ACTIVE. DELETE exists but refuses (409) once the linked
+ * login has written anything, so the status flip is the normal way out.
+ */
 export type EmployeeStatus = 'ACTIVE' | 'INACTIVE';
 
 export interface EmployeeListResult {
