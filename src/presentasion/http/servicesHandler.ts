@@ -63,6 +63,14 @@ function serviceBranchVisibility(req: Request): number | undefined {
   return req.user.branchId;
 }
 
+/**
+ * `?includeInactive=true` (or `1`) is the ONE way to get active AND retired rows
+ * in a single page. It exists because `?isActive=false` is an exact-match filter
+ * that returns ONLY retired rows, so an owner's catalogue screen had no way to
+ * show the whole catalogue — and a retired service still holding an outlet price
+ * simply disappeared. Only an explicit true/1 opts in; a typo must never widen a
+ * kasir's sell list.
+ */
 export const listServices = async (
   req: Request,
   res: Response,
@@ -77,9 +85,12 @@ export const listServices = async (
       [...SERVICE_FILTER_FIELDS]
     );
 
+    const flag = String(req.query.includeInactive ?? '').toLowerCase();
+
     const { items, total } = await listServicesUsecase.execute(
       params,
-      serviceBranchVisibility(req)
+      serviceBranchVisibility(req),
+      { includeInactive: flag === 'true' || flag === '1' }
     );
 
     return void paginatedResponse(res, items, getPaginationMeta(params, total));

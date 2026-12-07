@@ -563,6 +563,45 @@
         }
       }
     },
+    "services_include_inactive": {
+      "url": "http://localhost:3100/api/services?includeInactive=true",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>"
+        }
+      },
+      "response": {
+        "success": true,
+        "data": [
+          {
+            "id": 1,
+            "code": "BEDCOVER",
+            "name": "Bed Cover",
+            "unitType": "ITEM",
+            "category": "FULL_SERVICE",
+            "price": "25000",
+            "branchId": null,
+            "isActive": false,
+            "tracksStock": false,
+            "minStock": 0,
+            "coinOut": 0,
+            "durationMin": 0,
+            "sortOrder": 0,
+            "description": "Per piece",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-01T00:00:00.000Z"
+          }
+        ],
+        "meta": {
+          "page": 1,
+          "limit": 50,
+          "total": 20,
+          "totalPages": 1
+        }
+      },
+      "notes": "Default GET /api/services returns ACTIVE rows only — that is the kasir sell list. includeInactive=true (or 1) widens the SAME endpoint to every status so an owner screen can show the whole catalogue, including retired services that still hold an outlet price. isActive=false is not a substitute: it is an exact-match filter and returns ONLY retired rows. Any value other than true/1 is ignored, and an explicit isActive filter still wins over the widening flag."
+    },
     "layanan_create": {
       "url": "http://localhost:3100/api/services",
       "method": "POST",

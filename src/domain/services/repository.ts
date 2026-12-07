@@ -1,6 +1,7 @@
 import { PaginationParams } from '../../utils/pagination';
 import {
   CreateServiceInput,
+  ServiceListOptions,
   ServiceListResult,
   ServiceRecord,
   ServiceStatus,
@@ -16,12 +17,18 @@ import {
 export interface ServiceRepository {
   /**
    * Paginated list. Inactive services are excluded unless the caller asked for
-   * them explicitly (`?isActive=false`); that default belongs to the data layer.
+   * them explicitly (`?isActive=false` for ONLY retired rows, or
+   * `includeInactive` for every status at once); that default belongs to the
+   * data layer.
    *
    * `branchVisibility` (Phase 3C): when supplied (a BRANCH-scoped caller), the
    * list shows GLOBAL rows (branch_id null) + that branch's OWN rows only.
    */
-  findMany(params: PaginationParams, branchVisibility?: number): Promise<ServiceListResult>;
+  findMany(
+    params: PaginationParams,
+    branchVisibility?: number,
+    options?: ServiceListOptions
+  ): Promise<ServiceListResult>;
 
   /** Unscoped single lookup — used to decide existence before a write. */
   findById(id: number): Promise<ServiceRecord | null>;

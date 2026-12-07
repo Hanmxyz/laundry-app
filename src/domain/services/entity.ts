@@ -40,7 +40,10 @@ export interface ServiceRecord {
  * Query keys that may become exact-match filters on GET /api/services.
  *
  * `isActive` is whitelisted so `?isActive=false` is the documented way to see
- * retired services; the list otherwise returns active rows only.
+ * ONLY retired services; the list otherwise returns active rows only. That is a
+ * status filter, not a widening — a screen that must show BOTH states at once
+ * (an owner's catalogue, where a retired service still holds an outlet price)
+ * asks for `includeInactive` instead.
  */
 export const SERVICE_FILTER_FIELDS = [
   'code',
@@ -49,6 +52,17 @@ export const SERVICE_FILTER_FIELDS = [
   'category',
   'isActive',
 ] as const;
+
+/**
+ * Read options that are NOT filters, so they never reach the `where` builder.
+ *
+ * `includeInactive` widens the base query to every status. It does not override
+ * an explicit `?isActive=` — a caller that asked for one status still gets that
+ * one status, which keeps the two flags from contradicting each other.
+ */
+export interface ServiceListOptions {
+  includeInactive?: boolean;
+}
 
 /** Sort keys accepted on GET /api/services; anything else falls back to `id`. */
 export const SERVICE_SORT_FIELDS = [

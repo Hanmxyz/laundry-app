@@ -2,6 +2,7 @@ import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '.
 import { PaginationParams } from '../../utils/pagination';
 import {
   CreateServiceInput,
+  ServiceListOptions,
   ServiceListResult,
   ServiceRecord,
   ServiceStatus,
@@ -25,12 +26,19 @@ function assertPositivePrice(price: number): void {
 }
 
 /** GET /api/services — list. `branchVisibility` (a branch id) filters a
- * BRANCH-scoped caller down to GLOBAL rows + its OWN rows. */
+ * BRANCH-scoped caller down to GLOBAL rows + its OWN rows.
+ *
+ * `options.includeInactive` widens the list to every status; without it the
+ * data layer returns active rows only, which is what a kasir screen wants. */
 export class ListServicesUsecase {
   constructor(private readonly repo: ServiceRepository) {}
 
-  execute(params: PaginationParams, branchVisibility?: number): Promise<ServiceListResult> {
-    return this.repo.findMany(params, branchVisibility);
+  execute(
+    params: PaginationParams,
+    branchVisibility?: number,
+    options?: ServiceListOptions
+  ): Promise<ServiceListResult> {
+    return this.repo.findMany(params, branchVisibility, options);
   }
 }
 

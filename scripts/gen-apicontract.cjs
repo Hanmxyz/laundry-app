@@ -182,6 +182,11 @@ function screen(url, method, request, response, opts) {
   const cats = await api('GET', '/api/categories', { token });
   const units = await api('GET', '/api/units', { token });
   const services = await api('GET', '/api/services', { token });
+  // The catalogue read an OWNER screen needs: retired rows are part of the
+  // catalogue (a retired service can still hold an outlet price), so the
+  // default active-only page is not enough and `?isActive=false` is not either
+  // — that one returns ONLY retired rows. `includeInactive` is the widening.
+  const servicesAll = await api('GET', '/api/services?limit=50&includeInactive=true', { token });
   const resolved = await api('GET', '/api/services/prices/resolved', { token, branchId: branch.id });
   // The widened read exists so a retired service's override is never orphaned:
   // the row is invisible in the default list, and the override list alone names
@@ -639,6 +644,25 @@ function screen(url, method, request, response, opts) {
       units: screen('/api/units', 'GET', { header: { Authorization: 'Bearer <token>' } }, units.json),
 
       services: screen('/api/services', 'GET', { header: { Authorization: 'Bearer <token>' } }, services.json),
+
+      // Same endpoint, widened. The sample row is a RETIRED service on purpose:
+      // a first row from an active-only page would show `isActive: true` and
+      // hide the exact case this query key exists for.
+      services_include_inactive: {
+        ...screen(
+          '/api/services?includeInactive=true',
+          'GET',
+          { header: { Authorization: 'Bearer <token>' } },
+          {
+            ...servicesAll.json,
+            data: [
+              (servicesAll.json?.data ?? []).find((row) => row.isActive === false) ??
+                (servicesAll.json?.data ?? [])[0],
+            ].filter(Boolean),
+          },
+        ),
+        notes: 'Default GET /api/services returns ACTIVE rows only — that is the kasir sell list. includeInactive=true (or 1) widens the SAME endpoint to every status so an owner screen can show the whole catalogue, including retired services that still hold an outlet price. isActive=false is not a substitute: it is an exact-match filter and returns ONLY retired rows. Any value other than true/1 is ignored, and an explicit isActive filter still wins over the widening flag.',
+      },
 
       layanan_create: {
         url: BASE + '/api/services',

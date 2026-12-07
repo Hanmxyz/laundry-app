@@ -3,6 +3,7 @@ import { ServiceRepository } from '../../domain/services/repository';
 import {
   CreateServiceInput,
   SERVICE_SORT_FIELDS,
+  ServiceListOptions,
   ServiceListResult,
   ServiceRecord,
   ServiceStatus,
@@ -70,12 +71,19 @@ function parseIsActive(raw: unknown): boolean | undefined {
 }
 
 export class PrismaServiceRepository implements ServiceRepository {
-  async findMany(params: PaginationParams, branchVisibility?: number): Promise<ServiceListResult> {
+  async findMany(
+    params: PaginationParams,
+    branchVisibility?: number,
+    options?: ServiceListOptions
+  ): Promise<ServiceListResult> {
     const scoped = clampSortField(params, SERVICE_SORT_FIELDS, 'id');
 
     // Active services only by default. `isActive` is whitelisted, so
-    // `?isActive=false` merges on top of this base and reopens retired rows.
-    const where = buildWhereFilter(scoped, { isActive: true });
+    // `?isActive=false` merges on top of this base and narrows to retired rows.
+    // `includeInactive` drops the base clause entirely, which is the only way to
+    // get BOTH states in one page — an exact-match filter cannot express "any".
+    const includeInactive = options?.includeInactive === true;
+    const where = buildWhereFilter(scoped, includeInactive ? {} : { isActive: true });
 
     // Phase 3C branch visibility: a BRANCH-scoped caller sees the GLOBAL
     // catalogue (branch_id null) + its OWN rows — never another branch's.

@@ -308,6 +308,61 @@ describe('branch services — list visibility', () => {
     expect(codes).toContain(svcCode('B1'));
     expect(codes).toContain(svcCode('G1'));
   }, 30_000);
+
+  it('a retired branch service is absent by default, alone with ?isActive=false, and back with ?includeInactive=true', async () => {
+    const token = await loginToken(email('admina'));
+    const code = svcCode('RT');
+
+    const created = await api(token, 'post', '/api/services', {
+      code,
+      name: `BranchSvc Retired ${RUN}`,
+      unitType: 'ITEM',
+      category: 'SELF_SERVICE',
+      price: 5000,
+    });
+    expect(created.status).toBe(201);
+
+    const retired = await api(token, 'patch', `/api/services/${created.body.data.id}/status`, {
+      status: 'INACTIVE',
+    });
+    expect(retired.status).toBe(200);
+    expect(retired.body.data.isActive).toBe(false);
+
+    // Default: a kasir sell list, so the retired row is gone.
+    const defaults = await api(token, 'get', '/api/services?limit=100');
+    expect((defaults.body.data as Array<{ code: string }>).some((row) => row.code === code)).toBe(false);
+
+    // `isActive=false` is an exact-match filter: ONLY retired rows, which is
+    // why an owner screen could never show the whole catalogue with it.
+    const onlyRetired = await api(token, 'get', '/api/services?limit=100&isActive=false');
+    expect(onlyRetired.status).toBe(200);
+    const retiredRows = onlyRetired.body.data as Array<{ code: string; isActive: boolean }>;
+    expect(retiredRows.every((row) => row.isActive === false)).toBe(true);
+    expect(retiredRows.some((row) => row.code === code)).toBe(true);
+
+    // `includeInactive` widens instead of narrowing: BOTH states, one page.
+    const widened = await api(token, 'get', '/api/services?limit=100&includeInactive=true');
+    expect(widened.status).toBe(200);
+    const allRows = widened.body.data as Array<{ code: string; isActive: boolean }>;
+    expect(allRows.some((row) => row.code === code)).toBe(true);
+    expect(allRows.some((row) => row.isActive === true)).toBe(true);
+    expect(allRows.some((row) => row.isActive === false)).toBe(true);
+
+    // The branch visibility rule still holds on the widened read.
+    for (const row of widened.body.data as Array<{ branchId: number | null }>) {
+      expect(row.branchId === null || row.branchId === fx.branchA).toBe(true);
+    }
+
+    // A value that is not an explicit true/1 must not widen anything.
+    const junk = await api(token, 'get', '/api/services?limit=100&includeInactive=yes');
+    expect((junk.body.data as Array<{ code: string }>).some((row) => row.code === code)).toBe(false);
+
+    // An explicit status filter still wins over the widening flag — the two
+    // query keys cannot contradict each other.
+    const both = await api(token, 'get', '/api/services?limit=100&includeInactive=true&isActive=false');
+    const bothRows = both.body.data as Array<{ isActive: boolean }>;
+    expect(bothRows.every((row) => row.isActive === false)).toBe(true);
+  }, 30_000);
 });
 
 // ────────────────────────────────────────────────────────────────────────────

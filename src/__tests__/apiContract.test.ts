@@ -509,4 +509,21 @@ describe('docs/apicontractMobile.json', () => {
     expect(active.notes).toContain('includeInactive=true');
     expect(overrides.notes).toContain('isActive');
   });
+
+  it('documents includeInactive on the catalogue, with a retired sample row', () => {
+    const widened = (contract as Record<string, any>).services_include_inactive;
+
+    expect(widened.url).toContain('/api/services');
+    expect(widened.url).toContain('includeInactive=true');
+
+    // A first row from the active-only page would show isActive: true and hide
+    // the case this query key exists for, so the sample must be a retired row.
+    const sample = widened.response.data[0];
+    expect(sample.isActive).toBe(false);
+
+    // The three things a client cannot infer from the URL alone.
+    expect(widened.notes).toContain('isActive=false');
+    expect(widened.notes).toContain('ONLY retired');
+    expect(widened.notes).toContain('still wins');
+  });
 });
