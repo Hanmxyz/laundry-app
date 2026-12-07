@@ -1,21 +1,30 @@
 /**
  * Prisma implementation of the shift closure repository.
  *
- * Closures are IMMUTABLE: this repository exposes create + reads only. The
- * duplicate-close guard is the UNIQUE(branch_id, business_date,
- * shift_template_id) index — a P2002 on it becomes a 409.
+ * A closure is created ONCE and is otherwise immutable history. The single
+ * exception is the settlement transition: an auto close writes the row with the
+ * settlement columns NULL (CLOSED_UNSETTLED) and `settle()` fills them in
+ * exactly once — a one-way UPDATE that never inserts and never touches the
+ * frozen snapshot. After that the row is read-only again. The duplicate-close
+ * guard is the UNIQUE(branch_id, business_date, shift_template_id) index — a
+ * P2002 on it becomes a 409.
  */
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database';
-import { ConflictError } from '../../config/errors';
+import { ConflictError, NotFoundError } from '../../config/errors';
 import { ShiftRecap } from '../../domain/reports/entity';
 import { ShiftClosureListResult, ShiftClosureView } from '../../domain/shiftClosures/entity';
-import { CreateShiftClosureInput, ShiftClosureRepository } from '../../domain/shiftClosures/repository';
+import {
+  CreateShiftClosureInput,
+  SettleShiftClosureInput,
+  ShiftClosureRepository,
+} from '../../domain/shiftClosures/repository';
 import { PaginationParams } from '../../utils/pagination';
 
 const closureInclude = {
   shiftTemplate: { select: { name: true } },
   closer: { select: { name: true } },
+  settler: { select: { name: true } },
 } satisfies Prisma.ShiftClosureInclude;
 
 type ClosureRow = Prisma.ShiftClosureGetPayload<{ include: typeof closureInclude }>;
@@ -40,6 +49,8 @@ function toView(row: ClosureRow): ShiftClosureView {
     // state, not "on time".
     late: row.late,
     settled: row.settledAt != null,
+    settledBy: row.settledBy,
+    settledByName: row.settler?.name ?? null,
     snapshot: row.snapshot as unknown as ShiftRecap,
     closedBy: row.closedBy,
     closedByName: row.closer?.name ?? null,
@@ -53,6 +64,19 @@ function isDuplicateClosure(error: unknown): boolean {
   // insert IS a duplicate close. (Prisma 7's meta.target shape varies between
   // drivers: index name on one, column list on another.)
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+}
+
+/**
+ * The one 409 a settlement can raise: the drawer count is written ONCE, so a
+ * row that already carries `settledAt` is immutable history. Shared by the
+ * sequential and the lost-race path so both answer identically.
+ */
+function alreadySettled(id: number, settledAt: Date | null): ConflictError {
+  return new ConflictError(
+    `Shift closure #${id} is already settled${settledAt ? ` (${settledAt.toISOString()})` : ''}. ` +
+      'The drawer count is written once — a settled closure is immutable history, so a second ' +
+      'settle is never written.'
+  );
 }
 
 export class PrismaShiftClosureRepository implements ShiftClosureRepository {
@@ -138,6 +162,50 @@ export class PrismaShiftClosureRepository implements ShiftClosureRepository {
       }
       throw error;
     }
+  }
+
+  /**
+   * SETTLE an already closed row — the one write-after-create this module has.
+   *
+   * Never inserts: the (branch, date, shift) row already exists, and creating a
+   * second one is exactly the bug this route fixes. The UPDATE is guarded by
+   * `settledAt: null` so two concurrent settles cannot both win: the loser sees
+   * `count === 0` and gets the same 409 as a sequential second call, which
+   * keeps "the drawer count is written once" true under concurrency.
+   */
+  async settle(input: SettleShiftClosureInput, scope: Record<string, unknown>): Promise<ShiftClosureView> {
+    const where: Prisma.ShiftClosureWhereInput = { id: input.id };
+    if (typeof scope.branchId === 'number') where.branchId = scope.branchId;
+
+    const existing = await prisma.shiftClosure.findFirst({ where, include: closureInclude });
+    if (!existing) throw new NotFoundError('Shift closure');
+    if (existing.settledAt != null) throw alreadySettled(existing.id, existing.settledAt);
+
+    const updated = await prisma.shiftClosure.updateMany({
+      where: { id: input.id, settledAt: null },
+      data: {
+        physicalCash: input.physicalCash,
+        variance: input.variance,
+        settledAt: input.settledAt,
+        late: input.late,
+        settledBy: input.settledBy,
+      },
+    });
+    if (updated.count === 0) {
+      // Lost the race: somebody settled this row between the read and the
+      // write. Same answer as any second settle — it is written once.
+      const row = await prisma.shiftClosure.findUnique({
+        where: { id: input.id },
+        select: { settledAt: true },
+      });
+      throw alreadySettled(input.id, row?.settledAt ?? null);
+    }
+
+    // Re-read for the view: `updateMany` returns a count, not the row, and the
+    // response needs the joined names (shift template, closer, settler).
+    const row = await prisma.shiftClosure.findUnique({ where: { id: input.id }, include: closureInclude });
+    if (!row) throw new NotFoundError('Shift closure');
+    return toView(row);
   }
 
   /**

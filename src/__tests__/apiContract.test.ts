@@ -634,4 +634,45 @@ describe('docs/apicontractMobile.json', () => {
     expect(status.notes).toContain('No shift covers the current time');
     expect(status.notes).toContain('does NOT free the hours');
   });
+
+  it('documents the settlement of an auto-closed shift as the only write-after-create', () => {
+    const api = contract as Record<string, any>;
+
+    // The auto close must NOT read as a dead end any more: it freezes the recap
+    // and settles nothing, and the note has to name the route that finishes it.
+    const auto = api.tutupKasir_auto;
+    expect(auto.method).toBe('POST');
+    expect(auto.notes).toContain('SETTLES NOTHING');
+    expect(auto.notes).toContain('/settle');
+    expect(auto.notes).not.toContain('Only an owner counting the drawer');
+
+    // The settle screen itself: PATCH on a row that already exists, so 200 and
+    // no `success: true`-only sample — the client needs the filled row back.
+    const settle = api.tutupKasir_settle;
+    expect(settle.method).toBe('PATCH');
+    expect(settle.url).toContain('/:id/settle');
+    expect(settle.request.body).toEqual({ physicalCash: '150000' });
+
+    const row = settle.response.data;
+    expect(settle.response.success).toBe(true);
+    // Every settlement column is filled on the SAME row, and the derived flag
+    // agrees with the instant it is derived from.
+    expect(row.settled).toBe(true);
+    expect(row.settledAt).not.toBeNull();
+    expect(row.physicalCash).toBe('150000');
+    expect(typeof row.variance).toBe('string');
+    expect(row.late).toBe(true);
+    // Who counted the drawer, not only who closed the shift.
+    expect(row.settledBy).toBeTypeOf('number');
+    expect(row.settledByName).toBeTypeOf('string');
+    expect(row.closedBy).toBeTypeOf('number');
+
+    // The invariants a client would otherwise get wrong, asserted on the note
+    // because they are behaviour, not shape.
+    expect(settle.notes).toContain('409');
+    expect(settle.notes).toContain('the row count never grows');
+    expect(settle.notes).toContain('snapshot is NOT recomputed');
+    expect(settle.notes).toContain('canUpdate');
+    expect(settle.notes).toContain('KASIR');
+  });
 });

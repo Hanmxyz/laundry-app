@@ -165,7 +165,8 @@ model User {
   requestedVoidRequests VoidRequest[] @relation("RequestedVoidRequests")
   decidedVoidRequests   VoidRequest[] @relation("DecidedVoidRequests")
   expenses              Expense[]
-  shiftClosures         ShiftClosure[]
+  shiftClosuresClosed   ShiftClosure[] @relation("ShiftClosureCloser")
+  shiftClosuresSettled  ShiftClosure[] @relation("ShiftClosureSettler")
   coinMovements         CoinMovement[]
   branchServicePrices   BranchServicePrice[] @relation("BranchServicePriceUpdaters")
   priceHistories        PriceHistory[]      @relation("PriceHistoryChangers")
@@ -739,6 +740,8 @@ model ShiftClosure {
   settledAt       DateTime? @map("settled_at") @db.DateTime(3)
   /// Settled past the grace window. NULL = not settled yet (never "on time").
   late            Boolean?  @map("late")
+  /// Who counted the drawer. NULL while the row is still unsettled.
+  settledBy       Int?     @map("settled_by")
   /// The full rekap (incl. per-cashier breakdown) frozen at close time.
   snapshot        Json     @map("snapshot")
   closedBy        Int?     @map("closed_by")
@@ -748,7 +751,8 @@ model ShiftClosure {
 
   branch        Branch        @relation(fields: [branchId], references: [id], onDelete: Restrict)
   shiftTemplate ShiftTemplate @relation(fields: [shiftTemplateId], references: [id], onDelete: Restrict)
-  closer        User?         @relation(fields: [closedBy], references: [id], onDelete: SetNull)
+  closer        User?         @relation("ShiftClosureCloser", fields: [closedBy], references: [id], onDelete: SetNull)
+  settler       User?         @relation("ShiftClosureSettler", fields: [settledBy], references: [id], onDelete: SetNull)
 
   @@unique([branchId, businessDate, shiftTemplateId])
   @@index([branchId, businessDate])

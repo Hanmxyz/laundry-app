@@ -43,3 +43,27 @@ export type CreateShiftClosurePayload = z.infer<typeof createShiftClosureSchema>
 export const autoShiftClosureSchema = createShiftClosureSchema.omit({ physicalCash: true });
 
 export type AutoShiftClosurePayload = z.infer<typeof autoShiftClosureSchema>;
+
+/**
+ * SETTLE body (PATCH /api/shift-closures/:id/settle): the drawer count for a
+ * row that is already closed.
+ *
+ * `physicalCash` is the ONLY accepted field — the row's identity is the URL
+ * id, the date/shift are frozen on the row, and the recap is already stored,
+ * so there is nothing else a client could legitimately send. `.strict()` makes
+ * any extra key a 400 rather than a silently ignored one.
+ */
+export const settleShiftClosureSchema = z
+  .object({
+    physicalCash: z
+      .string({ message: 'physicalCash is required — settling a shift must carry the counted drawer' })
+      .trim()
+      .regex(MONEY_RE, 'physicalCash must be a decimal string with up to 2 decimal places')
+      .refine((value) => Number(value) >= 0, { message: 'physicalCash cannot be negative' }),
+    branchId: z
+      .never({ message: 'branchId cannot be set from the payload — it is resolved from the session.' })
+      .optional(),
+  })
+  .strict();
+
+export type SettleShiftClosurePayload = z.infer<typeof settleShiftClosureSchema>;

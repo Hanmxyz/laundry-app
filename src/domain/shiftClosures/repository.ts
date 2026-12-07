@@ -21,6 +21,16 @@ export interface CreateShiftClosureInput {
   closedBy: number | null;
 }
 
+export interface SettleShiftClosureInput {
+  id: number;
+  physicalCash: string;
+  /** physicalCash - cash, computed server-side. */
+  variance: string;
+  settledAt: Date;
+  late: boolean;
+  settledBy: number | null;
+}
+
 export interface ShiftClosureRepository {
   /** Scoped, paginated list. `?from=` / `?to=` narrow by business date. */
   list(params: PaginationParams, scope: Record<string, unknown>): Promise<ShiftClosureListResult>;
@@ -33,6 +43,13 @@ export interface ShiftClosureRepository {
    * (branch, date, shift) already exists (the UNIQUE index is the backstop).
    */
   create(input: CreateShiftClosureInput): Promise<ShiftClosureView>;
+
+  /**
+   * Fill the settlement of an ALREADY CLOSED row. Never inserts. Throws
+   * NotFoundError when the row is outside the scope, ConflictError when it is
+   * already settled.
+   */
+  settle(input: SettleShiftClosureInput, scope: Record<string, unknown>): Promise<ShiftClosureView>;
 
   /**
    * AUTO-close guard: refuse (ConflictError) while any order of the

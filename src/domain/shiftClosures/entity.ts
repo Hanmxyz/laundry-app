@@ -27,6 +27,9 @@ export interface ShiftClosureView {
   late: boolean | null;
   /** Derived: the drawer has been counted, i.e. `settledAt != null`. */
   settled: boolean;
+  /** Who counted the drawer; null while unsettled. */
+  settledBy: number | null;
+  settledByName: string | null;
   snapshot: ShiftRecap;
   closedBy: number | null;
   closedByName: string | null;

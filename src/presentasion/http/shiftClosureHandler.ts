@@ -9,8 +9,13 @@ import {
   CreateShiftClosureUsecase,
   GetShiftClosureUsecase,
   ListShiftClosuresUsecase,
+  SettleShiftClosureUsecase,
 } from '../../domain/shiftClosures/usecase';
-import type { AutoShiftClosurePayload, CreateShiftClosurePayload } from '../../domain/shiftClosures/validation';
+import type {
+  AutoShiftClosurePayload,
+  CreateShiftClosurePayload,
+  SettleShiftClosurePayload,
+} from '../../domain/shiftClosures/validation';
 import { shiftTemplateRepository } from '../../data/db/shiftTemplateRepository';
 import { toWriteScope, WriteScope } from '../../domain/shared/tenant';
 import { UnauthorizedError } from '../../config/errors';
@@ -30,6 +35,9 @@ const autoCloseUsecase = new AutoCloseShiftUsecase(
   shiftRecapRepository,
   shiftTemplateRepository
 );
+// No recap repository: settling never recomputes the snapshot — it fills the
+// drawer count of the row that was already frozen.
+const settleUsecase = new SettleShiftClosureUsecase(shiftClosureRepository, shiftTemplateRepository);
 
 function writeScope(req: Request): WriteScope {
   if (!req.user) throw new UnauthorizedError();
@@ -112,6 +120,33 @@ export const autoCloseShift = async (
       actorId(req)
     );
     return void createdResponse(res, row);
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * PATCH /api/shift-closures/:id/settle — count the drawer of a shift that was
+ * auto-closed at logout.
+ *
+ * Fills `physicalCash`/`variance`/`settledAt`/`late`/`settledBy` on the
+ * EXISTING row (never a second one), so a shift that auto-closed unsettled can
+ * finally leave CLOSED_UNSETTLED. 200, not 201: nothing is created. 404 for an
+ * id outside the caller's branch, 409 when the row is already settled.
+ */
+export const settleShiftClosure = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const row = await settleUsecase.execute(
+      parseIdParam(req.params.id),
+      req.body as SettleShiftClosurePayload,
+      writeScope(req),
+      actorId(req)
+    );
+    return void successResponse(res, row);
   } catch (error) {
     next(error);
   }

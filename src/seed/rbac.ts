@@ -133,8 +133,11 @@ export const RBAC_MATRIX: readonly RoleGrantMatrix[] = [
       branchExpenses: { canCreate: true, canUpdate: true },
       // Decides (approve/reject) void requests; a requester cannot decide own.
       voidRequests: { canCreate: true, canUpdate: true },
-      // Closes the shift (TutupKasir): full control over the snapshot.
-      shiftClosures: { canCreate: true },
+      // Closes the shift (TutupKasir): full control over the snapshot, plus the
+      // settlement of an auto-closed one (PATCH /:id/settle) — the drawer is
+      // counted by the cashier who worked the shift, so the branch admin has to
+      // be able to record it too.
+      shiftClosures: { canCreate: true, canUpdate: true },
       stockMovements: { canCreate: true },
       // The branch records its own coin harvests / compensation / purchases.
       coinMovements: { canCreate: true },
@@ -163,8 +166,11 @@ export const RBAC_MATRIX: readonly RoleGrantMatrix[] = [
       // approves one (canUpdate stays off — a cashier cannot void own work).
       ['expenses', { canRead: true, canCreate: true }],
       ['voidRequests', { canRead: true, canCreate: true }],
-      // The till closes its own shift (TutupKasir) and reads the rekap.
-      ['shiftClosures', { canRead: true, canCreate: true }],
+      // The till closes its own shift (TutupKasir) and reads the rekap. canUpdate
+      // is the SETTLEMENT of a shift that auto-closed at logout: the drawer is
+      // counted by the cashier who worked it, so the till itself must be able to
+      // record the count (it edits the existing row, it never creates a second).
+      ['shiftClosures', { canRead: true, canCreate: true, canUpdate: true }],
       ['reports', { canRead: true }],
       // Reads the shelf so it knows whether an accessory can still be sold; a
       // sale moves stock through the order module, never by editing the count.

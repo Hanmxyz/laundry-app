@@ -273,6 +273,47 @@ function screen(url, method, request, response, opts) {
     body: { isActive: false },
   });
 
+  // ---- shift closure settlement round trip ----
+  // The auto close (logout) then the settle (a cashier counting the drawer).
+  // `businessDate` is YESTERDAY on the Jakarta clock: any template window has
+  // already ended by then, so the auto close passes its timing guard whatever
+  // time of day this generator runs at — and the settle lands well past the
+  // 60-minute grace, which is exactly the `late: true` half of the rule.
+  //
+  // A closure row cannot be removed through the API (there is no delete route),
+  // so the fixture is dropped straight from the DB right after the capture. It
+  // MUST go before the shift-closure list is sampled below, or a fixture row
+  // would leak into that example, and before `dropShiftFixture` at the end,
+  // whose template delete is blocked by the closure's RESTRICT foreign key.
+  const jakartaToday = new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+  const settleDate = new Date(new Date(`${jakartaToday}T00:00:00.000Z`).getTime() - 24 * 3600 * 1000)
+    .toISOString()
+    .slice(0, 10);
+  const autoClosed = await api('POST', '/api/shift-closures/auto', {
+    token,
+    branchId: branch.id,
+    body: { businessDate: settleDate, shiftTemplateId: shiftFixtureId },
+  });
+  const settleFixtureId = autoClosed.json?.data?.id;
+  if (!settleFixtureId) {
+    console.error('SETTLE FIXTURE AUTO-CLOSE FAILED:', JSON.stringify(autoClosed).slice(0, 300));
+    process.exit(1);
+  }
+  const settleCaptured = await api('PATCH', `/api/shift-closures/${settleFixtureId}/settle`, {
+    token,
+    branchId: branch.id,
+    body: { physicalCash: '150000' },
+  });
+  if (settleCaptured.status !== 200) {
+    console.error('SETTLE FIXTURE SETTLE FAILED:', JSON.stringify(settleCaptured).slice(0, 300));
+    process.exit(1);
+  }
+  const dropSettleFixture = async () => {
+    const { prisma } = require('../dist/config/database');
+    await prisma.shiftClosure.deleteMany({ where: { id: settleFixtureId } });
+  };
+  await dropSettleFixture();
+
   // Sampled AFTER the fixture is retired, and that is the point: the central
   // branch starts with no windows at all, so a pre-fixture list would document
   // an empty array and no row shape. A retired row in the sample also proves
@@ -1040,7 +1081,7 @@ function screen(url, method, request, response, opts) {
           '`physicalCash` is REQUIRED here (400 without it) and is the drawer count; `variance` = physicalCash - cash is computed server-side, never sent. ' +
           'The response carries `settledAt` (ISO instant the drawer was counted), `late` (boolean, null only when not settled) and `settled` (derived: settledAt != null). ' +
           'A midnight-crossing window (e.g. 22:00-08:00) ends on the FOLLOWING calendar day, and the grace is measured from that real end, not from the date the shift is filed under. ' +
-          'One closure per (branch,date,shift) = 409 duplicate. Immutable — no update/delete.',
+          'One closure per (branch,date,shift) = 409 duplicate. Immutable once settled: the only write-after-create is the settlement of an auto-closed row (tutupKasir_settle) — there is no update or delete route.',
       },
 
       tutupKasir_list: screen('/api/shift-closures?from=2026-12-01&to=2026-12-31', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, closures.json),
@@ -1049,7 +1090,24 @@ function screen(url, method, request, response, opts) {
         url: BASE + '/api/shift-closures/auto',
         method: 'POST',
         request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id }, body: { businessDate: '2026-12-02', shiftTemplateId: 1 } },
-        notes: 'Auto-close fired by the app when a staff ends their session. Same close-timing rule as the manual close: 409 "has not ended" while the template window still contains the clock, and the 60-minute grace only decides `late` — it never refuses. Other guards: 409 when a PENDING void request blocks, 409 "already closed" for a second close (idempotent with manual POST /api/shift-closures via the same unique constraint). An auto close SETTLES NOTHING: `physicalCash`, `variance`, `settledAt` and `late` all come back NULL and `settled` is false, because the last staff clocking out is not a drawer count. Only an owner counting the drawer turns that into a settled closure. `physicalCash` is NOT accepted here. closedBy = the calling staff.',
+        notes: 'Auto-close fired by the app when a staff ends their session. Same close-timing rule as the manual close: 409 "has not ended" while the template window still contains the clock, and the 60-minute grace only decides `late` — it never refuses. Other guards: 409 when a PENDING void request blocks, 409 "already closed" for a second close (idempotent with manual POST /api/shift-closures via the same unique constraint). An auto close SETTLES NOTHING: `physicalCash`, `variance`, `settledAt`, `late` and `settledBy` all come back NULL and `settled` is false, because the last staff clocking out is not a drawer count. That is the CLOSED_UNSETTLED state, and it is not a dead end: any cashier of the branch (or its admin) counts the drawer later with PATCH /api/shift-closures/:id/settle { physicalCash }, which fills `physicalCash`/`variance`/`settledAt`/`late`/`settledBy` on the SAME row — it never creates a second closure. The count is accepted only ONCE (a second settle is 409), and only after the shift window has ENDED: inside the 1-hour grace `late` is false, past it the settle still succeeds with `late: true` and no upper bound. `physicalCash` is NOT accepted here. closedBy = the calling staff.',
+      },
+
+      tutupKasir_settle: {
+        ...screen('/api/shift-closures/:id/settle', 'PATCH', {
+          header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
+          body: { physicalCash: '150000' },
+        }, settleCaptured.json),
+        notes: [
+          'the drawer count for a shift that was AUTO-closed at logout (see tutupKasir_auto) — this is the only write-after-create the module has',
+          '`physicalCash` is the ONLY accepted field: the row identity is the URL id, and the date/shift/recap are already frozen on the row. Any other key (including `branchId`) is a 400 VALIDATION_ERROR',
+          'it UPDATEs the existing row: `physicalCash`, `variance` (= physicalCash - cash, server-computed), `settledAt`, `late` and `settledBy`/`settledByName` are filled in; the row count never grows, so the one-closure-per-(branch,date,shift) rule survives',
+          'the count is written ONCE: a second settle of the same row is 409 "already settled", and a row a MANUAL close already settled is 409 too — a settled closure is immutable history',
+          'the snapshot is NOT recomputed — it was frozen at close time and settling must not rewrite it',
+          'same timing rule as the close: the shift window must have ENDED (409 "has not ended" otherwise, which in practice never happens for an auto-closed row), inside the 60-minute grace `late: false`, past it the settle still succeeds with `late: true` and no upper bound. The sample above is past the grace, hence `late: true`',
+          '200, not 201: nothing is created. 404 for an unknown id and for another branch\'s row (a foreign closure does not exist for this caller — never 403)',
+          'GUARD: canUpdate on menu "shiftClosures" — KASIR and ADMIN_CABANG both hold it, because the drawer is counted by the cashier who worked the shift, not only by the owner',
+        ].join('; '),
       },
 
       laporanStokItem: screen('/api/reports/stock-items?from=2026-12-01&to=2026-12-31', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, stockItems.json),
