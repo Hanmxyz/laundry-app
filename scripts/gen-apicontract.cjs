@@ -224,14 +224,37 @@ function screen(url, method, request, response, opts) {
     const m = await api('GET', '/api/branch-stocks/movements?limit=1', { token, branchId: b.id });
     if (m.json?.data?.length) { movementSample = m; movementBranch = b; break; }
   }
-  const movementDay = String(movementSample.json?.data?.[0]?.createdAt || '2026-12-01').slice(0, 10);
+  // `createdAt` is an ISO instant in UTC. Slicing it would name the UTC day, and a
+  // movement at 2026-12-07T20:00Z belongs to the Jakarta day 2026-12-08 — the
+  // drill-down for the sliced day would then come back empty. Shift to +07:00
+  // before taking the date part.
+  const newestMovementAt = movementSample.json?.data?.[0]?.createdAt;
+  const movementDay = newestMovementAt
+    ? new Date(new Date(newestMovementAt).getTime() + 7 * 3600 * 1000).toISOString().slice(0, 10)
+    : '2026-12-01';
   const movementRange = { from: movementDay, to: movementDay };
+  // The drill-down screen must document the FILTERED call it actually shows
+  // (`from`/`to`/`limit`), not the bare `limit=1` probe used to pick the day.
+  const movementDrilldown = await api(
+    'GET',
+    `/api/branch-stocks/movements?from=${movementRange.from}&to=${movementRange.to}&limit=3`,
+    { token, branchId: movementBranch.id },
+  );
   const stockMovementReport = await api(
     'GET',
     `/api/reports/stock-movements?from=${movementRange.from}&to=${movementRange.to}`,
     { token, branchId: movementBranch.id },
   );
-  console.log('movement branch:', movementBranch?.id, (stockMovementReport.json?.data?.items || []).length, 'card(s) on', movementDay);
+  // Consolidated sample: same window, no X-Branch-Id. It has to be captured
+  // separately because its row shape differs (branchId/branchName per row,
+  // data.branchId null) and the branch-scoped sample cannot stand in for it.
+  const stockMovementReportAll = await api(
+    'GET',
+    `/api/reports/stock-movements?from=${movementRange.from}&to=${movementRange.to}`,
+    { token },
+  );
+  console.log('movement branch:', movementBranch?.id, (stockMovementReport.json?.data?.items || []).length, 'card(s) on', movementDay,
+    '| consolidated:', (stockMovementReportAll.json?.data?.items || []).length);
   // The per-nota report needs a range that actually HAS notas, so it is captured
   // against `orderBranch` (the first branch that returned orders) rather than the
   // central branch, which is empty.
@@ -908,13 +931,19 @@ function screen(url, method, request, response, opts) {
       },
 
       laporanStok_all: {
-        url: BASE + `/api/reports/stock-movements?from=${movementRange.from}&to=${movementRange.to}`,
-        method: 'GET',
-        request: { header: { Authorization: 'Bearer <token>' } },
+        ...screen(
+          `/api/reports/stock-movements?from=${movementRange.from}&to=${movementRange.to}`,
+          'GET',
+          { header: { Authorization: 'Bearer <token>' } },
+          stockMovementReportAll.json,
+          { listLimit: 2, maxDepth: 5 },
+        ),
         notes:
           'CONSOLIDATED (owner only, ALL scope): omit X-Branch-Id -> one row per (branch, service) and every row ' +
           'carries branchId/branchName. Quantities are NEVER summed across branches: two shelves holding 10 each ' +
-          'are two rows, not one row of 20, because a summed number exists on no shelf. `data.branchId` is null ' +
+          'are two rows, not one row of 20, because a summed number exists on no shelf. `data.totals` IS a grand ' +
+          'total across the rows shown — a cross-branch piece count for the header line, NOT the contents of any ' +
+          'single shelf; label it as such and never use it to reconcile one branch. `data.branchId` is null ' +
           'and `data.branchName` reads "ALL BRANCHES". Branch-scoped callers are always pinned to their own ' +
           'branch. Range guards: both dates are required (YYYY-MM-DD), `from` may not be after `to`, and the ' +
           'window may not exceed 366 days — all three are 400.',
@@ -935,7 +964,7 @@ function screen(url, method, request, response, opts) {
           `/api/branch-stocks/movements?from=${movementRange.from}&to=${movementRange.to}`,
           'GET',
           { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': movementBranch.id } },
-          movementSample.json,
+          movementDrilldown.json,
           { listLimit: 3, maxDepth: 4 },
         ),
         notes:

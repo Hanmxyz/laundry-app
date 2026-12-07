@@ -419,9 +419,9 @@ describe('docs/apicontractMobile.json', () => {
 
   it('documents the stock card as never summing quantities across branches', () => {
     // Two shelves holding 10 each are two rows, not one row of 20: a summed
-    // number exists on no shelf. The consolidated screen has no captured body
-    // (the generator runs as a single-branch caller), so the rule lives in the
-    // note — and that note is the contract.
+    // number exists on no shelf. The consolidated call IS captured (no
+    // X-Branch-Id), so the row shape — and the fact that every row names its own
+    // branch — is in the document, not just in a note.
     const screen = contract.laporanStok_all;
 
     expect(screen.method).toBe('GET');
@@ -430,6 +430,26 @@ describe('docs/apicontractMobile.json', () => {
     expect(screen.notes).toContain('NEVER summed across branches');
     expect(screen.notes).toContain('branchId');
     expect(screen.notes).toContain('366');
+
+    const data = screen.response.data;
+    const rows: Array<Record<string, unknown>> = data.items;
+
+    // Header of a consolidated read: no single branch owns the result.
+    expect(data.branchId).toBeNull();
+    expect(data.branchName).toBe('ALL BRANCHES');
+    expect(rows.length).toBeGreaterThan(0);
+
+    // Row identity is (branch, service), so the branch travels on the row.
+    for (const row of rows) {
+      expect(typeof row.branchId).toBe('number');
+      expect(typeof row.branchName).toBe('string');
+      expect(row.branchName).not.toBe('');
+    }
+
+    // `totals` sums the rows for the footer, which is exactly why the note has to
+    // say it is a cross-branch count and not one shelf.
+    expect(screen.notes).toContain('cross-branch');
+    expect(typeof data.totals.closing).toBe('number');
   });
 
   it('documents the movement drill-down as the signed ledger behind one card row', () => {
