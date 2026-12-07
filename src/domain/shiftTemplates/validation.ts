@@ -32,6 +32,20 @@ const windowTimes = {
   endTime: hhmm,
 };
 
+/**
+ * Lateness tolerance for the CLOSE of this window, in minutes after `endTime`.
+ *
+ * Upper bound is 12 hours: the grace only decides `late`, so a huge value would
+ * make the flag meaningless rather than dangerous — but it would also mean a
+ * shift can be closed "on time" a day later, which is not a tolerance, it is a
+ * disabled flag. Omitted on create = the schema default (60).
+ */
+const closeGrace = z
+  .number({ message: 'closeGraceMinutes must be an integer between 0 and 720' })
+  .int('closeGraceMinutes must be an integer between 0 and 720')
+  .min(0, 'closeGraceMinutes cannot be negative')
+  .max(720, 'closeGraceMinutes cannot exceed 720 (12 hours)');
+
 function rejectEmptyWindow(
   value: { startTime?: string; endTime?: string },
   ctx: z.RefinementCtx
@@ -48,6 +62,7 @@ export const createShiftTemplateSchema = z
   .object({
     name: templateName,
     ...windowTimes,
+    closeGraceMinutes: closeGrace.optional(),
     branchId: forbiddenBranchId,
   })
   .strict()
@@ -59,6 +74,7 @@ export const updateShiftTemplateSchema = z
     name: templateName.optional(),
     startTime: hhmm.optional(),
     endTime: hhmm.optional(),
+    closeGraceMinutes: closeGrace.optional(),
     branchId: forbiddenBranchId,
   })
   .strict()

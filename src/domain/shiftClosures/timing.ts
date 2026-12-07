@@ -9,15 +9,20 @@
  * There is deliberately NO upper bound. A close three days late is still a
  * legitimate close of a drawer somebody forgot to count; refusing it would
  * leave the shift permanently unclosed and the money unaccounted. Lateness is
- * reported instead of punished: past `endAt + CLOSE_GRACE_MINUTES` the close
- * succeeds with `late = true`.
+ * reported instead of punished: past `endAt + grace` the close succeeds with
+ * `late = true`.
+ *
+ * The grace itself is NOT a module constant — it is `closeGraceMinutes` on the
+ * template, because the windows it describes are branch-defined and uneven. A
+ * fixed hour is half of a two-hour shift and nothing on a twelve-hour one. The
+ * fallback below only covers a template that predates the column.
  *
  * The two usecases call this instead of each rolling its own window check, so
  * the rule cannot drift between the Android "TutupKasir" button and the
  * session-end auto close.
  */
 import { ConflictError } from '../../config/errors';
-import { hhmmToMinutes, shiftWindow } from '../shared/jakarta';
+import { CLOSE_GRACE_MINUTES, hhmmToMinutes, shiftWindow } from '../shared/jakarta';
 
 /** The fields of a shift template this guard needs — nothing else. */
 export interface CloseTimingTemplate {
@@ -26,6 +31,8 @@ export interface CloseTimingTemplate {
   startTime: string;
   /** `HH:MM` — window end, exclusive. Earlier than start = midnight crossing. */
   endTime: string;
+  /** Minutes after `endTime` that still count as on time. Absent = one hour. */
+  closeGraceMinutes?: number;
 }
 
 /** `minutes` after midnight -> `HH:MM`, rolling past 1440 back onto the clock. */
@@ -50,7 +57,8 @@ export function assertCloseAllowed(
 ): { late: boolean; endAt: Date; deadlineAt: Date } {
   const start = hhmmToMinutes(template.startTime);
   const end = hhmmToMinutes(template.endTime);
-  const { endAt, deadlineAt } = shiftWindow(businessDate, start, end);
+  const grace = template.closeGraceMinutes ?? CLOSE_GRACE_MINUTES;
+  const { endAt, deadlineAt } = shiftWindow(businessDate, start, end, grace);
 
   if (now.getTime() < endAt.getTime()) {
     // Name the shift, its window and the first instant a close is accepted, so

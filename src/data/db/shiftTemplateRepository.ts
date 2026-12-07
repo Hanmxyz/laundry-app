@@ -43,6 +43,7 @@ function toRecord(row: Prisma.ShiftTemplateGetPayload<object>): ShiftTemplateRec
     name: row.name,
     startTime: toHhmm(row.startTime),
     endTime: toHhmm(row.endTime),
+    closeGraceMinutes: row.closeGraceMinutes,
     isActive: row.isActive,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -98,6 +99,9 @@ export class PrismaShiftTemplateRepository implements ShiftTemplateRepository {
           name: input.name,
           startTime: new Date(`1970-01-01T${input.startTime}:00.000Z`),
           endTime: new Date(`1970-01-01T${input.endTime}:00.000Z`),
+          ...(input.closeGraceMinutes !== undefined
+            ? { closeGraceMinutes: input.closeGraceMinutes }
+            : {}),
           isActive: true,
         },
       });
@@ -118,6 +122,9 @@ export class PrismaShiftTemplateRepository implements ShiftTemplateRepository {
             : {}),
           ...(input.endTime !== undefined
             ? { endTime: new Date(`1970-01-01T${input.endTime}:00.000Z`) }
+            : {}),
+          ...(input.closeGraceMinutes !== undefined
+            ? { closeGraceMinutes: input.closeGraceMinutes }
             : {}),
         },
       });

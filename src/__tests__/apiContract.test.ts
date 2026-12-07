@@ -28,6 +28,7 @@ import { describe, expect, it } from 'vitest';
 // The validator, not a copy of it: the documented example is parsed against the
 // same schema the route uses, so an example the API would reject fails the gate.
 import { createServiceSchema } from '../domain/services/validation';
+import { createShiftTemplateSchema } from '../domain/shiftTemplates/validation';
 
 // `process.cwd()`, not `import.meta.url`: this project compiles to CommonJS
 // (`tsconfig.module: "commonjs"`), so `tsc` rejects `import.meta` outright. The
@@ -658,10 +659,28 @@ describe('docs/apicontractMobile.json', () => {
     expect(create.response.data.isActive).toBe(true);
     expect(create.request.body.startTime).toMatch(/^\d{2}:\d{2}$/);
 
+    // The grace is part of the WINDOW, not a global constant: the sample has to
+    // carry a non-default value or a client cannot tell the field exists, and
+    // the sample must round-trip through the real schema.
+    expect(create.request.body.closeGraceMinutes).toBe(90);
+    expect(create.response.data.closeGraceMinutes).toBe(90);
+    expect(createShiftTemplateSchema.safeParse(create.request.body).success).toBe(true);
+    // The range is enforced by the schema the route uses, not just documented.
+    expect(createShiftTemplateSchema.safeParse({ ...create.request.body, closeGraceMinutes: 0 }).success).toBe(true);
+    expect(createShiftTemplateSchema.safeParse({ ...create.request.body, closeGraceMinutes: 721 }).success).toBe(false);
+    expect(createShiftTemplateSchema.safeParse({ ...create.request.body, closeGraceMinutes: -1 }).success).toBe(false);
+    // The list is captured after the PUT above, so its row already carries the
+    // moved grace — proof that the column is read back, not echoed.
+    expect(list.response.data[0].closeGraceMinutes).toBe(45);
+    expect(list.notes).toContain('closeGraceMinutes');
+
     // Update: content only — the window moved, the status did not.
     const update = api.shiftTemplate_update;
     expect(update.method).toBe('PUT');
     expect(update.response.data.isActive).toBe(true);
+    expect(update.request.body.closeGraceMinutes).toBe(45);
+    expect(update.response.data.closeGraceMinutes).toBe(45);
+    expect(update.notes).toContain('closeGraceMinutes');
 
     // The refusal a client hits when it treats isActive as an updateable field.
     // Asserted on the REPLAYED body, because the whole point is that the message

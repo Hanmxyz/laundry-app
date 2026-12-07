@@ -326,7 +326,10 @@ function screen(url, method, request, response, opts) {
   // one branch may not overlap — and it would also leak into the list sample
   // below, so the drop comes first.
   const SHIFT_FIXTURE = 'Shift Fixture';
-  const shiftFixtureWindow = { startTime: '03:00', endTime: '03:30' };
+  // `closeGraceMinutes` is part of the window, not a global setting: this
+  // fixture ships a non-default value so the sample proves the field is really
+  // per-template instead of echoing the column default back at the client.
+  const shiftFixtureWindow = { startTime: '03:00', endTime: '03:30', closeGraceMinutes: 90 };
   const dropShiftFixture = async () => {
     const { prisma } = require('../dist/config/database');
     await prisma.shiftTemplate.deleteMany({ where: { branchId: branch.id, name: SHIFT_FIXTURE } });
@@ -348,7 +351,7 @@ function screen(url, method, request, response, opts) {
   const shiftUpdate = await api('PUT', `/api/shift-templates/${shiftFixtureId}`, {
     token,
     branchId: branch.id,
-    body: { endTime: '03:45' },
+    body: { endTime: '03:45', closeGraceMinutes: 45 },
   });
 
   // The refusal a client hits when it sends isActive to PUT. Replayed, not
@@ -371,7 +374,7 @@ function screen(url, method, request, response, opts) {
   // `businessDate` is YESTERDAY on the Jakarta clock: any template window has
   // already ended by then, so the auto close passes its timing guard whatever
   // time of day this generator runs at — and the settle lands well past the
-  // 60-minute grace, which is exactly the `late: true` half of the rule.
+  // fixture's grace, which is exactly the `late: true` half of the rule.
   //
   // A closure row cannot be removed through the API (there is no delete route),
   // so the fixture is dropped straight from the DB right after the capture. It
@@ -975,6 +978,7 @@ function screen(url, method, request, response, opts) {
           'filters: ?isActive=true|false|1|0 (exact match, coerced to a boolean — any other spelling is ignored, not a 400), ?search= (name, case-insensitive), ?page=&limit= (limit max 100), ?sort=&sortDir=asc|desc (sort fields: id, name, startTime, endTime, isActive, createdAt; default startTime asc)',
           'the query string is NOT a tenant selector: ?branchId= is ignored, the branch comes from the session or X-Branch-Id',
           'A shift window is [startTime, endTime) in Jakarta wall-clock time; two templates of one branch may not overlap, and that guard counts INACTIVE rows too — deactivating a window does not free the hours, so retire it only when the window is gone for good',
+          'each row carries `closeGraceMinutes` — the tolerance after endTime before a close counts as `late`. It belongs to the window, so the close hour follows the shift hour instead of a fixed hour shared by every branch',
           'isActive=false is NOT a soft delete of history: orders already stamped with that shiftId keep it, and the reports still resolve the template name',
           'Write surface: POST /api/shift-templates (create), PUT /api/shift-templates/:id (content only), PATCH /api/shift-templates/:id/status (the ONLY way to flip isActive). There is no DELETE route in this family',
         ].join('; '),
@@ -983,11 +987,12 @@ function screen(url, method, request, response, opts) {
       shiftTemplate_create: {
         ...screen('/api/shift-templates', 'POST', {
           header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
-          body: { name: 'Shift Fixture', startTime: '03:00', endTime: '03:30' },
+          body: { name: 'Shift Fixture', startTime: '03:00', endTime: '03:30', closeGraceMinutes: 90 },
         }, shiftCreate.json),
         notes: [
           'branchId comes from the session (X-Branch-Id); sending it in the body is a 400 — a shift belongs to exactly one branch and is never created cross-branch',
           'startTime/endTime are "HH:MM" strings, stored as minutes-of-day — NOT instants, so a client must never send a full ISO timestamp',
+          'closeGraceMinutes is OPTIONAL: how many minutes after endTime still count as an ON-TIME close. Omitted = 60 (the column default). 0 is legal and means punctual only. Range 0..720. It is a property of the WINDOW, not a global setting, because branch windows are uneven — one hour is half of a two-hour shift and nothing on a twelve-hour one',
           'a new template is born isActive:true — there is no isActive field on create',
           '409 when the name is taken in the branch, and 409 when the window overlaps any other template of the branch (message names the colliding shift)',
           'startTime == endTime is a 409: a window must cover at least one minute',
@@ -997,10 +1002,11 @@ function screen(url, method, request, response, opts) {
       shiftTemplate_update: {
         ...screen('/api/shift-templates/:id', 'PUT', {
           header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
-          body: { endTime: '03:45' },
+          body: { endTime: '03:45', closeGraceMinutes: 45 },
         }, shiftUpdate.json),
         notes: [
-          'CONTENT ONLY: name, startTime, endTime — at least one is required, and an empty body is a 400',
+          'CONTENT ONLY: name, startTime, endTime, closeGraceMinutes — at least one is required, and an empty body is a 400',
+          'changing closeGraceMinutes only moves the `late` boundary: a closure already SETTLED keeps the `late` it was written with, while an auto-closed row still waiting for its drawer count is judged against the template as it stands when the cashier finally counts',
           'isActive is NOT accepted here. The schema is strict, so sending it is a 400 "Unrecognized key" — see shiftTemplate_update_rejects_status',
           'the overlap guard excludes the row being edited and re-checks the new window against the branch',
           'a template of another branch is a 404, never a 403',
@@ -1182,7 +1188,7 @@ function screen(url, method, request, response, opts) {
         notes:
           'Server RECOMPUTES the recap and freezes it. Closing is a SETTLEMENT, so two timing rules apply. ' +
           '(1) The shift window must have ENDED: a close while the template window still contains the clock is 409 "has not ended", and the message names the earliest close time in Jakarta HH:MM — surface it, do not retry blindly. ' +
-          '(2) The grace is 60 minutes after the window end. Inside it the close is punctual (`late: false`); at or past it the close still succeeds with 201 but is flagged `late: true`. There is NO upper bound — a close three days late is accepted and simply reported as late, so never hide the button. ' +
+          '(2) The grace is the TEMPLATE\'s `closeGraceMinutes` after the window end (default 60, 0 = punctual only). Inside it the close is punctual (`late: false`); at or past it the close still succeeds with 201 but is flagged `late: true`. The grace is per shift on purpose — branch windows are uneven, so one fixed hour would be half of a two-hour shift and nothing on a twelve-hour one. There is NO upper bound — a close three days late is accepted and simply reported as late, so never hide the button. ' +
           '`physicalCash` is REQUIRED here (400 without it) and is the drawer count; `variance` = physicalCash - cash is computed server-side, never sent. ' +
           'The response carries `settledAt` (ISO instant the drawer was counted), `late` (boolean, null only when not settled) and `settled` (derived: settledAt != null). ' +
           'A midnight-crossing window (e.g. 22:00-08:00) ends on the FOLLOWING calendar day, and the grace is measured from that real end, not from the date the shift is filed under. ' +
@@ -1195,7 +1201,7 @@ function screen(url, method, request, response, opts) {
         url: BASE + '/api/shift-closures/auto',
         method: 'POST',
         request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id }, body: { businessDate: '2026-12-02', shiftTemplateId: 1 } },
-        notes: 'Auto-close fired by the app when a staff ends their session. Same close-timing rule as the manual close: 409 "has not ended" while the template window still contains the clock, and the 60-minute grace only decides `late` — it never refuses. Other guards: 409 when a PENDING void request blocks, 409 "already closed" for a second close (idempotent with manual POST /api/shift-closures via the same unique constraint). An auto close SETTLES NOTHING: `physicalCash`, `variance`, `settledAt`, `late` and `settledBy` all come back NULL and `settled` is false, because the last staff clocking out is not a drawer count. That is the CLOSED_UNSETTLED state, and it is not a dead end: any cashier of the branch (or its admin) counts the drawer later with PATCH /api/shift-closures/:id/settle { physicalCash }, which fills `physicalCash`/`variance`/`settledAt`/`late`/`settledBy` on the SAME row — it never creates a second closure. The count is accepted only ONCE (a second settle is 409), and only after the shift window has ENDED: inside the 1-hour grace `late` is false, past it the settle still succeeds with `late: true` and no upper bound. `physicalCash` is NOT accepted here. closedBy = the calling staff.',
+        notes: 'Auto-close fired by the app when a staff ends their session. Same close-timing rule as the manual close: 409 "has not ended" while the template window still contains the clock, and the `closeGraceMinutes` of the template only decides `late` — it never refuses. Other guards: 409 when a PENDING void request blocks, 409 "already closed" for a second close (idempotent with manual POST /api/shift-closures via the same unique constraint). An auto close SETTLES NOTHING: `physicalCash`, `variance`, `settledAt`, `late` and `settledBy` all come back NULL and `settled` is false, because the last staff clocking out is not a drawer count. That is the CLOSED_UNSETTLED state, and it is not a dead end: any cashier of the branch (or its admin) counts the drawer later with PATCH /api/shift-closures/:id/settle { physicalCash }, which fills `physicalCash`/`variance`/`settledAt`/`late`/`settledBy` on the SAME row — it never creates a second closure. The count is accepted only ONCE (a second settle is 409), and only after the shift window has ENDED: inside the template grace `late` is false, past it the settle still succeeds with `late: true` and no upper bound. `physicalCash` is NOT accepted here. closedBy = the calling staff.',
       },
 
       tutupKasir_settle: {
@@ -1209,7 +1215,7 @@ function screen(url, method, request, response, opts) {
           'it UPDATEs the existing row: `physicalCash`, `variance` (= physicalCash - cash, server-computed), `settledAt`, `late` and `settledBy`/`settledByName` are filled in; the row count never grows, so the one-closure-per-(branch,date,shift) rule survives',
           'the count is written ONCE: a second settle of the same row is 409 "already settled", and a row a MANUAL close already settled is 409 too — a settled closure is immutable history',
           'the snapshot is NOT recomputed — it was frozen at close time and settling must not rewrite it',
-          'same timing rule as the close: the shift window must have ENDED (409 "has not ended" otherwise, which in practice never happens for an auto-closed row), inside the 60-minute grace `late: false`, past it the settle still succeeds with `late: true` and no upper bound. The sample above is past the grace, hence `late: true`',
+          'same timing rule as the close: the shift window must have ENDED (409 "has not ended" otherwise, which in practice never happens for an auto-closed row), inside the template\'s `closeGraceMinutes` `late: false`, past it the settle still succeeds with `late: true` and no upper bound. The sample above is past the grace, hence `late: true`',
           '200, not 201: nothing is created. 404 for an unknown id and for another branch\'s row (a foreign closure does not exist for this caller — never 403)',
           'GUARD: canUpdate on menu "shiftClosures" — KASIR and ADMIN_CABANG both hold it, because the drawer is counted by the cashier who worked the shift, not only by the owner',
         ].join('; '),

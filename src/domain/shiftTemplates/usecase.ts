@@ -84,6 +84,9 @@ export class CreateShiftTemplateUsecase {
       name,
       startTime: payload.startTime,
       endTime: payload.endTime,
+      ...(payload.closeGraceMinutes !== undefined
+        ? { closeGraceMinutes: payload.closeGraceMinutes }
+        : {}),
     };
 
     return this.repository.create(input);
@@ -110,6 +113,7 @@ export class UpdateShiftTemplateUsecase {
     if (payload.name !== undefined) data.name = payload.name.trim();
     if (payload.startTime !== undefined) data.startTime = payload.startTime;
     if (payload.endTime !== undefined) data.endTime = payload.endTime;
+    if (payload.closeGraceMinutes !== undefined) data.closeGraceMinutes = payload.closeGraceMinutes;
 
     const newStart = data.startTime ?? existing.startTime;
     const newEnd = data.endTime ?? existing.endTime;

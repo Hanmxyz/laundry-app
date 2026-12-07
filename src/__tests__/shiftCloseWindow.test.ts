@@ -4,9 +4,12 @@
  * The rules under test:
  *   * a close is only accepted once the shift window has ENDED — closing while
  *     the window still contains `now` is 409 'has not ended',
- *   * inside the 60-minute grace after `endAt` the close is punctual
- *     (`late === false`); at or past it the close still succeeds but is
- *     flagged `late === true`, with NO upper bound (three days late is 201),
+ *   * inside the grace after `endAt` the close is punctual (`late === false`);
+ *     at or past it the close still succeeds but is flagged `late === true`,
+ *     with NO upper bound (three days late is 201),
+ *   * the grace length comes from the TEMPLATE (`closeGraceMinutes`), not from a
+ *     module constant — the same 30-minute delay is punctual on one window and
+ *     late on another,
  *   * a midnight-crossing window resolves `endAt` on the FOLLOWING calendar
  *     day, so its grace window is measured from the real end, not from the
  *     date the shift was filed under,
@@ -127,6 +130,10 @@ interface Fixtures {
   templateBlocked: number;
   /** Ended 30 min ago; used only for the auto close. */
   templateAuto: number;
+  /** Ended 30 min ago with a 0-minute grace — punctual only, so it is late. */
+  templateNoGrace: number;
+  /** Ended 90 min ago with a 4-hour grace — comfortably on time. */
+  templateWideGrace: number;
   orderBlocked: number;
 }
 
@@ -176,13 +183,14 @@ beforeAll(async () => {
   fx.kasir = (await mkUser('kasir')).id;
   fx.owner = (await mkUser('owner')).id;
 
-  const mkTemplate = (label: string, window: { startTime: string; endTime: string }) =>
+  const mkTemplate = (label: string, window: { startTime: string; endTime: string }, closeGraceMinutes?: number) =>
     prisma.shiftTemplate.create({
       data: {
         branchId: branch.id,
         name: `CloseWindow ${label} ${RUN}`,
         startTime: new Date(`1970-01-01T${window.startTime}:00.000Z`),
         endTime: new Date(`1970-01-01T${window.endTime}:00.000Z`),
+        ...(closeGraceMinutes !== undefined ? { closeGraceMinutes } : {}),
         isActive: true,
       },
     });
@@ -195,6 +203,8 @@ beforeAll(async () => {
   fx.templateNoCash = (await mkTemplate('nocash', GRACE)).id;
   fx.templateBlocked = (await mkTemplate('blocked', GRACE)).id;
   fx.templateAuto = (await mkTemplate('auto', GRACE)).id;
+  fx.templateNoGrace = (await mkTemplate('nograce', GRACE, 0)).id;
+  fx.templateWideGrace = (await mkTemplate('widegrace', LATE, 240)).id;
 
   // An order in the BLOCKED shift with a PENDING void request — a shift with an
   // unresolved void cannot be frozen.
@@ -319,6 +329,37 @@ describe('POST /api/shift-closures — close window', () => {
     expect(res.status).toBe(201);
     expect(res.body.data.late).toBe(true);
     expect(res.body.data.settled).toBe(true);
+  }, 30_000);
+
+  it('reads the grace from the TEMPLATE: a 0-minute grace makes a 30-min close late', async () => {
+    const token = await loginToken(email('kasir'));
+
+    const res = await postClose(token, {
+      businessDate: GRACE.businessDate,
+      shiftTemplateId: fx.templateNoGrace,
+      physicalCash: '0.00',
+    });
+
+    // Same 30-minute delay the punctual case above accepts, but this window
+    // allows no tolerance at all. If the grace were still a module constant the
+    // two cases would agree, which is exactly the bug this covers.
+    expect(res.status).toBe(201);
+    expect(res.body.data.late).toBe(true);
+  }, 30_000);
+
+  it('reads the grace from the TEMPLATE: a 4-hour grace makes a 90-min close on time', async () => {
+    const token = await loginToken(email('kasir'));
+
+    const res = await postClose(token, {
+      businessDate: LATE.businessDate,
+      shiftTemplateId: fx.templateWideGrace,
+      physicalCash: '0.00',
+    });
+
+    // 90 minutes after the end is `late` on the default 60-minute grace and on
+    // time here — a long window can afford the handover the short one cannot.
+    expect(res.status).toBe(201);
+    expect(res.body.data.late).toBe(false);
   }, 30_000);
 
   it('accepts a close three days after the window end — lateness is reported, never refused', async () => {

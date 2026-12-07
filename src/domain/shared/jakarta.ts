@@ -156,16 +156,23 @@ export function shiftBusinessDate(now: Date, start: number, end: number): string
  *
  * `endAt` is `startAt` plus the window duration, so a midnight-crossing shift
  * ends on the following calendar day without any modular minute arithmetic.
- * `deadlineAt` is the end of the grace window (`CLOSE_GRACE_MINUTES`), i.e. the
- * instant from which a close counts as late.
+ * `deadlineAt` is the end of the grace window, i.e. the instant from which a
+ * close counts as late.
+ *
+ * `graceMinutes` comes from the TEMPLATE, not from this module: a branch defines
+ * its own window lengths, so a single tolerance cannot describe all of them.
+ * The parameter defaults to `CLOSE_GRACE_MINUTES` only so callers that have no
+ * template row at hand (reporting, ad-hoc arithmetic) still get the historical
+ * one hour instead of having to invent a number.
  */
 export function shiftWindow(
   businessDate: string,
   start: number,
-  end: number
+  end: number,
+  graceMinutes: number = CLOSE_GRACE_MINUTES
 ): { startAt: Date; endAt: Date; deadlineAt: Date } {
   const startAt = jakartaDateAtMinutesUtc(businessDate, start);
   const endAt = new Date(startAt.getTime() + shiftDurationMinutes(start, end) * MINUTE_MS);
-  const deadlineAt = new Date(endAt.getTime() + CLOSE_GRACE_MINUTES * MINUTE_MS);
+  const deadlineAt = new Date(endAt.getTime() + graceMinutes * MINUTE_MS);
   return { startAt, endAt, deadlineAt };
 }

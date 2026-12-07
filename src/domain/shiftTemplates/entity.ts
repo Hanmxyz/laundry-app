@@ -20,6 +20,13 @@ export interface ShiftTemplateRecord {
   startTime: string;
   /** `HH:MM` — window end, exclusive. Earlier than start = midnight crossing. */
   endTime: string;
+  /**
+   * Minutes after `endTime` that still count as an ON-TIME close. Belongs to
+   * the template because a branch's windows are not the same length: one hour
+   * of tolerance is half a two-hour shift and barely a coffee break on a
+   * twelve-hour one. 0 = punctual only.
+   */
+  closeGraceMinutes: number;
   isActive: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -36,6 +43,8 @@ export interface CreateShiftTemplateInput {
   name: string;
   startTime: string;
   endTime: string;
+  /** Omitted = the schema default (60). */
+  closeGraceMinutes?: number;
 }
 
 /** Every field optional; the branch is never updatable — a row cannot change tenant. */
@@ -43,4 +52,5 @@ export interface UpdateShiftTemplateInput {
   name?: string;
   startTime?: string;
   endTime?: string;
+  closeGraceMinutes?: number;
 }

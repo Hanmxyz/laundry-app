@@ -414,6 +414,8 @@ model ShiftTemplate {
   name      String   @map("name") @db.VarChar(100)
   startTime DateTime @map("start_time") @db.Time(0)
   endTime   DateTime @map("end_time") @db.Time(0)
+  /// Minutes after `endTime` that still count as an ON-TIME close. 0 = punctual only.
+  closeGraceMinutes Int  @default(60) @map("close_grace_minutes")
   isActive  Boolean  @default(true) @map("is_active")
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
