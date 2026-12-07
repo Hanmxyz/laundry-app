@@ -700,12 +700,20 @@ function screen(url, method, request, response, opts) {
       // `kind` is the mode: OPERATIONAL moves money only, RESTOCK moves money AND
       // raises the branch's shelf counter. `items` is `[]` for every operational
       // row, never null.
-      pengeluaran: screen(
-        '/api/expenses?from=2026-12-01&to=2026-12-31',
-        'GET',
-        { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': expenseBranch.id } },
-        expenses.json
-      ),
+      pengeluaran: {
+        ...screen(
+          '/api/expenses?from=2026-12-01&to=2026-12-31',
+          'GET',
+          { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': expenseBranch.id } },
+          expenses.json
+        ),
+        notes:
+          'Every row carries `kind`: OPERATIONAL moves money only and always ships `items: []` (never null); ' +
+          'RESTOCK moves money AND raised the branch shelf, and ships one populated item per purchased service — ' +
+          'the exact item shape is in pengeluaran_restock_create.response.data.items. `?kind=RESTOCK` filters to ' +
+          'purchases only, an unknown value is ignored rather than a 400. A voided row (status INACTIVE) stays on ' +
+          'the list, which is why money-out reports must filter on status.',
+      },
 
       pengeluaran_create: {
         url: BASE + '/api/expenses',

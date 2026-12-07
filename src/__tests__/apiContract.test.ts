@@ -323,6 +323,12 @@ describe('docs/apicontractMobile.json', () => {
       // Money is a 2-decimal STRING, the same as every other money field.
       expect(String(row.amount)).toMatch(/^-?\d+\.\d{2}$/);
     }
+
+    // The list sample only ever shows an OPERATIONAL row (`items: []`), so the
+    // note is what tells the client a RESTOCK row carries populated items and
+    // where the item shape lives. Without it, `items: []` reads as "always empty".
+    expect(contract.pengeluaran.notes).toContain('pengeluaran_restock_create');
+    expect(contract.pengeluaran.notes).toContain('kind=RESTOCK');
   });
 
   it('documents the restock body as lines, with the amount derived server-side', () => {

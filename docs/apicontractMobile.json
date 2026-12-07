@@ -1068,7 +1068,8 @@
           "total": 1,
           "totalPages": 1
         }
-      }
+      },
+      "notes": "Every row carries `kind`: OPERATIONAL moves money only and always ships `items: []` (never null); RESTOCK moves money AND raised the branch shelf, and ships one populated item per purchased service — the exact item shape is in pengeluaran_restock_create.response.data.items. `?kind=RESTOCK` filters to purchases only, an unknown value is ignored rather than a 400. A voided row (status INACTIVE) stays on the list, which is why money-out reports must filter on status."
     },
     "pengeluaran_create": {
       "url": "http://localhost:3100/api/expenses",
