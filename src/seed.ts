@@ -40,6 +40,7 @@
 import bcrypt from 'bcrypt';
 import { prisma } from './config/database';
 import { env } from './config/env';
+import { UNIT_CATALOG } from './domain/units/catalog';
 
 const BCRYPT_ROUNDS = 10;
 
@@ -182,15 +183,12 @@ interface SeedUnit {
   name: string;
 }
 
-const UNITS: SeedUnit[] = [
-  { code: 'KG', name: 'Kilogram' },
-  { code: 'PCS', name: 'Pieces' },
-  { code: 'METER', name: 'Meter' },
-  // Bulk liquid sold by the jerrycan (detergent/softener refill). The code
-  // matches the `UnitType` enum value the service catalogue already accepts, so
-  // a service created with unitType JERIGEN resolves to this lookup row.
-  { code: 'JERIGEN', name: 'Jerrycan' },
-];
+/**
+ * The `units` lookup — imported from the domain catalogue so the list has one
+ * home and a test can check it against `UnitType` without running this script.
+ * See `src/domain/units/catalog.ts` for why the coverage matters.
+ */
+const UNITS: SeedUnit[] = UNIT_CATALOG;
 
 interface SeedCategory {
   code: string;
