@@ -173,6 +173,7 @@ model User {
   branchServicePrices   BranchServicePrice[] @relation("BranchServicePriceUpdaters")
   priceHistories        PriceHistory[]      @relation("PriceHistoryChangers")
   loyaltySettings       LoyaltySettings[]  @relation("LoyaltySettingsUpdaters")
+  loadPromoSettings     LoadPromoSettings[] @relation("LoadPromoSettingsUpdaters")
 
   @@index([branchId])
   @@map("users")
@@ -553,6 +554,16 @@ model OrderItem {
   qty       Decimal  @map("qty") @db.Decimal(10, 3)
   unitPrice Decimal  @map("unit_price") @db.Decimal(14, 2)
   subtotal  Decimal  @map("subtotal") @db.Decimal(14, 2)
+  /// The line price BEFORE any line-level discount (today: identical to
+  /// `subtotal`). Wave 13 stores the LOAD promo reward per line so the ledger
+  /// itself proves which line was discounted instead of the code remembering.
+  grossAmount Decimal @default(0) @map("gross_amount") @db.Decimal(14, 2)
+  /// The LOAD promo reward applied to THIS line; 0.00 = no reward. Capped at
+  /// `unitPrice` by the write path, so a line can never go negative. At most one
+  /// reward per nota, and it is never spread across the other lines.
+  discountAmount Decimal @default(0) @map("discount_amount") @db.Decimal(14, 2)
+  /// The label printed next to the discount (NULL when there is none).
+  discountLabel  String?  @map("discount_label") @db.VarChar(60)
   /// Row order on the printed nota (Android: urutan).
   sortOrder Int      @default(0) @map("sort_order")
   notes     String?  @map("notes") @db.Text
@@ -884,6 +895,38 @@ model LoyaltySettings {
   updater User? @relation("LoyaltySettingsUpdaters", fields: [updatedBy], references: [id], onDelete: SetNull)
 
   @@map("loyalty_settings")
+}
+
+/// The LOAD promo policy — the SINGLE global row (id = 1), no `branch_id`.
+///
+/// "Every Nth PAID load is free" is a shop-wide marketing rule owned by the
+/// central office, exactly like `promos` and `loyalty_settings`, so a
+/// per-branch threshold would be a number that describes nothing.
+///
+/// `paidLoadsBefore` is the DYNAMIC threshold: 5 means five paid loads and the
+/// sixth is free, 9 means the tenth is free. No hardcoded 5 or 6 lives in the
+/// code — the operator owns this number.
+///
+/// `rewardAmount` is a FIXED NOMINAL rupiah figure (never a percentage), capped
+/// at the discounted line's unit price by the write path so a line can never go
+/// negative.
+///
+/// `isActive` ships FALSE: the feature is OFF until the owner enables it, and
+/// every read path returns the flag so the client can hide it entirely.
+model LoadPromoSettings {
+  id              Int      @id @map("id")
+  /// FALSE = the promo does nothing anywhere.
+  isActive        Boolean  @default(false) @map("is_active")
+  /// Paid loads a member must complete before the next one is free (>= 0).
+  paidLoadsBefore Int      @default(5) @map("paid_loads_before")
+  /// The fixed nominal reward, in rupiah.
+  rewardAmount    Decimal  @default(10000.00) @map("reward_amount") @db.Decimal(14, 2)
+  updatedBy       Int?     @map("updated_by")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  updater User? @relation("LoadPromoSettingsUpdaters", fields: [updatedBy], references: [id], onDelete: SetNull)
+
+  @@map("load_promo_settings")
 }
 
 /// An OPTIONAL per-branch price override for one service (Android:

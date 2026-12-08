@@ -33,6 +33,10 @@ import coinMovementRouter from './presentasion/routers/coinMovements/coinMovemen
 // is GLOBAL (no branch_id), and the per-customer counter lives under
 // /api/customers/:id/loyalty in the customers router.
 import loyaltyRouter from './presentasion/routers/loyalty/loyaltyRouter';
+// Wave 13 — LOAD promo (promo load gratis). Also a GLOBAL settings family (no
+// branch_id): the per-customer status lives under
+// /api/customers/:id/load-promo in the customers router.
+import loadPromoRouter from './presentasion/routers/loadPromo/loadPromoRouter';
 
 const app = express();
 
@@ -94,6 +98,7 @@ app.use('/api/promos', promoRouter);
 // written by the price paths themselves; there is no write route.
 app.use('/api/price-histories', priceHistoryRouter);
 app.use('/api/loyalty-settings', loyaltyRouter);
+app.use('/api/load-promo-settings', loadPromoRouter);
 
 // ── Phase 3B — tenant-scoped master data ────────────────────────────────────
 // Customers and employees BELONG to a branch (non-nullable branch_id), so these

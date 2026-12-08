@@ -15,6 +15,7 @@ import {
   updateCustomer,
 } from '../../http/customerHandler';
 import { getCustomerLoyalty } from '../../http/loyaltyHandler';
+import { getCustomerLoadPromo } from '../../http/loadPromoHandler';
 
 const router = Router();
 
@@ -43,6 +44,16 @@ router.get('/', ...checkPermission('customers', 'canRead'), ...resolveScope, lis
  * the caller's branch is a 404 (never a 403 that confirms the id).
  */
 router.get('/:id/loyalty', ...checkPermission('loyalty', 'canRead'), ...resolveScope, getCustomerLoyalty);
+
+/**
+ * GET /api/customers/:id/load-promo — Wave 13 live LOAD promo reward status.
+ *
+ * Declared next to the loyalty route and BEFORE the `/:id` family for the same
+ * reason: Express would otherwise read `load-promo` as an id. Guarded by the
+ * `loadPromo` key (not `customers`) because the kasir customer screen holds
+ * loadPromo R while a customer-write grant alone must not reveal rewards.
+ */
+router.get('/:id/load-promo', ...checkPermission('loadPromo', 'canRead'), ...resolveScope, getCustomerLoadPromo);
 
 /** GET /api/customers/:id — outside the caller's scope this is a 404, not a 403. */
 router.get('/:id', ...checkPermission('customers', 'canRead'), ...resolveScope, getCustomer);

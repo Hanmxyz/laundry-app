@@ -67,8 +67,11 @@ const QTY_PATTERN = /^\d{1,7}(\.\d{1,3})?$/;
  * Rejecting `"10.005"` rather than silently rounding it is deliberate: a third
  * decimal on a rupiah amount is always a bug upstream, and rounding it here
  * would hide the bug in the ledger.
+ *
+ * EXPORTED so the other money-bearing payloads (the LOAD promo reward) reuse
+ * this exact rule instead of growing a second regex that can drift from it.
  */
-const money = z.union([z.string(), z.number()]).transform((value, ctx) => {
+export const money = z.union([z.string(), z.number()]).transform((value, ctx) => {
   const raw = typeof value === 'number' ? String(value) : value.trim();
 
   if (!MONEY_PATTERN.test(raw)) {

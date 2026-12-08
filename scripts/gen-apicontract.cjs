@@ -515,6 +515,19 @@ function screen(url, method, request, response, opts) {
   const loyalty = customers.json?.data?.[0]
     ? await api('GET', `/api/customers/${customers.json.data[0].id}/loyalty`, { token, branchId: customerBranch.id })
     : null;
+  // Wave 13 — LOAD promo. The member screen must be captured on a MEMBER,
+  // because a non-member answers a zeroed block that would document the wrong
+  // shape. Fall back to the first customer when this branch has no member yet
+  // (the sample is then the "not enrolled" answer, which is a real response too).
+  const loadPromoSettings = await api('GET', '/api/load-promo-settings', { token });
+  const loadPromoCustomer =
+    (customers.json?.data || []).find((c) => c.isMember === true) || customers.json?.data?.[0] || null;
+  const loadPromoMember = loadPromoCustomer
+    ? await api('GET', `/api/customers/${loadPromoCustomer.id}/load-promo`, {
+        token,
+        branchId: customerBranch.id,
+      })
+    : null;
   const custList = customers; // captured from customerBranch above
   const custToken = { token, branchId: customerBranch.id };
 
@@ -1432,6 +1445,35 @@ function screen(url, method, request, response, opts) {
         'freeSlotsAvailable = floor(qualifiedCount / freeEvery) - consumedFreeNotas(non-cancelled)',
         'useFree=true order: ALL items priced 0, total 0, LUNAS + PICKED_UP immediately, admin/superadmin only (kasir 403)',
         'void approved on a free nota returns the slot automatically',
+      ].join('; '),
+
+      // ---- LOAD promo (Wave 13) ----
+      load_promo_settings: screen('/api/load-promo-settings', 'GET', { header: { Authorization: 'Bearer <token>' } }, loadPromoSettings.json),
+
+      load_promo_set: {
+        url: BASE + '/api/load-promo-settings',
+        method: 'PUT',
+        request: { header: { Authorization: 'Bearer <superadmin token>' }, body: { isActive: true, paidLoadsBefore: 5, rewardAmount: '10000.00' } },
+        notes:
+          'Owner (superadmin) only — a branch admin is 403 even holding canUpdate. Every field optional, at least one required, unknown fields rejected. ' +
+          'paidLoadsBefore is the DYNAMIC threshold: 5 = five paid loads then the sixth free, 9 = every tenth load free. Nothing is hardcoded server-side. ' +
+          'rewardAmount is a FIXED NOMINAL rupiah amount (never a percentage), capped at the discounted load line unit price so a line can never go negative. ' +
+          'At most ONE reward per nota, attached to the LOAD line and never spread across the other lines. ' +
+          'MEMBERS ONLY: a walk-in or non-member never accrues and never gets a reward. ' +
+          'Ships DISABLED (isActive false) — the promo does nothing until this endpoint turns it on.',
+      },
+
+      load_promo_member: loadPromoMember ? screen('/api/customers/:id/load-promo', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': customerBranch.id } }, loadPromoMember.json) : undefined,
+
+      '_load_promo_rules': [
+        'only services.unit_type = LOAD lines count; qty is whole loads',
+        'totalLoads = SUM(order_items.qty) over LOAD lines of non-CANCELLED notas for this customer in this branch',
+        'rewardsEarned = totalLoads >= paidLoadsBefore ? floor((totalLoads - paidLoadsBefore) / (paidLoadsBefore + 1)) + 1 : 0',
+        'rewardsUsed = COUNT(order_items with discount_amount > 0) on those same notas (max 1 reward per nota)',
+        'rewardsAvailable = max(0, rewardsEarned - rewardsUsed)',
+        'members only: customerId set AND customers.is_member = 1, otherwise every counter is 0',
+        'a voided (CANCELLED) nota leaves both counts at once, so the reward returns by itself',
+        'isActive false means the promo is off everywhere; the client hides the block',
       ].join('; '),
     },
   };

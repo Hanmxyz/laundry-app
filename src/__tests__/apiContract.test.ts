@@ -810,4 +810,52 @@ describe('docs/apicontractMobile.json', () => {
     expect(create.notes).toContain('NEVER read from the body');
     expect(create.notes).toContain('UNIQUE ACROSS THE WHOLE TABLE');
   });
+
+  it('documents the LOAD promo policy and the counter it pays out from', () => {
+    const api = contract as Record<string, any>;
+
+    // The settings screen is what the owner flips; it must be present with a
+    // real example, because a client written without it can never enable the
+    // promo and the feature silently stays off.
+    const settings = api.load_promo_settings;
+    expect(settings.method).toBe('GET');
+    expect(settings.response.data).toHaveProperty('isActive');
+    expect(settings.response.data).toHaveProperty('paidLoadsBefore');
+    expect(settings.response.data).toHaveProperty('rewardAmount');
+
+    // The write side carries the four rules a client must not have to guess.
+    const set = api.load_promo_set;
+    expect(set.method).toBe('PUT');
+    expect(set.notes).toContain('superadmin');
+    expect(set.notes).toContain('DYNAMIC threshold');
+    expect(set.notes).toContain('FIXED NOMINAL');
+    expect(set.notes).toContain('MEMBERS ONLY');
+    expect(set.notes).toContain('DISABLED');
+
+    // The counter is derived, and the note has to say so: a client that cached
+    // "rewardsAvailable" as a stored number would show a stale balance after a
+    // void returned the reward.
+    const rules = api._load_promo_rules as string;
+    expect(rules).toContain('unit_type = LOAD');
+    expect(rules).toContain('rewardsAvailable');
+    expect(rules).toContain('is_member');
+
+    // Whatever customer the sample landed on, the block must carry every field
+    // the cashier screen reads — a missing one is a blank label on the till.
+    const member = api.load_promo_member;
+    expect(member).toBeDefined();
+    for (const key of [
+      'customerId',
+      'isMember',
+      'totalLoads',
+      'rewardsEarned',
+      'rewardsUsed',
+      'rewardsAvailable',
+      'paidLoadsBefore',
+      'rewardAmount',
+      'isActive',
+    ]) {
+      expect(member.response.data, key).toHaveProperty(key);
+    }
+  });
 });

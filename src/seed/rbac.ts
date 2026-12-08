@@ -182,6 +182,12 @@ export const RBAC_MATRIX: readonly RoleGrantMatrix[] = [
       // deliberately NOT a kasir action: `useFree` on order create requires
       // loyalty canUpdate (or superadmin), which the kasir role lacks.
       ['loyalty', { canRead: true }],
+      // Wave 13: the cashier screen shows "1 load gratis tersedia", so the till
+      // must READ the LOAD promo policy and a customer's reward status. WRITING
+      // it stays central-office: switching the promo on or moving the threshold
+      // is a shop-wide decision, the same reasoning that keeps `useFree` off the
+      // kasir role.
+      ['loadPromo', { canRead: true }],
       // Wave 8: the till must read the EFFECTIVE price for its own branch.
       // `services canRead` above returns the catalogue base price, which is
       // wrong in any branch that carries an override — the kasir would build a
