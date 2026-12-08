@@ -1,8 +1,16 @@
 /**
- * Seeder — roles, branches, users and the Phase 3A global catalogue
- * (units, categories, services incl. stock-tracked ITEM services). Idempotent.
+ * Seeder — roles, branches, users and the catalogue master data
+ * (units, categories). Idempotent.
  *
  * Run:   npm run db:seed      (tsx src/seed.ts)
+ *
+ * SERVICES ARE NOT SEEDED. The price list is operational data owned by the
+ * central office and is created, priced and retired through the admin API
+ * (POST /api/services, PUT /api/services/:id, PATCH /api/services/:id/status,
+ * DELETE /api/services/:id for the terminal archive). This script never writes
+ * to `services`: a re-run used to reconcile `price` back to a workbook figure,
+ * silently undoing a price the central office had set in the app, and it wrote
+ * to rows that had already been archived. Create the services first, then seed.
  *
  * IDEMPOTENCY: every write is an `upsert` keyed on a unique column, or a
  * findUnique-then-create. Re-running is safe — no duplicate-key error, no
@@ -153,9 +161,19 @@ async function ensureUser(params: {
 
 
 // ── Phase 3A — global catalogue master data ─────────────────────────────────
-// Units, categories and services are GLOBAL tables (no branch_id) and
-// every price is set by the central office. Each block upserts on `code`, so a
-// re-run reconciles drifted values instead of duplicating rows.
+// Units and categories are GLOBAL tables (no branch_id) and each block upserts
+// on `code`, so a re-run reconciles drifted values instead of duplicating rows.
+//
+// SERVICES ARE NOT SEEDED. They are operational data owned by the central
+// office: created, priced and retired through the admin API (POST /api/services,
+// PUT /api/services/:id, PATCH /api/services/:id/status), never by this script.
+// Seeding them was actively harmful in three ways:
+//   * a re-run reconciled `price` back to the workbook figure, silently undoing
+//     a price the central office had set in the app;
+//   * the upsert is keyed on `code`, so it also wrote to rows that had been
+//     ARCHIVED (soft-deleted) — a deleted service must never be touched again;
+//   * a fresh database then came up with a price list nobody had approved.
+// Create the services in the app first, then run this seeder.
 
 interface SeedUnit {
   code: string;
@@ -180,134 +198,6 @@ const CATEGORIES: SeedCategory[] = [
     code: 'AKSESORIS',
     name: 'Aksesoris',
     description: 'Accessories and consumables sold at the counter',
-  },
-];
-
-interface SeedService {
-  code: string;
-  name: string;
-  unitType: 'KG' | 'ITEM' | 'COIN' | 'SASET' | 'LOAD' | 'JERIGEN';
-  category: 'SELF_SERVICE' | 'FULL_SERVICE' | 'EXPRESS';
-  price: string;
-  description: string;
-}
-
-/** The exact service set from the source workbook the project was derived from. */
-const SERVICES: SeedService[] = [
-  {
-    code: 'CK-LIPAT',
-    name: 'Cuci Kering Lipat',
-    unitType: 'KG',
-    category: 'FULL_SERVICE',
-    price: '7000.00',
-    description: 'Wash, dry and fold by weight',
-  },
-  {
-    code: 'CUCI',
-    name: 'Cuci Saja',
-    unitType: 'LOAD',
-    category: 'SELF_SERVICE',
-    price: '5000.00',
-    description: 'Wash only, self service',
-  },
-  {
-    code: 'KERING',
-    name: 'Kering Saja',
-    unitType: 'LOAD',
-    category: 'SELF_SERVICE',
-    price: '4000.00',
-    description: 'Dry only, self service',
-  },
-  {
-    code: 'CK',
-    name: 'Cuci Kering',
-    unitType: 'LOAD',
-    category: 'SELF_SERVICE',
-    price: '6000.00',
-    description: 'Wash and dry, self service',
-  },
-  {
-    code: 'STRIKA',
-    name: 'Setrika',
-    unitType: 'KG',
-    category: 'FULL_SERVICE',
-    price: '5000.00',
-    description: 'Ironing only, by weight',
-  },
-  {
-    code: 'BEDCOVER',
-    name: 'Bed Cover',
-    unitType: 'ITEM',
-    category: 'FULL_SERVICE',
-    price: '25000.00',
-    description: 'Per piece',
-  },
-  {
-    code: 'SELIMUT',
-    name: 'Selimut Tebal',
-    unitType: 'ITEM',
-    category: 'FULL_SERVICE',
-    price: '30000.00',
-    description: 'Thick blanket, per piece',
-  },
-  {
-    code: 'KOIN',
-    name: 'Tambah Koin',
-    unitType: 'COIN',
-    category: 'SELF_SERVICE',
-    price: '5000.00',
-    description: 'Additional self-service coin',
-  },
-  {
-    code: 'EXPRESS-CK',
-    name: 'Cuci Kering Lipat Express',
-    unitType: 'KG',
-    category: 'EXPRESS',
-    price: '12000.00',
-    description: 'Wash, dry and fold with express turnaround',
-  },
-];
-
-interface SeedItemService {
-  code: string;
-  name: string;
-  price: string;
-  minStock: number;
-  description: string;
-}
-
-/**
- * The counter accessories (soap/softener/plastic bags). Wave 5: these are no
- * longer a separate product catalogue — they are SERVICES with category ITEM
- * and `tracksStock: true`, so a sale moves stock through the order module and
- * the branch's shelf count lives in `branch_stocks` keyed by service id.
- */
-const ITEM_SERVICES: SeedItemService[] = [
-  {
-    // Codes match the rows the app already created in production (`SABUN`,
-    // `DOWNY`, `KRESEK`). The old `ACC-*` prefix was a leftover from the
-    // retired `products` table; because the upsert key is `code`, re-running
-    // the seed with that prefix would have created a SECOND Sabun row instead
-    // of reconciling the existing one, orphaning its stock ledger.
-    code: 'SABUN',
-    name: 'Sabun',
-    price: '2000.00',
-    minStock: 5,
-    description: 'Laundry soap sachet, sold at the counter',
-  },
-  {
-    code: 'DOWNY',
-    name: 'Downy',
-    price: '1000.00',
-    minStock: 10,
-    description: 'Fabric softener sachet, sold at the counter',
-  },
-  {
-    code: 'KRESEK',
-    name: 'Kresek',
-    price: '2000.00',
-    minStock: 20,
-    description: 'Plastic bag, sold at the counter',
   },
 ];
 
@@ -344,74 +234,6 @@ async function seedCategories(): Promise<number> {
     `  categories: ${CATEGORIES.length} (${CATEGORIES.map((c) => c.code).join(', ')})`
   );
   return CATEGORIES.length;
-}
-
-async function seedServices(): Promise<number> {
-  console.log('\n-- Services (central price list) --');
-  for (const service of SERVICES) {
-    await prisma.service.upsert({
-      where: { code: service.code },
-      // Prices are reconciled on re-run: the central office owns them.
-      update: {
-        name: service.name,
-        unitType: service.unitType,
-        category: service.category,
-        price: service.price,
-        description: service.description,
-      },
-      create: {
-        code: service.code,
-        name: service.name,
-        unitType: service.unitType,
-        category: service.category,
-        price: service.price,
-        description: service.description,
-        isActive: true,
-      },
-    });
-    console.log(
-      `  service ${service.code.padEnd(12)} ${service.name.padEnd(28)} ` +
-        `${service.unitType.padEnd(5)} ${service.category.padEnd(13)} ${service.price}`
-    );
-  }
-  console.log(`  services: ${SERVICES.length}`);
-  return SERVICES.length;
-}
-
-async function seedItemServices(): Promise<number> {
-  console.log('\n-- Item services (stock-tracked accessories) --');
-  for (const item of ITEM_SERVICES) {
-    await prisma.service.upsert({
-      where: { code: item.code },
-      // Prices and thresholds are reconciled on re-run: the central office owns
-      // them. `tracksStock` is a design flag and is also reconciled.
-      update: {
-        name: item.name,
-        unitType: 'SASET',
-        category: 'ITEM',
-        price: item.price,
-        tracksStock: true,
-        minStock: item.minStock,
-        description: item.description,
-      },
-      create: {
-        code: item.code,
-        name: item.name,
-        unitType: 'SASET',
-        category: 'ITEM',
-        price: item.price,
-        tracksStock: true,
-        minStock: item.minStock,
-        description: item.description,
-        isActive: true,
-      },
-    });
-    console.log(
-      `  item ${item.code.padEnd(12)} ${item.name.padEnd(10)} price=${item.price} minStock=${item.minStock}`
-    );
-  }
-  console.log(`  item services: ${ITEM_SERVICES.length} (category ITEM, tracksStock=true)`);
-  return ITEM_SERVICES.length;
 }
 
 // ── Phase 3B — branch-owned master data ─────────────────────────────────────
@@ -601,6 +423,9 @@ const OPENING_STOCK: Record<string, Record<string, number>> = {
 async function seedBranchStocks(branchIds: Map<string, number>): Promise<number> {
   console.log('\n-- Branch stock (manual opening counts) --');
   let created = 0;
+  // Services are not seeded, so an opening count whose service does not exist
+  // yet is reported at the end instead of aborting the whole run.
+  const skipped: string[] = [];
 
   for (const [branchCode, counts] of Object.entries(OPENING_STOCK)) {
     const branchId = branchIds.get(branchCode);
@@ -610,7 +435,14 @@ async function seedBranchStocks(branchIds: Map<string, number>): Promise<number>
 
     for (const [serviceCode, quantity] of Object.entries(counts)) {
       const service = await prisma.service.findUnique({ where: { code: serviceCode } });
-      if (!service) throw new Error(`Service ${serviceCode} was not seeded`);
+      // The service catalogue is not seeded (see the note above `seedUnits`), so
+      // a missing service is an expected state on a fresh database, not an error.
+      // Skipping keeps the rest of the seed usable; the opening count can be
+      // entered from the app once the service exists.
+      if (!service) {
+        skipped.push(`${serviceCode} (no such service)`);
+        continue;
+      }
 
       const existing = await prisma.branchStock.findUnique({
         where: { branchId_serviceId: { branchId, serviceId: service.id } },
@@ -653,19 +485,28 @@ async function seedBranchStocks(branchIds: Map<string, number>): Promise<number>
   console.log(
     `  branch stock: ${created} new counter(s); existing counts were not touched`
   );
+  if (skipped.length > 0) {
+    console.log(`  skipped ${skipped.length}: ${skipped.join(', ')}`);
+    console.log('  create those services in the app first, then re-run to record their opening counts.');
+  }
   return created;
 }
 
 async function main(): Promise<void> {
-  console.log('Seeding roles, branches, users and the Phase 3A catalogue — idempotent\n');
+  console.log('Seeding roles, branches, users and catalogue units/categories — idempotent\n');
 
   const roleIds = await seedRoles();
   const branchIds = await seedBranches();
 
   await seedUnits();
   await seedCategories();
-  await seedServices();
-  await seedItemServices();
+
+  // Services are NOT seeded — see the note above `seedUnits`. They are created
+  // and priced through the admin API, so this script must never touch the price
+  // list. Anything below that needs a service resolves it from the database and
+  // skips when it is absent.
+  console.log('\n-- Services --');
+  console.log('  skipped: the price list is owned by the central office (admin API), not this seeder.');
 
   // Phase 3B: branch-owned master data. Seeded AFTER branches exist (they need
   // real branch ids) and only for the operating shops.
