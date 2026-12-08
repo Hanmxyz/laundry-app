@@ -739,12 +739,9 @@ export class PrismaOrderRepository implements OrderRepository {
           `Service "${service.name}" belongs to another branch and cannot be sold on this nota.`
         );
       }
-      if (service.unitType !== 'KG' && !/^\d+$/.test(item.qty)) {
-        throw new ValidationError(
-          `"${service.name}" is sold per ${service.unitType === 'COIN' ? 'coin' : 'piece'}, ` +
-            `so qty must be a whole number (got ${item.qty}).`
-        );
-      }
+      // A free nota still moves physical goods, so the same whole-unit rule as
+      // the paid path applies: a half machine load is not a thing you can hand over.
+      this.assertWholeUnit(service.unitType, item.qty, service.name);
 
       lines.push({
         serviceId: service.id,
@@ -880,22 +877,9 @@ export class PrismaOrderRepository implements OrderRepository {
         );
       }
 
-      // KG is sold by weight; ITEM/COIN/SASET/LOAD/JERIGEN are counted, so a
-      // fraction is a typo. LOAD is a machine run and behaves like COIN (whole runs).
-      if (service.unitType !== 'KG' && !/^\d+$/.test(item.qty)) {
-        const unitWord =
-          service.unitType === 'COIN'
-            ? 'coin'
-            : service.unitType === 'LOAD'
-              ? 'machine load'
-              : service.unitType === 'JERIGEN'
-                ? 'jerry can'
-                : 'piece';
-        throw new ValidationError(
-          `"${service.name}" is sold per ${unitWord}, ` +
-            `so qty must be a whole number (got ${item.qty}).`
-        );
-      }
+      // KG is sold by weight; every other unit is counted, so a fraction is a
+      // typo. The wording per unit lives in the shared guard.
+      this.assertWholeUnit(service.unitType, item.qty, service.name);
 
       const overrideRow = overrideByService.get(service.id) ?? null;
 
@@ -945,6 +929,34 @@ export class PrismaOrderRepository implements OrderRepository {
 
     return lines;
   }
+
+  /**
+   * KG is sold by weight. ITEM/COIN/SASET/LOAD/JERIGEN are counted, so a
+   * fraction is a typo: one LOAD is one machine run, one JERIGEN is one jerry
+   * can. Refuse the line instead of rounding it, because rounding a load
+   * silently changes what the customer pays.
+   *
+   * Shared by the paid path and the free-nota path: both write real order
+   * lines, so both must speak the same unit vocabulary.
+   */
+  private assertWholeUnit(unitType: string, qty: string, serviceName: string): void {
+    if (unitType === 'KG' || /^\d+$/.test(qty)) return;
+
+    const unitWord =
+      unitType === 'COIN'
+        ? 'coin'
+        : unitType === 'LOAD'
+          ? 'machine load'
+          : unitType === 'JERIGEN'
+            ? 'jerry can'
+            : 'piece';
+
+    throw new ValidationError(
+      `"${serviceName}" is sold per ${unitWord}, ` +
+        `so qty must be a whole number (got ${qty}).`
+    );
+  }
+
   private assertPriceMatches(declared: string | undefined, actual: string, name: string): void {
     if (declared === undefined) return;
 

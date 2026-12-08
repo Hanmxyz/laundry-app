@@ -433,6 +433,47 @@ describe('branch services — order flow', () => {
     expect(whole.body.data.items[0].serviceId).toBe(serviceId);
     expect(whole.body.data.items[0].qty).toBe('2');
   }, 30_000);
+
+  /**
+   * LOAD is a machine run: one LOAD is one whole wash/dry cycle, so the guard
+   * must refuse 1.5 runs and name the unit, while still letting 2 runs through.
+   * Both halves live here because the guard only fires on a real order.
+   */
+  it('a LOAD service refuses a fractional qty and accepts a whole one', async () => {
+    const token = await loginToken(email('admina'));
+    const code = svcCode('L1');
+
+    const created = await api(token, 'post', '/api/services', {
+      code,
+      name: `BranchSvc Load ${RUN}`,
+      unitType: 'LOAD',
+      category: 'FULL_SERVICE',
+      price: 30000,
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.data.unitType).toBe('LOAD');
+
+    const serviceId = created.body.data.id as number;
+
+    // Half a machine run is a typo, and the message names the unit.
+    const fractional = await api(token, 'post', '/api/orders', {
+      customerName: 'BranchSvc Load Half',
+      items: [{ serviceId, qty: '1.5', unitPrice: '30000' }],
+    });
+    expect(fractional.status).toBe(400);
+    expect(fractional.body.error?.code).toBe('VALIDATION_ERROR');
+    expect(fractional.body.error?.message ?? '').toContain('machine load');
+    expect(fractional.body.error?.message ?? '').toContain('whole number');
+
+    // Two whole runs go through — the guard must not over-block.
+    const whole = await api(token, 'post', '/api/orders', {
+      customerName: 'BranchSvc Load Two',
+      items: [{ serviceId, qty: '2', unitPrice: '30000' }],
+    });
+    expect(whole.status).toBe(201);
+    expect(whole.body.data.items[0].serviceId).toBe(serviceId);
+    expect(whole.body.data.items[0].qty).toBe('2');
+  }, 30_000);
 });
 
 // ────────────────────────────────────────────────────────────────────────────
