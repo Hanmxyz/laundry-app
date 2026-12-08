@@ -1055,8 +1055,13 @@ function screen(url, method, request, response, opts) {
         request: {
           header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
           body: {
-            items: [{ serviceId: 1, qty: '2.5', notes: 'cabutan' }],
-            payments: [{ method: 'CASH', amount: '10000' }],
+            items: [
+              { serviceId: 1, qty: '2.5', notes: 'cabutan' },
+              // settle: this line is paid IN FULL by the payments of this same
+              // request, so it is born settled and the rest of the nota stays open.
+              { serviceId: 7, qty: '1', settle: true },
+            ],
+            payments: [{ method: 'CASH', amount: '15000' }],
             customerId: null,
             customerName: 'Bu Siti',
             customerPhone: '0812-3456-7890',
@@ -1075,7 +1080,11 @@ function screen(url, method, request, response, opts) {
           'becomeMember=true (kasir checkbox "mau jadi member"): walk-in auto-creates a member customer row (CUST-NNN, is_member=1) linked to the nota in the same transaction; an existing customerId is flipped to member',
           'instant-DONE: a nota whose lines have no FULL_SERVICE and no EXPRESS service is born status DONE with finishedAt (self-service wash — skips the production queue); mixed nota follows RECEIVED->PROCESSING->DONE->PICKED_UP as usual',
           'statusBayar: LUNAS | BAYAR_BELAKANG; statusProduksi chain: RECEIVED->PROCESSING->DONE->PICKED_UP',
-          'each returned item carries grossAmount (pre-discount price), discountAmount (catalogue promo + LOAD reward on that line) and discountLabel (POTONGAN LOAD KE-<n>, null unless a member LOAD reward landed on it); item.subtotal is the NET for that line, so sum(items.subtotal) = orders.total whenever no manual nota-level discount was sent',
+          'each returned item carries grossAmount (pre-discount price), discountAmount (catalogue promo + LOAD reward on that line), discountLabel (POTONGAN LOAD KE-<n>, null unless a member LOAD reward landed on it), netAmount (what that line still has to be paid: grossAmount - discountAmount, the settlement basis) and settled/settledAt (false/null until the line is paid in full)',
+          'item.subtotal is the NET for that line, so sum(items.subtotal) = orders.total whenever no manual nota-level discount was sent',
+          'settle:true on an item means "this line is paid in full by the payments of THIS request" — the sum of the flagged lines netAmount must equal the sum of payments EXACTLY (one rupiah off = 400 naming both figures, no nota created); a flagged line is stamped settled at creation and one payment_allocations row per settled line records which payment bought it',
+          'a line whose netAmount is 0.00 (fully discounted, e.g. a LOAD reward that covers the whole line) is settled with NO allocation row — the table only accepts a positive amount, so there is no money to attribute',
+          'settle:true is refused on a useFree nota (400 — a free nota is settled by construction) and on a nota with no payments (400 — nothing pays for the line)',
           'the member LOAD reward is applied server-side at create time: at most ONE line per nota (the most expensive LOAD line), capped at what that line still owes with the residue forfeited, and it only fires when the settings policy is active, the customer is a member and a reward is available — never compute it on the device',
         ].join('; '),
       },
@@ -1095,8 +1104,21 @@ function screen(url, method, request, response, opts) {
       notaPayment: {
         url: BASE + '/api/orders/:id/payments',
         method: 'POST',
-        request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id }, body: { method: 'CASH', amount: '20000', tenderedAmount: '50000' } },
-        notes: 'amount = money APPLIED; tenderedAmount = cash handed over (change computed). QRIS sends no tenderedAmount.',
+        request: {
+          header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
+          // itemIds: settle THESE lines and nothing else. The amount must equal
+          // the named lines netAmount exactly; omit itemIds to pay the balance.
+          body: { method: 'CASH', amount: '12000', tenderedAmount: '50000', itemIds: [42] },
+        },
+        notes: [
+          'amount = money APPLIED; tenderedAmount = cash handed over (change computed). QRIS sends no tenderedAmount',
+          'itemIds (optional, 1..50 ids, no repeats): settle exactly these lines of THIS nota — per-item partial settlement, the rest of the nota stays open with bbAmount untouched by them',
+          'the named lines must add up to `amount` EXACTLY (their netAmount sum); one rupiah off = 400 naming both figures, and nothing is stamped, allocated or paid',
+          'a line is settled ONCE: naming an already settled line = 400; an id that belongs to another nota = 400 (it does not belong to this nota); the same id twice = 400 (it would be counted twice)',
+          'each settled line gets one payment_allocations row pointing at this payment, so the ledger says which money bought which line; a line whose netAmount is 0.00 gets no row (the table only accepts a positive amount)',
+          'omit itemIds to apply money to the balance: when that closes the nota (bbAmount 0.00) every open line is stamped settled, and allocations are written only if the open lines netAmount sum equals `amount` exactly — on a nota with a manual nota-level discount they never are, so no allocation is invented',
+          'per-line settlement is refused (400) on a nota that carries a manual nota-level discount: that discount is not attached to any line, so no line-level split can be exact — settle the nota balance instead',
+        ].join('; '),
       },
 
       notaStatus: {

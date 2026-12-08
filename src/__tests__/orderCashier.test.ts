@@ -140,6 +140,9 @@ afterAll(async () => {
 
   // Children before parents — every FK here is ON DELETE RESTRICT.
   await prisma.coinMovement.deleteMany({ where: { branchId: { in: branchIds } } });
+  // `payment_allocations` references both payments and order items with RESTRICT,
+  // so it has to be cleared before either of them is deleted.
+  await prisma.paymentAllocation.deleteMany({ where: { payment: { branchId: { in: branchIds } } } });
   await prisma.payment.deleteMany({ where: { branchId: { in: branchIds } } });
   await prisma.orderItem.deleteMany({ where: { branchId: { in: branchIds } } });
   await prisma.order.deleteMany({ where: { branchId: { in: branchIds } } });

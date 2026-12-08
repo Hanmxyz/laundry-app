@@ -87,6 +87,33 @@ interface ResolvedLine {
   discountLabel: string | null;
   /** EVERYTHING taken off this line: catalogue promo + LOAD reward. */
   discountAmount: string;
+  /**
+   * The line's own net price: `grossSubtotal - discountAmount`. Persisted on
+   * `order_items.net_amount` and kept equal to `subtotal` by construction — it is
+   * stored twice because `net_amount` is the settlement basis and must survive a
+   * promo being repriced later, while `subtotal` is the printed line total.
+   */
+  netAmount: string;
+  /**
+   * The caller asked to pay for THIS line at creation. Carried on the resolved
+   * line (rather than re-read from `input.items` by index) so the flag travels
+   * with the price it belongs to, whatever happens to the list in between.
+   */
+  settle: boolean;
+}
+
+/**
+ * The slice of an order line the settlement guards need. Deliberately narrow:
+ * the guards reason about money and settlement state only, never about prices
+ * or catalogue data.
+ */
+interface SettleableItem {
+  id: number;
+  name: string;
+  /** Decimal from Prisma; converted with String() wherever it is compared. */
+  netAmount: unknown;
+  discountAmount: unknown;
+  settledAt: Date | null;
 }
 
 /**
@@ -147,6 +174,9 @@ function toItemView(row: Prisma.OrderItemGetPayload<object>): OrderItemView {
     grossAmount: String(row.grossAmount),
     discountAmount: String(row.discountAmount),
     discountLabel: row.discountLabel,
+    netAmount: String(row.netAmount),
+    settled: row.settledAt !== null,
+    settledAt: row.settledAt?.toISOString() ?? null,
     notes: row.notes,
   };
 }
@@ -545,6 +575,15 @@ export class PrismaOrderRepository implements OrderRepository {
               'Remove the payments array.'
           );
         }
+        // Per-item settlement has nothing to settle on a free nota: every line is
+        // already 0.00, so a `settle` flag would only be a way to send money the
+        // nota does not owe.
+        if (input.items.some((item) => item.settle === true)) {
+          throw new ValidationError(
+            'A loyalty free nota is settled by construction: every line is 0.00 and it carries no ' +
+              'money. Remove the settle flag from its items.'
+          );
+        }
 
         await tx.$queryRaw`SELECT id FROM customers WHERE id = ${customerId} FOR UPDATE`;
 
@@ -619,6 +658,32 @@ export class PrismaOrderRepository implements OrderRepository {
 
         paidAmount = fromCents(paidCents);
         bbAmount = fromCents(toCents(total) - paidCents);
+
+        // ── Per-item settlement at creation ────────────────────────────────
+        // A line flagged `settle: true` is bought by THIS request, so the money
+        // sent has to be exactly the sum of those lines' net amounts. One rupiah
+        // off is refused instead of rounded: the allocation that will be written
+        // records what the line cost, and a tolerance is how the two end up
+        // disagreeing later.
+        const settledLines = lines.filter((line) => line.settle);
+
+        if (settledLines.length > 0) {
+          if (input.payments.length === 0) {
+            throw new ValidationError(
+              'A line flagged settle: true must be paid for: send the payment that covers it, or ' +
+                'drop the flag and let it be paid at pickup.'
+            );
+          }
+
+          const settledSum = sumMoney(settledLines.map((line) => line.netAmount));
+
+          if (compareMoney(settledSum, paidAmount) !== 0) {
+            throw new ValidationError(
+              `The lines flagged settle: true add up to ${settledSum} but the payments add up to ` +
+                `${paidAmount}. A settled line is paid in full, so the two figures must match exactly.`
+            );
+          }
+        }
       }
 
       const last = await tx.order.findFirst({
@@ -684,6 +749,13 @@ export class PrismaOrderRepository implements OrderRepository {
               grossAmount: line.grossSubtotal,
               discountAmount: line.discountAmount,
               discountLabel: line.discountLabel,
+              // The settlement basis, stored so a promo repriced later cannot
+              // rewrite what this line was worth when it was paid for.
+              netAmount: line.netAmount,
+              // Stamped only for a line the caller paid for in this request. A
+              // free nota's lines stay NULL: there is no payment behind them, so
+              // there is nothing to allocate.
+              settledAt: line.settle ? now : null,
               notes: line.notes,
             })),
           },
@@ -693,8 +765,13 @@ export class PrismaOrderRepository implements OrderRepository {
       await this.deductAccessoryStock(tx, input, lines, code);
       await this.recordCoinSale(tx, input, lines, order.id, code);
 
+      // The payment rows are created in the order the caller sent them, and the
+      // ids are kept alongside the money each one still has to give away. The
+      // allocation walk below spends that remainder greedily.
+      const createdPayments: { id: number; remainingCents: number }[] = [];
+
       for (const payment of input.payments) {
-        await tx.payment.create({
+        const row = await tx.payment.create({
           data: {
             branchId: input.branchId,
             orderId: order.id,
@@ -709,7 +786,75 @@ export class PrismaOrderRepository implements OrderRepository {
             reference: payment.reference ?? null,
             receivedById: input.createdById,
           },
+          select: { id: true },
         });
+
+        createdPayments.push({ id: row.id, remainingCents: toCents(payment.amount) });
+      }
+
+      // ── Attribute the money to the lines it bought ──────────────────────
+      // A line flagged `settle: true` was stamped `settled_at` above, but a
+      // stamp on its own leaves the audit trail broken: nothing on the nota
+      // says WHICH payment bought that line, so a later reversal or report has
+      // to guess. `payment_allocations` is that link, and it has to be written
+      // in the SAME transaction as the nota — otherwise there is a window where
+      // a settled line has no money behind it.
+      //
+      // The attribution is deterministic: the settled lines are walked in the
+      // order they appear on the nota, and each one takes the EARLIEST payment
+      // that still has unallocated money covering its net amount. The exact-sum
+      // guard above already proved `sum(settled lines' net) === sum(payments)`,
+      // so this greedy walk always covers every line and never overdraws a
+      // payment.
+      //
+      // A settled line whose net amount is 0.00 (fully discounted by a promo or
+      // the LOAD reward) gets NO row: `payment_allocations.amount` has a
+      // `> 0` CHECK, and there is no money to point at. `applyPayment` applies
+      // the same rule to a zero-net open line when it closes a balance.
+      const settledAtCreation = lines.filter((line) => line.settle);
+
+      if (settledAtCreation.length > 0) {
+        // Nested creates insert one row per line, in array order, inside this
+        // transaction — so the ascending ids line up with `lines` index for
+        // index. Reading them back is cheaper and safer than trusting the
+        // returned shape of a nested write to preserve order.
+        const itemRows = await tx.orderItem.findMany({
+          where: { orderId: order.id },
+          orderBy: { id: 'asc' },
+          select: { id: true },
+        });
+
+        let paymentIndex = 0;
+
+        for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+          const line = lines[lineIndex];
+          if (!line.settle) continue;
+
+          const lineCents = toCents(line.netAmount);
+          if (lineCents <= 0) continue;
+
+          while (
+            paymentIndex < createdPayments.length &&
+            createdPayments[paymentIndex].remainingCents < lineCents
+          ) {
+            paymentIndex += 1;
+          }
+
+          const payer = createdPayments[paymentIndex];
+          // Unreachable once the exact-sum guard passed; bailing out is still
+          // better than writing an allocation against money that is not there.
+          if (!payer) break;
+
+          await tx.paymentAllocation.create({
+            data: {
+              paymentId: payer.id,
+              orderItemId: itemRows[lineIndex].id,
+              amount: line.netAmount,
+            },
+          });
+
+          payer.remainingCents -= lineCents;
+        }
       }
 
       const stored = await tx.order.findUniqueOrThrow({
@@ -786,6 +931,10 @@ export class PrismaOrderRepository implements OrderRepository {
     // so a receipt can print both and `discount_amount` stays the total.
     line.discountAmount = sumMoney([line.promoDiscount, line.loadReward]);
     line.subtotal = subtractMoney(line.grossSubtotal, line.discountAmount);
+    // The settlement basis follows the price: `net_amount` is what a payment has
+    // to name to buy this line, so it is recomputed here rather than left at the
+    // pre-reward value the resolver wrote.
+    line.netAmount = line.subtotal;
   }
 
   /**
@@ -879,6 +1028,12 @@ export class PrismaOrderRepository implements OrderRepository {
         loadReward: '0.00',
         discountLabel: null,
         discountAmount: '0.00',
+        // A free nota bills nothing, so every line's net is zero. It carries no
+        // payment and therefore no allocation, which is why `settledAt` stays
+        // NULL even though the nota as a whole is LUNAS: a settled line means
+        // money was allocated to it, and there is no money here.
+        netAmount: '0.00',
+        settle: item.settle === true,
       });
     }
 
@@ -1054,6 +1209,10 @@ export class PrismaOrderRepository implements OrderRepository {
         loadReward: '0.00',
         discountLabel: null,
         discountAmount: resolved.discount,
+        // `resolveLinePrice` already returns the net as `subtotal` (gross minus
+        // the winning catalogue promo); the reward, applied later, rewrites both.
+        netAmount: resolved.subtotal,
+        settle: item.settle === true,
       });
     }
 
@@ -1197,6 +1356,89 @@ export class PrismaOrderRepository implements OrderRepository {
   }
 
   /**
+   * Decide which lines this payment settles, or refuse it.
+   *
+   * Returns the lines named by `input.itemIds` once every guard passes, and an
+   * empty array when the payment names no line — the money then reduces the nota
+   * balance exactly as it did before this feature existed.
+   *
+   * Every guard is a 400 because every one of them is a client mistake: an id
+   * from another nota, a line that is already paid for, a sum that does not
+   * match the money, and a nota whose manual discount makes per-line settlement
+   * impossible to express at all.
+   */
+  private resolveSettlementTargets(
+    input: ApplyPaymentInput,
+    order: { code: string; discount: unknown },
+    items: SettleableItem[]
+  ): SettleableItem[] {
+    if (input.itemIds === undefined) return [];
+
+    // A repeated id would be summed twice, which is how a wrong amount can slip
+    // past the exact-sum guard below.
+    if (new Set(input.itemIds).size !== input.itemIds.length) {
+      throw new ValidationError(
+        'itemIds names the same line twice. A line is settled once, so every id may appear only once.'
+      );
+    }
+
+    const byId = new Map(items.map((item) => [item.id, item]));
+
+    const foreign = input.itemIds.filter((id) => !byId.has(id));
+    if (foreign.length > 0) {
+      throw new ValidationError(`Line(s) ${foreign.join(', ')} do not belong to nota ${order.code}.`);
+    }
+
+    const settling = input.itemIds.map((id) => byId.get(id) as SettleableItem);
+
+    for (const item of settling) {
+      if (item.settledAt !== null) {
+        throw new ValidationError(
+          `Line ${item.id} ("${item.name}") is already settled. A line is paid for once; settle ` +
+            'the lines that are still open, or the nota balance.'
+        );
+      }
+    }
+
+    const lineSum = sumMoney(settling.map((item) => String(item.netAmount)));
+
+    // A free or fully discounted line has nothing to pay for, and a zero-amount
+    // allocation is forbidden by the table's own CHECK.
+    if (compareMoney(lineSum, '0.00') === 0) {
+      throw new ValidationError(
+        `Line(s) ${settling.map((item) => item.id).join(', ')} add up to 0.00, so there is nothing ` +
+          'to settle on them.'
+      );
+    }
+
+    if (compareMoney(lineSum, input.amount) !== 0) {
+      throw new ValidationError(
+        `The selected line(s) add up to ${lineSum} but this payment is ${input.amount}. A line is ` +
+          'settled in full, so the two figures must match exactly.'
+      );
+    }
+
+    // A MANUAL nota-level discount is not allocated to any line, so on such a
+    // nota the lines add up to MORE than the nota total and no per-line sum can
+    // ever equal the money that closes the balance. Derivable without a new
+    // column: the manual part is whatever the nota discount carries beyond the
+    // per-line discounts (catalogue promo + LOAD reward, both on the line).
+    const manualDiscount = subtractMoney(
+      String(order.discount),
+      sumMoney(items.map((item) => String(item.discountAmount)))
+    );
+
+    if (compareMoney(manualDiscount, '0.00') > 0) {
+      throw new ValidationError(
+        `Nota ${order.code} carries a manual discount of ${manualDiscount} that is not allocated to ` +
+          'any line, so per-line settlement is not available on it; settle the nota balance instead.'
+      );
+    }
+
+    return settling;
+  }
+
+  /**
    * Apply money to an existing nota.
    *
    * The order row is locked FOR UPDATE before the balance is read. Without the
@@ -1210,7 +1452,16 @@ export class PrismaOrderRepository implements OrderRepository {
 
       const order = await tx.order.findFirst({
         where: { id: input.orderId, branchId: input.branchId },
-        select: { id: true, code: true, status: true, total: true, paidAmount: true },
+        select: {
+          id: true,
+          code: true,
+          status: true,
+          total: true,
+          paidAmount: true,
+          // The nota-level manual discount, needed to decide whether per-line
+          // settlement is expressible on this nota at all (see below).
+          discount: true,
+        },
       });
 
       if (!order) throw new NotFoundError('Order');
@@ -1231,9 +1482,21 @@ export class PrismaOrderRepository implements OrderRepository {
         );
       }
 
-      const paidAmount = sumMoney([String(order.paidAmount), input.amount]);
+      // Every line of this nota, read INSIDE the transaction and scoped to both
+      // the nota and the branch, so a crafted item id from another branch or
+      // another nota cannot be settled through this payment.
+      const items = await tx.orderItem.findMany({
+        where: { orderId: order.id, branchId: input.branchId },
+        select: { id: true, name: true, netAmount: true, discountAmount: true, settledAt: true },
+      });
 
-      await tx.payment.create({
+      const settling = this.resolveSettlementTargets(input, order, items);
+
+      const paidAmount = sumMoney([String(order.paidAmount), input.amount]);
+      const bbAmount = subtractMoney(total, paidAmount);
+      const now = new Date();
+
+      const payment = await tx.payment.create({
         data: {
           branchId: input.branchId,
           orderId: order.id,
@@ -1245,14 +1508,69 @@ export class PrismaOrderRepository implements OrderRepository {
           reference: input.reference ?? null,
           receivedById: input.receivedById,
         },
+        select: { id: true },
       });
+
+      const settledNow = new Set<number>();
+
+      // ── The payment named lines: attribute it to exactly those ──────────
+      for (const item of settling) {
+        await tx.paymentAllocation.create({
+          data: {
+            paymentId: payment.id,
+            orderItemId: item.id,
+            amount: String(item.netAmount),
+          },
+        });
+
+        await tx.orderItem.update({
+          where: { id: item.id },
+          data: { settledAt: now },
+          select: { id: true },
+        });
+
+        settledNow.add(item.id);
+      }
+
+      // ── The nota is now fully paid: settle whatever was still open ──────
+      // `bb_amount = 0.00` means no line still owes anything, so every line that
+      // is not settled yet is settled by this payment. Allocation rows are
+      // written only when the arithmetic lines up exactly: the open lines' net
+      // amounts must add up to the money this payment brought. A MANUAL nota-level
+      // discount is not allocated to any line, so on such a nota the open lines
+      // add up to MORE than the money and no allocation can be invented without
+      // falsifying one side. In that case the line is stamped as settled and the
+      // money stays on the payment row, which is what `orders.paid_amount` sums.
+      if (compareMoney(bbAmount, '0.00') === 0) {
+        const stillOpen = items.filter((item) => item.settledAt === null && !settledNow.has(item.id));
+        const openNet = sumMoney(stillOpen.map((item) => String(item.netAmount)));
+        const canAllocate = compareMoney(openNet, input.amount) === 0;
+
+        for (const item of stillOpen) {
+          // A zero-net line (a fully discounted or free line) is settled without
+          // an allocation: `payment_allocations.amount` must be positive, and
+          // there is no money to point at.
+          if (canAllocate && compareMoney(String(item.netAmount), '0.00') > 0) {
+            await tx.paymentAllocation.create({
+              data: {
+                paymentId: payment.id,
+                orderItemId: item.id,
+                amount: String(item.netAmount),
+              },
+            });
+          }
+
+          await tx.orderItem.update({
+            where: { id: item.id },
+            data: { settledAt: now },
+            select: { id: true },
+          });
+        }
+      }
 
       const updated = await tx.order.update({
         where: { id: order.id },
-        data: {
-          paidAmount,
-          bbAmount: subtractMoney(total, paidAmount),
-        },
+        data: { paidAmount, bbAmount },
         include: WITH_RELATIONS,
       });
 

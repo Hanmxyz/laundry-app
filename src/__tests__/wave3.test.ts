@@ -157,6 +157,9 @@ afterAll(async () => {
   });
   await prisma.expense.deleteMany({ where: { branchId: { in: branchIds } } });
   await prisma.voidRequest.deleteMany({ where: { branchId: { in: branchIds } } });
+  // payment_allocations is RESTRICT on both payments and order items, so it
+  // must be cleared before either parent is deleted.
+  await prisma.paymentAllocation.deleteMany({ where: { payment: { branchId: { in: branchIds } } } });
   await prisma.payment.deleteMany({ where: { branchId: { in: branchIds } } });
   await prisma.orderItem.deleteMany({ where: { branchId: { in: branchIds } } });
   await prisma.order.deleteMany({ where: { branchId: { in: branchIds } } });

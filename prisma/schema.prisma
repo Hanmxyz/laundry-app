@@ -564,14 +564,23 @@ model OrderItem {
   discountAmount Decimal @default(0) @map("discount_amount") @db.Decimal(14, 2)
   /// The label printed next to the discount (NULL when there is none).
   discountLabel  String?  @map("discount_label") @db.VarChar(60)
+  /// Net price of THIS line: gross - discount. Stored, not computed on read, so
+  /// sum(net_amount) stays correct after a promo is repriced or deactivated.
+  /// The default mirrors the column's own DEFAULT 0.00; every write path sets it
+  /// explicitly, so the default only covers rows inserted outside this module.
+  netAmount Decimal   @default(0) @map("net_amount") @db.Decimal(14, 2)
+  /// NULL = this line is not paid yet. A line is settled as a whole or not at
+  /// all; there is no half-paid line anywhere in this system.
+  settledAt DateTime? @map("settled_at") @db.DateTime(3)
   /// Row order on the printed nota (Android: urutan).
   sortOrder Int      @default(0) @map("sort_order")
   notes     String?  @map("notes") @db.Text
   createdAt DateTime @default(now()) @map("created_at")
 
-  branch  Branch   @relation("BranchOrderItems", fields: [branchId], references: [id], onDelete: Restrict)
-  order   Order    @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  service Service  @relation("ServiceOrderItems", fields: [serviceId], references: [id], onDelete: Restrict)
+  branch      Branch              @relation("BranchOrderItems", fields: [branchId], references: [id], onDelete: Restrict)
+  order       Order               @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  service     Service             @relation("ServiceOrderItems", fields: [serviceId], references: [id], onDelete: Restrict)
+  allocations PaymentAllocation[]
 
   @@index([branchId])
   @@index([orderId])
@@ -612,10 +621,35 @@ model Payment {
   order  Order         @relation(fields: [orderId], references: [id], onDelete: Restrict)
   shift  ShiftTemplate @relation("ShiftPayments", fields: [shiftId], references: [id], onDelete: Restrict)
 
+  allocations PaymentAllocation[]
+
   @@index([branchId, paidAt])
   @@index([orderId])
   @@index([shiftId, method])
   @@map("payments")
+}
+
+/// Which payment bought which line. A row exists = that payment settled it.
+///
+/// The amount is exactly the line's `net_amount` at settlement time. The unique
+/// key stops one payment from naming the same line twice, which is what makes a
+/// double-counted sum impossible within a single payment. It does NOT by itself
+/// stop two different payments from settling the same line — that guard is the
+/// `order_items.settled_at` check inside the payment transaction, which is safe
+/// because `applyPayment` locks the order row `FOR UPDATE` before reading it.
+model PaymentAllocation {
+  id          Int      @id @default(autoincrement())
+  paymentId   Int      @map("payment_id")
+  orderItemId Int      @map("order_item_id")
+  amount      Decimal  @db.Decimal(14, 2)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  payment Payment   @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  item    OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
+
+  @@unique([paymentId, orderItemId])
+  @@index([orderItemId])
+  @@map("payment_allocations")
 }
 
 /// Where a void request stands. Only one request per order may be PENDING at

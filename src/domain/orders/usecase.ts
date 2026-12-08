@@ -121,6 +121,9 @@ export class CreateOrderUsecase {
         qty: item.qty,
         unitPrice: item.unitPrice,
         notes: item.notes,
+        // Whether the cashier ticked "bayar sekarang" for this line. Default
+        // false, so a client that never sends it keeps the old behaviour.
+        settle: item.settle,
       })),
       payments: (payload.payments ?? []).map((payment) => ({
         method: payment.method,
@@ -174,6 +177,9 @@ export class ApplyPaymentUsecase {
       reference: payload.reference,
       shiftId: covering[0].id,
       receivedById: actorId,
+      // The lines this payment buys, when the cashier picked them. Absent means
+      // the money goes to the nota balance, exactly as before.
+      itemIds: payload.itemIds,
     };
 
     return this.repository.applyPayment(input);

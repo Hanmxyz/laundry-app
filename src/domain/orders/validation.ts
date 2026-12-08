@@ -123,6 +123,14 @@ const orderItemInput = z
     qty: quantity,
     unitPrice: money.optional(),
     notes: z.string().trim().max(255).optional(),
+    /**
+     * Pay for THIS line with the money sent in the same request. Default false:
+     * the line is paid at pickup like every nota before this feature. A settled
+     * line is paid in full — the nota's payments must equal the flagged lines'
+     * net amounts exactly, which is checked against the resolved prices inside
+     * the transaction, not here.
+     */
+    settle: z.boolean().optional(),
   })
   .strict();
 
@@ -211,6 +219,12 @@ export const createPaymentSchema = z
     amount: money,
     tenderedAmount: money.optional(),
     reference: z.string().trim().max(100).optional(),
+    /**
+     * The lines this payment settles. Omitted = the money reduces the nota
+     * balance, exactly as before this feature. Present = the payment buys those
+     * lines and nothing else, so their net amounts must add up to `amount`.
+     */
+    itemIds: z.array(z.number().int().positive()).min(1).max(50).optional(),
   })
   .strict()
   .superRefine((payment, ctx) => {

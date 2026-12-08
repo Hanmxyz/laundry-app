@@ -219,6 +219,9 @@ afterAll(async () => {
   });
   const orderIds = orders.map((row) => row.id);
   if (orderIds.length > 0) {
+    // payment_allocations is RESTRICT on both payments and order items, so it
+    // must be cleared before either parent is deleted.
+    await prisma.paymentAllocation.deleteMany({ where: { payment: { branchId: { in: branchIds } } } });
     await prisma.payment.deleteMany({ where: { orderId: { in: orderIds } } });
     await prisma.orderItem.deleteMany({ where: { orderId: { in: orderIds } } });
     await prisma.order.deleteMany({ where: { id: { in: orderIds } } });

@@ -883,4 +883,33 @@ describe('docs/apicontractMobile.json', () => {
     // the honest value here. A client must treat it as optional, not as a string.
     expect(item.discountLabel === null || typeof item.discountLabel === 'string').toBe(true);
   });
+
+  it('exposes the settlement state of a line, so the client can show what is still owed', () => {
+    // A nota can now be paid per line: one line is bought, its sibling is not.
+    // The client needs the line's own net price to send back as the payment
+    // amount, and a boolean it can render as "lunas" without re-deriving it from
+    // the money — a line is settled as a whole or not at all, never half.
+    const item = contract.notaDetail.response.data.items[0];
+
+    for (const key of ['netAmount', 'settled', 'settledAt']) {
+      expect(item, key).toHaveProperty(key);
+    }
+
+    // `netAmount` is the amount a payment must name to settle this line, so it
+    // equals what the customer pays for it.
+    expect(Math.round(Number(item.netAmount) * 100)).toBe(Math.round(Number(item.subtotal) * 100));
+
+    // Strictly boolean: a client that truth-tests `settled` must not be fooled by
+    // a string "false" or a null.
+    expect(typeof item.settled).toBe('boolean');
+
+    // The two fields agree by construction: settled lines carry a timestamp and
+    // open lines carry null. Nothing in between is a valid state.
+    if (item.settled) {
+      expect(typeof item.settledAt).toBe('string');
+      expect(Number.isNaN(Date.parse(item.settledAt))).toBe(false);
+    } else {
+      expect(item.settledAt).toBeNull();
+    }
+  });
 });

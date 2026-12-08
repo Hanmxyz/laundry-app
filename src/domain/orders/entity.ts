@@ -45,6 +45,13 @@ export interface OrderItemView {
    * catalogue promo has no per-line label.
    */
   discountLabel: string | null;
+  /** Gross minus every discount on the line. This is the amount a payment must
+   *  name to settle it. */
+  netAmount: string;
+  /** True once money has been allocated to this line. */
+  settled: boolean;
+  /** ISO timestamp of settlement, null while the line is unpaid. */
+  settledAt: string | null;
   notes: string | null;
 }
 

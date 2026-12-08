@@ -216,6 +216,9 @@ afterAll(async () => {
   const branchIds = [fx.branchA, fx.branchB].filter((id): id is number => typeof id === 'number');
 
   // Children before parents — every FK in this phase is ON DELETE RESTRICT.
+  // `payment_allocations` sits between payments and order items and is RESTRICT
+  // on both sides, so it has to go first or the deletes below are refused.
+  await prisma.paymentAllocation.deleteMany({ where: { payment: { branchId: { in: branchIds } } } });
   await prisma.payment.deleteMany({ where: { branchId: { in: branchIds } } });
   await prisma.orderItem.deleteMany({ where: { branchId: { in: branchIds } } });
   await prisma.order.deleteMany({ where: { branchId: { in: branchIds } } });

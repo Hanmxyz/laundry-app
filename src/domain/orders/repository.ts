@@ -20,6 +20,12 @@ export interface CreateOrderItemInput {
   /** Optional; when present it must match the catalogue price. */
   unitPrice?: string;
   notes?: string;
+  /**
+   * Settle THIS line with the money sent in the same request. All-or-nothing per
+   * line: the nota's payments must equal the sum of the flagged lines' net
+   * amounts exactly. Forbidden on a loyalty free nota, which owes nothing.
+   */
+  settle?: boolean;
 }
 
 export interface CreateOrderPaymentInput {
@@ -79,6 +85,12 @@ export interface ApplyPaymentInput {
   /** The shift TEMPLATE the server resolved for the payment time. */
   shiftId: number;
   receivedById: number | null;
+  /**
+   * The lines this payment buys. Omitted = the money goes to the nota balance
+   * as it always has. Present = every id must belong to the nota, still be
+   * unsettled, and their net amounts must add up to `amount` EXACTLY.
+   */
+  itemIds?: number[];
 }
 
 export interface UpdateStatusInput {

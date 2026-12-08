@@ -300,6 +300,9 @@ beforeEach(async () => {
 afterAll(async () => {
   const branchIds = [fx.branch].filter((id): id is number => typeof id === 'number');
 
+  // payment_allocations is RESTRICT on both payments and order items, so it
+  // must be cleared before either parent is deleted.
+  await prisma.paymentAllocation.deleteMany({ where: { payment: { branchId: { in: branchIds } } } });
   await prisma.payment.deleteMany({ where: { branchId: { in: branchIds } } });
   await prisma.orderItem.deleteMany({ where: { branchId: { in: branchIds } } });
   await prisma.order.deleteMany({ where: { branchId: { in: branchIds } } });
