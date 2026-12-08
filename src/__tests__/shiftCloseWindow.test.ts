@@ -96,12 +96,25 @@ function crossingEndedWindow(agoMinutes: number): { businessDate: string; startT
   };
 }
 
-/** A window that still CONTAINS `now` — 30 minutes either side of the clock. */
+/**
+ * A window that still CONTAINS `now`, kept inside the calendar day.
+ *
+ * The naive `now ± 30` version crosses midnight whenever the suite runs
+ * between 23:30 and 00:00. A CROSSING window filed under today already has an
+ * occurrence that ENDED (at 00:0x today), so `assertCloseAllowed` accepts the
+ * close immediately and this test — the one that proves a mid-shift close is
+ * refused — starts asserting 201 against its own 409. Clamping the window to
+ * the day keeps the property under test true at every hour, including the last
+ * half hour before midnight.
+ */
 function openWindow(): { businessDate: string; startTime: string; endTime: string } {
+  const LAST_MINUTE = 23 * 60 + 59;
+  const start = Math.max(0, Math.min(MINUTE_OF_DAY - 30, LAST_MINUTE - 60));
+  const end = Math.min(LAST_MINUTE, start + 60);
   return {
     businessDate: TODAY,
-    startTime: hhmm((MINUTE_OF_DAY - 30 + 1440) % 1440),
-    endTime: hhmm((MINUTE_OF_DAY + 30) % 1440),
+    startTime: hhmm(start),
+    endTime: hhmm(end),
   };
 }
 
