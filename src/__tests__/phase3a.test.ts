@@ -185,28 +185,43 @@ describe('POST /api/services', () => {
     expect(await prisma.service.count({ where: { code: svcCode('A') } })).toBe(1);
   }, 30_000);
 
-  it('refuses a price of 0 and a negative price (400)', async () => {
+  it('accepts a price of 0 and refuses a negative price (400)', async () => {
     const token = await loginToken(email('super'), PASSWORD);
+    const before = await prisma.service.count({ where: { code: { contains: RUNU } } });
 
-    for (const price of [0, -1000]) {
-      const res = await request(app)
-        .post('/api/services')
-        .set('Authorization', `Bearer ${token}`)
-        .send({
-          code: svcCode(`P${price}`),
-          name: `Bad price ${price}`,
-          unitType: 'KG',
-          category: 'SELF_SERVICE',
-          price,
-        });
+    // 0 is a legitimate price — a free/complimentary line. The old rule refused
+    // it, which made a bundled item impossible to register.
+    const free = await request(app)
+      .post('/api/services')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        code: svcCode('P0'),
+        name: 'Free price 0',
+        unitType: 'KG',
+        category: 'SELF_SERVICE',
+        price: 0,
+      });
 
-      expect(res.status).toBe(400);
-      expect(res.body.error.code).toBe('VALIDATION_ERROR');
-    }
+    expect(free.status).toBe(201);
+    expect(Number(free.body.data.service.price)).toBe(0);
 
-    expect(
-      await prisma.service.count({ where: { code: { contains: RUNU } } })
-    ).toBe(1);
+    // A NEGATIVE price is still a bug, and it writes no row.
+    const negative = await request(app)
+      .post('/api/services')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        code: svcCode('PNEG'),
+        name: 'Bad price -1000',
+        unitType: 'KG',
+        category: 'SELF_SERVICE',
+        price: -1000,
+      });
+
+    expect(negative.status).toBe(400);
+    expect(negative.body.error.code).toBe('VALIDATION_ERROR');
+
+    // Exactly one row was added: the free one.
+    expect(await prisma.service.count({ where: { code: { contains: RUNU } } })).toBe(before + 1);
   }, 30_000);
 });
 

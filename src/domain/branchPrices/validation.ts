@@ -15,7 +15,7 @@ export const upsertBranchPriceSchema = z
       .positive('serviceId must be a positive integer'),
     price: z.coerce
       .number()
-      .positive('price must be greater than zero')
+      .min(0, 'price cannot be negative')
       .max(999_999_999_999.99, 'price is out of range'),
     branchId: z
       .never({ message: 'branchId cannot be set from the payload — it is resolved from the session.' })

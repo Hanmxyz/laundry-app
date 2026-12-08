@@ -836,6 +836,66 @@ function screen(url, method, request, response, opts) {
   // restore route (archive is terminal for a client), but the column is only a
   // timestamp and this generator talks to the database directly.
   let svcArchive = { status: 0, json: { note: 'archive sample could not be archived' } };
+
+  // layanan_create replay: an ITEM service with initialStock lines, so the
+  // screen documents the create-only opening-stock path with a REAL response.
+  // The fixture is dropped before AND after (idempotency: a row left by a
+  // crashed run would 409 the code-unique create on the next run), and the
+  // branch_stocks/stock_movements rows go with it — they are fixture noise too.
+  let svcCreate = { status: 0, json: { note: 'create sample failed' } };
+  const SVC_INITIAL_CODE = 'SVC-API-INITIAL';
+  try {
+    const { prisma: prismaDirect } = require('../dist/config/database');
+    await prismaDirect.branchStock.deleteMany({
+      where: { service: { code: SVC_INITIAL_CODE } },
+    });
+    await prismaDirect.stockMovement.deleteMany({
+      where: { service: { code: SVC_INITIAL_CODE } },
+    });
+    await prismaDirect.service.deleteMany({ where: { code: SVC_INITIAL_CODE } });
+  } catch (err) {
+    console.warn('layanan_create pre-clean skipped:', err.message);
+  }
+  try {
+    svcCreate = await api('POST', '/api/services', {
+      token,
+      branchId: branch.id,
+      body: {
+        code: SVC_INITIAL_CODE,
+        name: 'Pengharum Api (contoh)',
+        unitType: 'SASET',
+        category: 'ITEM',
+        price: 3000,
+        minStock: 5,
+        initialStock: [{ branchId: branch.id, quantity: 24 }],
+      },
+    });
+    if (svcCreate.status !== 201) {
+      console.error('LAYANAN_CREATE CAPTURE FAILED:', svcCreate.status, JSON.stringify(svcCreate.json).slice(0, 300));
+      process.exit(1);
+    }
+    // The fixture MINTS the row (per-run id, per-run movement ids), and its code
+    // is not a seeded reference, so `trim` would keep the real id — the exact
+    // drift the membership-retirement screen hit. Publish a stable projection:
+    // same keys, same types, placeholder id and code.
+    svcCreate = {
+      ...svcCreate,
+      json: {
+        ...svcCreate.json,
+        data: {
+          ...svcCreate.json.data,
+          service: { ...svcCreate.json.data.service, id: 1, code: 'SVC-<code>' },
+          initialStock: (svcCreate.json.data.initialStock || []).map((line) => ({
+            ...line,
+            branchStockId: 1,
+            movementId: 1,
+          })),
+        },
+      },
+    };
+  } catch (err) {
+    console.warn('layanan_create capture skipped:', err.message);
+  }
   let svcArchivedList = { status: 0, json: { data: [] } };
   let svcArchiveId = null;
   let svcArchiveCode = null;
@@ -1091,6 +1151,12 @@ function screen(url, method, request, response, opts) {
           data: { archivedAt: null, archivedBy: null, isActive: true },
         });
       }
+      // The layanan_create fixture: shelf row, movement rows, then the service
+      // itself (RESTRICT FKs, so the children first). Same match-by-code as the
+      // pre-clean, so a crashed run cannot 409 the next one.
+      await db.branchStock.deleteMany({ where: { service: { code: 'SVC-API-INITIAL' } } });
+      await db.stockMovement.deleteMany({ where: { service: { code: 'SVC-API-INITIAL' } } });
+      await db.service.deleteMany({ where: { code: 'SVC-API-INITIAL' } });
       // The membership fixture is a CUSTOMER, and this is the one place a
       // customer row may be removed: it was minted by this run, it has no nota,
       // and leaving it behind would put a fake person in the branch's customer
@@ -1435,17 +1501,18 @@ function screen(url, method, request, response, opts) {
         request: {
           header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
           body: {
-            code: 'SPESIAL-LOKAL',
-            name: 'Cuci Sepatu Lokal',
-            unitType: 'ITEM',
-            category: 'FULL_SERVICE',
-            price: 15000,
-            durationMin: 45,
-            sortOrder: 10,
-            description: 'Cuci sepatu, selesai dalam 45 menit.',
+            code: 'SVC-API-INITIAL',
+            name: 'Pengharum Api (contoh)',
+            unitType: 'SASET',
+            category: 'ITEM',
+            price: 3000,
+            minStock: 5,
+            initialStock: [{ branchId: 1, quantity: 24 }],
           },
         },
-        notes: 'TWO DIFFERENT ROWS COME OUT OF THIS ONE ROUTE, decided by WHO calls it, never by the body. A CENTRAL (ALL/super) caller writes the GLOBAL catalogue: branch_id is null and the row is automatically offered to EVERY branch, with no per-branch copy and nothing to distribute. A BRANCH caller writes its OWN private line: branch_id is forced from the session, the row appears only in that branch, and no other outlet can see it, price it, toggle it or sell it (403 "belongs to another branch"). `branchId` is NEVER read from the body — sending it is ignored, so there is no way to create a row on behalf of another branch. The example above is a BRANCH call: it becomes that outlet private service. Required: code, name, unitType, category, price. ENUMS ARE CLOSED — unitType is one of KG | ITEM | COIN | SASET | LOAD | JERIGEN (there is no PCS), category is one of SELF_SERVICE | FULL_SERVICE | EXPRESS | ITEM; anything else is a 400, so do not invent a unit. `code` is UNIQUE ACROSS THE WHOLE TABLE, not per branch, so two branches cannot both mint the same code — a 409 "Service code is already in use" means pick another one. Optional: tracksStock, minStock, coinOut, durationMin, sortOrder, description; tracksStock is only valid with unitType ITEM (400 otherwise). Same schema for everyone.',
+        response: trim(svcCreate.json, 0, 3, 6),
+        notes:
+          'TWO DIFFERENT ROWS COME OUT OF THIS ONE ROUTE, decided by WHO calls it, never by the body. A CENTRAL (ALL/super) caller writes the GLOBAL catalogue: branch_id is null and the row is automatically offered to EVERY branch, with no per-branch copy and nothing to distribute. A BRANCH caller writes its OWN private line: branch_id is forced from the session, the row appears only in that branch, and no other outlet can see it, price it, toggle it or sell it (403 "belongs to another branch"). `branchId` is NEVER read from the body of the service itself — sending it is ignored, so there is no way to create a row on behalf of another branch (the branchId INSIDE initialStock lines is the one place a branch is named, and a BRANCH caller may only name its own there). The example above is a CENTRAL call with X-Branch-Id 1: the row is global, and the opening stock seeds branch 1. Required: code, name, unitType, category, price. ENUMS ARE CLOSED — unitType is one of KG | ITEM | COIN | SASET | LOAD | JERIGEN (there is no PCS), category is one of SELF_SERVICE | FULL_SERVICE | EXPRESS | ITEM; anything else is a 400, so do not invent a unit. `code` is UNIQUE ACROSS THE WHOLE TABLE, not per branch, so two branches cannot both mint the same code — a 409 "Service code is already in use" means pick another one. STOCK TRACKING IS DERIVED, NOT SENT: a service tracks stock if and only if category is ITEM, so there is no tracksStock field any more — sending it is a 400 telling you the category decides. A category flip on PUT moves the flag with it (ITEM -> non-ITEM also resets minStock, because a service with no shelf cannot have a minimum). `initialStock` (OPTIONAL, create-only, ITEM services only — 400 otherwise) seeds OPENING stock per branch in the SAME transaction: an array of { branchId, quantity } where quantity is a positive whole number; the branch must exist (400 naming it, and nothing is written — no orphan service) and a BRANCH-scoped caller may only name its OWN branch (403). Duplicate branchId lines are 400. It is NOT accepted on PUT: opening stock is a create concept, later stock arrives via stok_restock (money-free) or pengeluaran_restock_create (paid). The response is { service, initialStock[] } — service is the catalogue record, each initialStock line carries branchId, quantity, branchStockId and movementId (the OPENING stock_movements row, type OPENING, quantityBefore 0) so the shelf is verifiable without a re-fetch. A branch omitted from the array simply has no shelf row yet — the row is created lazily by the first movement, so do not pre-create zero rows. Optional: minStock, coinOut, durationMin, sortOrder, description. Same schema for everyone. `price` may be 0: a free line (complimentary service, item bundled into a package) is a real catalogue entry and the nota maths handles it — a 0-priced line adds 0 to the nota. Only a NEGATIVE price is a 400 "Service price cannot be negative", so never send -1 as a placeholder for "not decided yet".',
       },
 
       layanan_update: {
@@ -1455,7 +1522,7 @@ function screen(url, method, request, response, opts) {
           header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
           body: { name: 'Cuci Sepatu Lokal v2', price: 17000 },
         },
-        notes: 'A BRANCH caller may only update its OWN rows (branch_id = its branch); a global or another branch row is 403 "not owned by your branch". A base-price change is appended to price-histories. Deactivate: PATCH /api/services/:id/status {status: INACTIVE} — same ownership rule. That flag is GLOBAL: it retires the service for every branch, so a branch that merely does not sell it uses PATCH /api/services/prices/:serviceId/status instead (see hargaOutlet_availability). An ARCHIVED row answers 409 here: archive is a delete, and editing a deleted service would put a sellable price back on a row no picker can reach.',
+        notes: 'A BRANCH caller may only update its OWN rows (branch_id = its branch); a global or another branch row is 403 "not owned by your branch". A base-price change is appended to price-histories. `price: 0` is accepted here too (dropping a line to free is a normal edit, and the change is still recorded in price-histories); a negative price is a 400. Deactivate: PATCH /api/services/:id/status {status: INACTIVE} — same ownership rule. That flag is GLOBAL: it retires the service for every branch, so a branch that merely does not sell it uses PATCH /api/services/prices/:serviceId/status instead (see hargaOutlet_availability). An ARCHIVED row answers 409 here: archive is a delete, and editing a deleted service would put a sellable price back on a row no picker can reach.',
       },
 
       layanan_status: {
@@ -1505,7 +1572,7 @@ function screen(url, method, request, response, opts) {
         url: BASE + '/api/services/prices',
         method: 'PUT',
         request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id }, body: { serviceId: 1, price: '7500' } },
-        notes: 'Upserts THIS branch override. Same price = no price_histories row. Branch admin only (kasir 403). A price write never changes availability: a row the outlet disabled stays disabled until hargaOutlet_availability says otherwise. A service OWNED by another branch is refused with 403 "belongs to another branch" — that line is not sellable here, so an override on it would be a live number attached to something this outlet can never ring up.',
+        notes: 'Upserts THIS branch override. Same price = no price_histories row. Branch admin only (kasir 403). A price write never changes availability: a row the outlet disabled stays disabled until hargaOutlet_availability says otherwise. A service OWNED by another branch is refused with 403 "belongs to another branch" — that line is not sellable here, so an override on it would be a live number attached to something this outlet can never ring up. `price: 0` IS ACCEPTED (a free line for this outlet only, e.g. a complimentary service); a NEGATIVE price is a 400 "price cannot be negative". Zero is a price, not a missing value — never use 0 as a stand-in for "not priced yet".',
       },
 
       hargaOutlet_availability: {

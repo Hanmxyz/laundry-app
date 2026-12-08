@@ -1005,6 +1005,52 @@ describe('docs/apicontractMobile.json', () => {
     expect(create.notes).toContain('private');
     expect(create.notes).toContain('NEVER read from the body');
     expect(create.notes).toContain('UNIQUE ACROSS THE WHOLE TABLE');
+
+    // Derived stock tracking + opening stock: the two rules a client written
+    // against the old flag-based API has to learn, or its creates 400.
+    expect(create.notes).toContain('STOCK TRACKING IS DERIVED, NOT SENT');
+    expect(create.notes).toContain('initialStock');
+    expect(create.notes).toContain('create-only');
+    expect(create.notes).toContain('OPENING');
+    expect(create.notes).toContain('stok_restock');
+    // The example must carry the new field with a real value, and the response
+    // must be the NEW shape ({ service, initialStock }), replayed not typed.
+    expect(body).toHaveProperty('initialStock');
+    const lines = body.initialStock as Array<Record<string, unknown>>;
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines[0].quantity).toBeGreaterThan(0);
+    expect(create.response.data).toHaveProperty('service');
+    expect(create.response.data).toHaveProperty('initialStock');
+    expect(create.response.data.initialStock.length).toBeGreaterThan(0);
+    expect(create.response.data.initialStock[0]).toHaveProperty('movementId');
+  });
+
+  it('states that a service price may be 0 and only a negative one is refused', () => {
+    // 0 is a price, not a missing value: an app that still blocks it (or that
+    // sends -1 as a placeholder) has to be able to read the rule here. Lock the
+    // three statements the client relies on: 0 allowed, negative refused, and
+    // the exact 400 message so a toast can surface it.
+    const api = contract as Record<string, any>;
+    const create = api.layanan_create as Record<string, any>;
+    const update = api.layanan_update as Record<string, any>;
+    const override = api.hargaOutlet_override_set as Record<string, any>;
+
+    expect(create.notes).toContain('`price` may be 0');
+    expect(create.notes).toContain('Service price cannot be negative');
+    expect(update.notes).toContain('`price: 0` is accepted');
+    expect(override.notes).toContain('`price: 0` IS ACCEPTED');
+    expect(override.notes).toContain('price cannot be negative');
+
+    // And the schema really agrees with the prose: 0 parses, -1 does not.
+    const zeroBody = {
+      code: 'ZERO-CHECK',
+      name: 'Zero Check',
+      unitType: 'KG',
+      category: 'FULL_SERVICE',
+      price: 0,
+    };
+    expect(createServiceSchema.safeParse(zeroBody).success).toBe(true);
+    expect(createServiceSchema.safeParse({ ...zeroBody, price: -1 }).success).toBe(false);
   });
 
   it('documents archive as a DELETE that keeps the row and its nota history', () => {
