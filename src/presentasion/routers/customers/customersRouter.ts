@@ -11,6 +11,7 @@ import {
   createCustomer,
   getCustomer,
   listCustomers,
+  retireMembership,
   setCustomerStatus,
   updateCustomer,
 } from '../../http/customerHandler';
@@ -74,13 +75,34 @@ router.put(
   updateCustomer
 );
 
-/** The ONLY retirement path: there is no DELETE route in this family. */
+/** The retirement path for the customer RECORD: a status flip, never a delete. */
 router.patch(
   '/:id/status',
   ...checkPermission('customers', 'canUpdate'),
   ...resolveScope,
   validateBody(customerStatusSchema),
   setCustomerStatus
+);
+
+/**
+ * DELETE /api/customers/:id/membership — remove the MEMBERSHIP, not the person.
+ *
+ * Guarded by `canDelete` on `customers`, not `canUpdate`: unchecking `isMember`
+ * on the edit form is the harmless direction (a customer becomes eligible), and
+ * this is the direction that TAKES something away, so it gets the sharper
+ * grant. It does not delete a row — there is no row to delete. `is_member`
+ * drops to 0, the customer record survives, every historical nota keeps its
+ * `customer_id` and its printed name snapshot, and the CUST-<NNN> code stays
+ * reserved instead of being handed to a different person.
+ *
+ * Answers 409 while the member still holds redeemable rewards (see the
+ * usecase); `?force=true` forfeits them and reports what was given up.
+ */
+router.delete(
+  '/:id/membership',
+  ...checkPermission('customers', 'canDelete'),
+  ...resolveScope,
+  retireMembership
 );
 
 export default router;

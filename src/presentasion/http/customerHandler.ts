@@ -16,10 +16,13 @@ import {
   CreateCustomerUsecase,
   GetCustomerUsecase,
   ListCustomersUsecase,
+  RetireMembershipUsecase,
   SetCustomerStatusUsecase,
   UpdateCustomerUsecase,
 } from '../../domain/customers/usecase';
 import { customerRepository } from '../../data/db/customerRepository';
+import { loyaltyRepository } from '../../data/db/loyaltyRepository';
+import { loadPromoRepository } from '../../data/db/loadPromoRepository';
 import { CUSTOMER_FILTER_FIELDS } from '../../domain/customers/entity';
 import type {
   CreateCustomerPayload,
@@ -27,7 +30,7 @@ import type {
   UpdateCustomerPayload,
 } from '../../domain/customers/validation';
 import { toWriteScope, WriteScope } from '../../domain/shared/tenant';
-import { UnauthorizedError } from '../../config/errors';
+import { UnauthorizedError, ValidationError } from '../../config/errors';
 import { getPaginationMeta, parsePagination, PaginationQuery } from '../../utils/pagination';
 import { parseIdParam } from '../../utils/params';
 import { createdResponse, paginatedResponse, successResponse } from '../../utils/response';
@@ -37,6 +40,11 @@ const getCustomerUsecase = new GetCustomerUsecase(customerRepository);
 const createCustomerUsecase = new CreateCustomerUsecase(customerRepository);
 const updateCustomerUsecase = new UpdateCustomerUsecase(customerRepository);
 const setCustomerStatusUsecase = new SetCustomerStatusUsecase(customerRepository);
+const retireMembershipUsecase = new RetireMembershipUsecase(
+  customerRepository,
+  loyaltyRepository,
+  loadPromoRepository
+);
 
 /**
  * The branch a WRITE may target, taken from the SESSION only.
@@ -139,6 +147,42 @@ export const setCustomerStatus = async (
     const { status } = req.body as CustomerStatusPayload;
     const row = await setCustomerStatusUsecase.execute(id, status, writeScope(req));
     return void successResponse(res, row, `Customer is now ${status}`);
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * `?force=true` is the only accepted spelling.
+ *
+ * A query value is a STRING, and `Boolean('false')` is `true` — the classic way
+ * a "do not force" request silently forfeits a customer's rewards. So the flag
+ * is compared literally and anything else is a 400 rather than a guess.
+ */
+function parseForceFlag(raw: unknown): boolean {
+  if (raw === undefined) return false;
+  if (raw === 'true') return true;
+  if (raw === 'false') return false;
+  throw new ValidationError('force must be exactly "true" or "false"');
+}
+
+export const retireMembership = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const id = parseIdParam(req.params.id, 'customer id');
+    const result = await retireMembershipUsecase.execute(
+      id,
+      writeScope(req),
+      parseForceFlag(req.query.force)
+    );
+    return void successResponse(
+      res,
+      result,
+      `${result.customer.name} is no longer a member — the customer record and its nota are untouched`
+    );
   } catch (err) {
     next(err);
   }

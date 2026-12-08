@@ -120,7 +120,13 @@ export const RBAC_MATRIX: readonly RoleGrantMatrix[] = [
       // ownership server-side — a GLOBAL row is still central-office-only,
       // so this grant alone never opens the shared catalogue.
       services: { canCreate: true, canUpdate: true },
-      customers: { canCreate: true, canUpdate: true },
+      // canDelete here does NOT delete a customer: the route is
+      // DELETE /api/customers/:id/membership and all it removes is `is_member`.
+      // The row, its code and every nota pointing at it survive, which is why
+      // the "no canDelete" rule above does not apply. It is still the sharper
+      // grant on purpose — dropping a membership takes redeemable rewards away,
+      // so it is not something a plain canUpdate should reach by accident.
+      customers: { canCreate: true, canUpdate: true, canDelete: true },
       orders: { canCreate: true, canUpdate: true },
       payments: { canCreate: true },
       receivables: { canCreate: true, canUpdate: true },

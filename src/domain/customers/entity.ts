@@ -33,6 +33,25 @@ export interface CustomerRecord {
 }
 
 /**
+ * What `DELETE /api/customers/:id/membership` returns.
+ *
+ * The customer ROW is untouched — only `is_member` flips to 0 — so every nota
+ * ever printed still resolves its `customer_id`, and the code stays reserved.
+ * `forfeited` reports the benefits that stop being redeemable the moment the
+ * flag drops, so the till can show the operator exactly what is being given up
+ * instead of silently zeroing a counter the customer earned.
+ */
+export interface MembershipRetirement {
+  customer: CustomerRecord;
+  forfeited: {
+    /** LOAD rewards redeemable right now (0 when the promo is switched off). */
+    loadRewards: number;
+    /** Loyalty free notas available right now. */
+    loyaltyFreeSlots: number;
+  };
+}
+
+/**
  * Query keys that may become exact-match filters on GET /api/customers.
  *
  * `branchId` is DELIBERATELY ABSENT — it is the tenant selector and comes from

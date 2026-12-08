@@ -1197,4 +1197,29 @@ describe('docs/apicontractMobile.json', () => {
     expect(nota.request.body.code).toBeNull();
     expect(([] as string[]).concat(nota.notes).join(' ')).toContain('code:null');
   });
+
+  /**
+   * Removing a membership is the one write in the `customers` family that takes
+   * something AWAY, so the contract has to say what survives it. The screen must
+   * be a DELETE on `/membership` — not on `/:id`, which would read as "delete the
+   * customer" — and it must publish `forfeited`, because the operator needs the
+   * counts to understand what just stopped being redeemable.
+   */
+  it('documents the membership retirement as a DELETE on /membership', () => {
+    const screen = contract.pelanggan_membership_retire as Record<string, any>;
+    expect(screen.method).toBe('DELETE');
+    expect(String(screen.url)).toMatch(/\/api\/customers\/:id\/membership$/);
+
+    const body = screen.response;
+    expect(body.success).toBe(true);
+    expect(body.data.customer.isMember).toBe(false);
+    expect(typeof body.data.forfeited.loadRewards).toBe('number');
+    expect(typeof body.data.forfeited.loyaltyFreeSlots).toBe('number');
+
+    // `force` is the only query flag, and it stays a STRING: `Boolean('false')`
+    // is true, so the client must send the literal, never a boolean.
+    expect(screen.request.query.force).toBeDefined();
+    expect(String(screen.notes)).toContain('?force=true');
+    expect(String(screen.notes)).toContain('NO ROW IS DELETED');
+  });
 });

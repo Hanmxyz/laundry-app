@@ -1337,7 +1337,7 @@
           "customerId": 1,
           "items": [
             {
-              "serviceId": 5,
+              "serviceId": 8,
               "qty": "1"
             }
           ]
@@ -1354,7 +1354,7 @@
             "phone": null
           },
           "shiftId": 1,
-          "shiftName": "SORE",
+          "shiftName": "MALAM",
           "businessDate": "2026-12-08",
           "customer": {
             "id": 4473,
@@ -1366,15 +1366,15 @@
           },
           "items": [
             {
-              "serviceId": 5,
-              "name": "Bed Cover",
+              "serviceId": 8,
+              "name": "Cuci Kering Lipat",
               "unitType": "LOAD",
               "qty": "1",
               "unitPrice": "30000",
               "subtotal": "30000.00",
               "grossAmount": "30000.00",
               "discountAmount": "10000.00",
-              "discountLabel": "POTONGAN LOAD KE-19",
+              "discountLabel": "POTONGAN LOAD KE-21",
               "netAmount": "20000.00",
               "sortOrder": 0,
               "notes": null,
@@ -1390,11 +1390,11 @@
             "isActive": true,
             "paidLoadsBefore": 5,
             "rewardAmount": "10000.00",
-            "totalLoads": 18,
+            "totalLoads": 20,
             "rewardsUsed": 2,
             "rewardsAvailable": 1,
             "applied": "10000.00",
-            "discountLabel": "POTONGAN LOAD KE-19",
+            "discountLabel": "POTONGAN LOAD KE-21",
             "loadsInCart": 1
           },
           "warnings": [
@@ -1553,7 +1553,7 @@
         "success": true,
         "data": [
           {
-            "id": 12832,
+            "id": 13622,
             "branchId": 2,
             "branch": {
               "id": 2,
@@ -1564,40 +1564,40 @@
             },
             "code": "IST-20261208-029",
             "businessDate": "2026-12-08",
-            "shiftId": 425,
-            "shiftName": "SORE",
-            "customerId": null,
-            "customerName": "Probe Settle",
-            "customerCode": null,
-            "customerPhone": null,
+            "shiftId": 426,
+            "shiftName": "MALAM",
+            "customerId": 4473,
+            "customerName": "Cuki",
+            "customerCode": "CUST-009",
+            "customerPhone": "081123345567",
             "status": "RECEIVED",
             "isFree": false,
             "receivedAt": "2026-01-01T00:00:00.000Z",
             "promisedAt": null,
             "finishedAt": null,
             "pickedUpAt": null,
-            "subtotal": "13500",
+            "subtotal": "75000",
             "discount": "0",
-            "total": "13500",
-            "paidAmount": "13500",
-            "bbAmount": "0",
-            "tenderedAmount": "13500.00",
-            "changeAmount": "0.00",
+            "total": "75000",
+            "paidAmount": "0",
+            "bbAmount": "75000",
+            "tenderedAmount": null,
+            "changeAmount": null,
             "notes": null,
-            "createdById": 1,
-            "cashierName": "Super Admin",
+            "createdById": 7468,
+            "cashierName": "farhan",
             "items": [
               "..."
             ],
-            "payments": [
-              "..."
-            ],
+            "payments": [],
             "settlement": {
-              "settledAmount": "13500.00",
-              "openAmount": "0.00",
-              "openItemIds": [],
-              "settledLines": 2,
-              "openLines": 0
+              "settledAmount": "0.00",
+              "openAmount": "75000.00",
+              "openItemIds": [
+                14689
+              ],
+              "settledLines": 0,
+              "openLines": 2
             }
           }
         ],
@@ -2080,7 +2080,7 @@
       "notes": "Voiding a RESTOCK expense reverses the shelf movement in the same transaction (one PURCHASE_VOID row per line, negative quantity). It REFUSES with 409 when a line's stock was already sold or counted down — the message names the item and the quantity still on the shelf, and nothing is written; record a manual count (PUT /api/branch-stocks/:serviceId) first, then void. Re-sending the current status writes no movement rows at all (idempotent). Re-activating (ACTIVE) adds the quantity back. Needs canUpdate on menu \"branchExpenses\" in addition to \"expenses\"."
     },
     "rekapShift": {
-      "url": "http://localhost:3100/api/reports/shift-recap?date=2026-12-08&shiftTemplateId=425",
+      "url": "http://localhost:3100/api/reports/shift-recap?date=2026-12-08&shiftTemplateId=426",
       "method": "GET",
       "request": {
         "header": {
@@ -2094,44 +2094,26 @@
           "date": "2026-12-08",
           "shift": {
             "id": 1,
-            "name": "SORE",
-            "startTime": "16:30",
-            "endTime": "23:30"
+            "name": "MALAM",
+            "startTime": "23:30",
+            "endTime": "07:30"
           },
           "branchId": 2,
           "branchName": "Istiqomah",
-          "cash": "1149500.00",
+          "cash": "0.00",
           "qris": "0.00",
-          "receivable": "30000.00",
+          "receivable": "75000.00",
           "expenses": "0.00",
-          "orderCount": 18,
+          "orderCount": 1,
           "perCashier": [
             {
               "userId": 1,
-              "name": "Super Admin",
-              "branchId": 2,
-              "branchName": "Istiqomah",
-              "cash": "13500.00",
-              "qris": "0.00",
-              "orderCount": 1
-            },
-            {
-              "userId": 2,
               "name": "farhan",
               "branchId": 2,
               "branchName": "Istiqomah",
-              "cash": "760000.00",
+              "cash": "0.00",
               "qris": "0.00",
-              "orderCount": 10
-            },
-            {
-              "userId": 3,
-              "name": "arif",
-              "branchId": 2,
-              "branchName": "Istiqomah",
-              "cash": "376000.00",
-              "qris": "0.00",
-              "orderCount": 7
+              "orderCount": 1
             }
           ]
         }
@@ -2206,7 +2188,7 @@
         "data": {
           "id": 1,
           "branchId": 1,
-          "businessDate": "2026-12-07",
+          "businessDate": "2026-12-08",
           "shiftTemplateId": 1,
           "shiftName": "Shift Fixture",
           "cash": "0",
@@ -2223,7 +2205,7 @@
           "settledByName": "Super Admin",
           "snapshot": {
             "cash": "0.00",
-            "date": "2026-12-07",
+            "date": "2026-12-08",
             "qris": "0.00",
             "shift": {
               "id": 1,
@@ -2286,15 +2268,15 @@
             "includeVoided": false
           },
           "summary": {
-            "cash": "2512500.00",
+            "cash": "2499000.00",
             "qris": "136500.00",
             "expenses": "350000.00",
-            "netProfit": "2299000.00",
-            "billed": "2813000.00",
+            "netProfit": "2285500.00",
+            "billed": "2874500.00",
             "orderCount": 51,
             "receivable": {
-              "amount": "164000.00",
-              "orderCount": 3
+              "amount": "239000.00",
+              "orderCount": 4
             }
           },
           "shifts": [
@@ -2310,26 +2292,26 @@
               "name": "SORE",
               "startTime": "16:30",
               "endTime": "23:30",
-              "total": "1330500.00"
+              "total": "1317000.00"
             },
             {
               "id": 3,
               "name": "MALAM",
               "startTime": "23:30",
               "endTime": "07:30",
-              "total": "536500.00"
+              "total": "611500.00"
             }
           ],
           "chart": {
             "bucketDays": 7,
-            "maxTotal": "2813000.00",
+            "maxTotal": "2874500.00",
             "buckets": [
               {
                 "index": 0,
                 "start": "2026-12-02",
                 "end": "2026-12-08",
                 "label": "2-8 Des",
-                "total": "2813000.00",
+                "total": "2874500.00",
                 "segments": [
                   {
                     "shiftId": 1,
@@ -2339,12 +2321,12 @@
                   {
                     "shiftId": 2,
                     "name": "SORE",
-                    "total": "1330500.00"
+                    "total": "1317000.00"
                   },
                   {
                     "shiftId": 3,
                     "name": "MALAM",
-                    "total": "536500.00"
+                    "total": "611500.00"
                   }
                 ]
               },
@@ -2380,19 +2362,17 @@
             "voided": 0,
             "items": [
               {
-                "id": 12832,
+                "id": 13622,
                 "code": "IST-20261208-029",
                 "businessDate": "2026-12-08",
-                "shiftName": "SORE",
-                "customerName": "Probe Settle",
-                "total": "13500.00",
-                "paidAmount": "13500.00",
-                "balance": "0.00",
+                "shiftName": "MALAM",
+                "customerName": "Cuki",
+                "total": "75000.00",
+                "paidAmount": "0.00",
+                "balance": "75000.00",
                 "status": "RECEIVED",
                 "voided": false,
-                "paymentMethods": [
-                  "CASH"
-                ]
+                "paymentMethods": []
               },
               {
                 "id": 12831,
@@ -2778,7 +2758,7 @@
       "notes": "CONSOLIDATED (owner only, ALL scope): omit X-Branch-Id -> report across EVERY branch. data.branchId null + branchName \"ALL BRANCHES\"; each row carries branchId/branchName (row identity: date+shift+branch); Excel twin adds a Branch column and the title \"STOCK ITEM REPORT - ALL BRANCHES ...\". Branch-scoped callers are always pinned to their own branch."
     },
     "rekapShift_all": {
-      "url": "http://localhost:3100/api/reports/shift-recap?date=2026-12-08&shiftTemplateId=425",
+      "url": "http://localhost:3100/api/reports/shift-recap?date=2026-12-08&shiftTemplateId=426",
       "method": "GET",
       "request": {
         "header": {
@@ -2791,44 +2771,26 @@
           "date": "2026-12-08",
           "shift": {
             "id": 1,
-            "name": "SORE",
-            "startTime": "16:30",
-            "endTime": "23:30"
+            "name": "MALAM",
+            "startTime": "23:30",
+            "endTime": "07:30"
           },
           "branchId": null,
           "branchName": null,
-          "cash": "1149500.00",
+          "cash": "0.00",
           "qris": "0.00",
-          "receivable": "30000.00",
+          "receivable": "75000.00",
           "expenses": "0.00",
-          "orderCount": 18,
+          "orderCount": 1,
           "perCashier": [
             {
               "userId": 1,
-              "name": "Super Admin",
-              "branchId": 2,
-              "branchName": "Istiqomah",
-              "cash": "13500.00",
-              "qris": "0.00",
-              "orderCount": 1
-            },
-            {
-              "userId": 2,
               "name": "farhan",
               "branchId": 2,
               "branchName": "Istiqomah",
-              "cash": "760000.00",
+              "cash": "0.00",
               "qris": "0.00",
-              "orderCount": 10
-            },
-            {
-              "userId": 3,
-              "name": "arif",
-              "branchId": 2,
-              "branchName": "Istiqomah",
-              "cash": "376000.00",
-              "qris": "0.00",
-              "orderCount": 7
+              "orderCount": 1
             }
           ]
         }
@@ -2883,7 +2845,7 @@
               "out": 23,
               "closing": 442,
               "counterQuantity": 442,
-              "counterMismatch": false,
+              "counterMismatch": null,
               "movements": 13,
               "byType": {
                 "OPENING": {
@@ -2942,7 +2904,7 @@
               "out": 4,
               "closing": 204,
               "counterQuantity": 204,
-              "counterMismatch": false,
+              "counterMismatch": null,
               "movements": 2,
               "byType": {
                 "OPENING": {
@@ -3029,7 +2991,7 @@
               "out": 23,
               "closing": 442,
               "counterQuantity": 442,
-              "counterMismatch": false,
+              "counterMismatch": null,
               "movements": 13,
               "byType": {
                 "OPENING": {
@@ -3088,7 +3050,7 @@
               "out": 4,
               "closing": 204,
               "counterQuantity": 204,
-              "counterMismatch": false,
+              "counterMismatch": null,
               "movements": 2,
               "byType": {
                 "OPENING": {
@@ -3415,7 +3377,7 @@
           "isMember": true
         }
       },
-      "notes": "Partial: at least one of code/name/phone/address/notes/isMember, else 400. code is nullable here too — `null` (or omitting it) leaves the existing code untouched, only a real string changes it. A real code is unique PER BRANCH (409) and upper-cased; the uniqueness probe excludes the row being edited. phone is normalised to canonical 08xx or 400. isMember flips member status, which is what makes the customer eligible for loyalty slots and the LOAD promo — turning it off does not erase the counters already earned. Branch comes from the session or X-Branch-Id; a customer from another branch is 404, never 403. There is no DELETE: history (nota, loyalty, LOAD counters) is never removed."
+      "notes": "Partial: at least one of code/name/phone/address/notes/isMember, else 400. code is nullable here too — `null` (or omitting it) leaves the existing code untouched, only a real string changes it. A real code is unique PER BRANCH (409) and upper-cased; the uniqueness probe excludes the row being edited. phone is normalised to canonical 08xx or 400. isMember flips member status, which is what makes the customer eligible for loyalty slots and the LOAD promo — turning it off does not erase the counters already earned. Branch comes from the session or X-Branch-Id; a customer from another branch is 404, never 403. This route never deletes anything: the customer row is permanent, and the ONLY thing that can be taken away is the membership (DELETE /api/customers/:id/membership, which is a flag flip and still keeps the row)."
     },
     "pelanggan_status": {
       "url": "http://localhost:3100/api/customers/:id/status",
@@ -3429,7 +3391,44 @@
           "status": "INACTIVE"
         }
       },
-      "notes": "body { status: ACTIVE|INACTIVE }. The only retirement path for a customer — nota, loyalty slots and LOAD counters stay intact, and a retired customer drops out of the kasir picker while old nota keep their name. Foreign-branch customer is 404, never 403."
+      "notes": "body { status: ACTIVE|INACTIVE }. Retirement of the customer RECORD — nota, loyalty slots and LOAD counters stay intact, and a retired customer drops out of the kasir picker while old nota keep their name. This is a different axis from DELETE /api/customers/:id/membership: status is about whether the person is still a customer at all, isMember is about the loyalty card. A customer can be ACTIVE and not a member, and the till can still serve them. Foreign-branch customer is 404, never 403."
+    },
+    "pelanggan_membership_retire": {
+      "url": "http://localhost:3100/api/customers/:id/membership",
+      "method": "DELETE",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 2
+        },
+        "query": {
+          "force": "<true|false, default false>"
+        }
+      },
+      "response": {
+        "success": true,
+        "message": "Contract Member is no longer a member...",
+        "data": {
+          "customer": {
+            "id": 1,
+            "branchId": 2,
+            "code": "CUST-011",
+            "name": "Contract Member",
+            "phone": null,
+            "address": null,
+            "notes": null,
+            "status": "ACTIVE",
+            "isMember": false,
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "updatedAt": "2026-01-01T00:00:00.000Z"
+          },
+          "forfeited": {
+            "loadRewards": 0,
+            "loyaltyFreeSlots": 0
+          }
+        }
+      },
+      "notes": "Removes the MEMBERSHIP, not the customer. NO ROW IS DELETED: is_member flips to 0 and the customers row, its CUST-<NNN> code and every nota pointing at it survive — which is why the path ends in /membership and not /:id. Consequence for the Android client: a nota from before the removal still resolves its customerId AND still prints the name snapshot taken at creation (orders.customer_name), so a LATER customer with the same name never inherits the old nota, and nothing needs to be re-printed. data.customer is the updated row (isMember false); data.forfeited reports what stops being redeemable right now — loadRewards (unused LOAD rewards) and loyaltyFreeSlots (free nota the punch-card still owes). Those counters are NOT stored: they are derived from orders, so re-enrolling the same person (PUT /api/customers/:id {isMember:true}, or becomeMember:true on the next nota) brings every number back exactly as it was. 409 while any reward is still redeemable, naming both counts, e.g. \"Cuki still holds 1 unused LOAD reward(s) and 3 loyalty free nota(s). Redeem them first, or repeat with ?force=true to forfeit them.\" — force=true means the operator accepts the loss and the response then reports what was given up. The guard only counts what is redeemable TODAY, so with the LOAD promo switched off a stored reward is neither offered nor forfeited. `force` is parsed literally: only \"true\" or \"false\", anything else is 400 (Boolean(\"false\") is true, and a silently forced forfeit is unrecoverable). A customer who is not a member answers 409 \"there is no membership to remove\". Requires canDelete on the `customers` menu (ADMIN_CABANG and above), not canUpdate — the edit form can still UNCHECK isMember for the harmless direction, this route is the one that takes something away. Foreign-branch customer is 404, never 403."
     },
     "loyalty_settings": {
       "url": "http://localhost:3100/api/loyalty-settings",

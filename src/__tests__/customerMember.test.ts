@@ -41,6 +41,8 @@ const email = (label: string) => `cm.${label}.${RUN}@test.local`;
 interface Fixtures {
   branch: number;
   role: number;
+  /** Role with `customers` canUpdate but NOT canDelete — proves the 403. */
+  editRole: number;
   user: number;
   template: number;
   service: number;
@@ -54,6 +56,8 @@ const MEMBER2_PHONE = '08128888787';
 const PLAIN_PHONE = '08127777123';
 
 let token = '';
+/** Same branch, `customers` canUpdate but NOT canDelete. */
+let editToken = '';
 
 async function createOrder(body: Record<string, unknown>): Promise<request.Response> {
   return request(app).post('/api/orders').set('Authorization', `Bearer ${token}`).send(body);
@@ -115,9 +119,30 @@ beforeAll(async () => {
         canRead: true,
         canCreate: menu !== 'branchStock',
         canUpdate: menu === 'orders' || menu === 'customers',
+        // Taking a membership away is a DELETE on the `customers` menu, and it
+        // is the ONE menu where canDelete is granted — the route never removes a
+        // row, it flips is_member. Without this the whole retirement path would
+        // answer 403 and the suite would "pass" by never exercising it.
+        canDelete: menu === 'customers',
       },
     });
   }
+
+  // A second role that can EDIT a customer but not RETIRE the membership: the
+  // 403 below has to prove the route checks canDelete rather than canUpdate.
+  const readOnlyRole = await prisma.role.create({
+    data: { name: `ROLE-CM-EDIT-${RUN}`, isSuper: false, scopeType: 'BRANCH', isSystem: false },
+  });
+  fx.editRole = readOnlyRole.id;
+  await prisma.roleMenuGrant.create({
+    data: {
+      roleId: readOnlyRole.id,
+      menu: 'customers',
+      canRead: true,
+      canUpdate: true,
+      canDelete: false,
+    },
+  });
 
   const branch = await prisma.branch.create({
     data: { code: `BR-CM-${RUNU}`, name: `Customer Member Branch ${RUN}`, status: 'ACTIVE' },
@@ -172,6 +197,24 @@ beforeAll(async () => {
 
   expect(login.status).toBe(200);
   token = login.body.data.token as string;
+
+  await prisma.user.create({
+    data: {
+      name: 'Customer Editor',
+      email: email('editor'),
+      password: passwordHash,
+      status: 'ACTIVE',
+      roleId: readOnlyRole.id,
+      branchId: branch.id,
+    },
+  });
+
+  const editLogin = await request(app)
+    .post('/api/auth/login')
+    .send({ email: email('editor'), password: PASSWORD });
+
+  expect(editLogin.status).toBe(200);
+  editToken = editLogin.body.data.token as string;
 }, 60_000);
 
 afterAll(async () => {
@@ -193,7 +236,7 @@ afterAll(async () => {
   await prisma.service.deleteMany({ where: { code: { contains: RUNU } } });
   await prisma.user.deleteMany({ where: { email: { contains: RUN } } });
 
-  const roleIds = typeof fx.role === 'number' ? [fx.role] : [];
+  const roleIds = [fx.role, fx.editRole].filter((id): id is number => typeof id === 'number');
   await prisma.roleMenuGrant.deleteMany({ where: { roleId: { in: roleIds } } });
   await prisma.role.deleteMany({ where: { name: { contains: RUN } } });
   await prisma.branch.deleteMany({ where: { code: { contains: RUNU } } });
@@ -490,5 +533,139 @@ describe('loyalty accrual is gated to members', () => {
       .set('Authorization', `Bearer ${token}`);
     expect(memberLoyalty.status).toBe(200);
     expect(memberLoyalty.body.data.qualifiedCount).toBe(1);
+  }, 60_000);
+});
+
+/**
+ * Wave 14 — removing a MEMBERSHIP without touching the customer.
+ *
+ * The route is `DELETE /api/customers/:id/membership`, and the whole point is
+ * what it does NOT do: no row is deleted, `is_member` flips to 0, and every nota
+ * that points at the customer keeps both its `customerId` and the name snapshot
+ * taken at creation. That is the difference between "this person is no longer a
+ * member" and "this person never existed" — and the second one would rewrite
+ * history that has already been printed.
+ *
+ * The guard is the other half: a member still owed a free nota cannot be dropped
+ * silently, because the counter is DERIVED from orders and re-enrolling restores
+ * it exactly. Forfeiting it therefore has to be an explicit `?force=true`.
+ */
+describe('membership removal', () => {
+  const retire = (id: number, query = '', bearer = token) =>
+    request(app)
+      .delete(`/api/customers/${id}/membership${query}`)
+      .set('Authorization', `Bearer ${bearer}`);
+
+  it('drops the membership and keeps the row, its code and its nota', async () => {
+    const created = await createCustomer({ name: `Retired ${RUN}`, isMember: true });
+    expect(created.status).toBe(201);
+    const id = created.body.data.id as number;
+    const code = created.body.data.code as string;
+
+    const res = await retire(id);
+    expect(res.status).toBe(200);
+    expect(res.body.data.customer.isMember).toBe(false);
+    expect(res.body.data.customer.code).toBe(code);
+    // Nothing was earned, so nothing was taken.
+    expect(res.body.data.forfeited).toEqual({ loadRewards: 0, loyaltyFreeSlots: 0 });
+
+    const row = await request(app)
+      .get(`/api/customers/${id}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(row.status).toBe(200);
+    expect(row.body.data.code).toBe(code);
+
+    // A second call has nothing left to remove — and must not pretend it did.
+    const again = await retire(id);
+    expect(again.status).toBe(409);
+    expect(String(again.body.error.message)).toContain('no membership to remove');
+  }, 60_000);
+
+  it('leaves the nota pointing at the customer and still printing its name', async () => {
+    const created = await createCustomer({ name: `Retired Nota ${RUN}`, isMember: true });
+    expect(created.status).toBe(201);
+    const id = created.body.data.id as number;
+    const code = created.body.data.code as string;
+
+    const notaId = await paidPickedUpOrder(id);
+
+    // `force` because the nota above may already have earned a free slot
+    // (freeEvery is a live setting, not a constant of this suite).
+    const res = await retire(id, '?force=true');
+    expect(res.status).toBe(200);
+    expect(res.body.data.customer.isMember).toBe(false);
+
+    const nota = await request(app)
+      .get(`/api/orders/${notaId}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(nota.status).toBe(200);
+    // The snapshot, not a join: the row still exists, but the printed name comes
+    // from orders.customer_name either way.
+    expect(nota.body.data.customerName).toBe(`Retired Nota ${RUN}`);
+    expect(nota.body.data.customerId).toBe(id);
+    expect(nota.body.data.customerCode).toBe(code);
+  }, 60_000);
+
+  it('refuses to forfeit a free nota silently, then reports it when forced', async () => {
+    const settings = await request(app)
+      .get('/api/loyalty-settings')
+      .set('Authorization', `Bearer ${token}`);
+    expect(settings.status).toBe(200);
+    const freeEvery = settings.body.data.freeEvery as number;
+
+    const created = await createCustomer({ name: `Retired Reward ${RUN}`, isMember: true });
+    expect(created.status).toBe(201);
+    const id = created.body.data.id as number;
+
+    // Exactly one earned slot, whatever the live threshold is.
+    for (let i = 0; i < freeEvery; i += 1) await paidPickedUpOrder(id);
+
+    const blocked = await retire(id);
+    expect(blocked.status).toBe(409);
+    const message = String(blocked.body.error.message);
+    expect(message).toContain('Redeem them first');
+    expect(message).toContain('?force=true');
+
+    // Still a member: a refused call must not half-apply.
+    const row = await request(app)
+      .get(`/api/customers/${id}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(row.body.data.isMember).toBe(true);
+
+    const forced = await retire(id, '?force=true');
+    expect(forced.status).toBe(200);
+    expect(forced.body.data.forfeited.loyaltyFreeSlots).toBe(1);
+
+    // The counter is derived, so re-enrolling brings it back untouched.
+    const back = await request(app)
+      .put(`/api/customers/${id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ isMember: true });
+    expect(back.status).toBe(200);
+
+    const loyalty = await request(app)
+      .get(`/api/customers/${id}/loyalty`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(loyalty.body.data.freeSlotsAvailable).toBe(1);
+  }, 120_000);
+
+  it('parses force literally and needs canDelete, not canUpdate', async () => {
+    const created = await createCustomer({ name: `Retired Guard ${RUN}`, isMember: true });
+    const id = created.body.data.id as number;
+
+    // `Boolean('false')` is true — the flag is compared as a string on purpose.
+    const wrong = await retire(id, '?force=1');
+    expect(wrong.status).toBe(400);
+    expect(String(wrong.body.error.message)).toContain('force must be exactly');
+
+    // canUpdate on `customers` is not enough to take a membership away.
+    const refused = await retire(id, '', editToken);
+    expect(refused.status).toBe(403);
+
+    // ...and the refused user left the member alone.
+    const row = await request(app)
+      .get(`/api/customers/${id}`)
+      .set('Authorization', `Bearer ${token}`);
+    expect(row.body.data.isMember).toBe(true);
   }, 60_000);
 });

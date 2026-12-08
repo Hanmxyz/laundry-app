@@ -13,6 +13,10 @@
  */
 import { ConflictError, NotFoundError, ValidationError } from '../../config/errors';
 import { PaginationParams } from '../../utils/pagination';
+import { freeSlotsOf } from '../loyalty/usecase';
+import { LoyaltyRepository } from '../loyalty/repository';
+import { LoadPromoRepository } from '../loadPromo/repository';
+import { rewardsAvailableOf } from '../loadPromo/usecase';
 import { normalizeIndonesianPhone } from '../shared/phone';
 import { requireWriteBranchId, WriteScope } from '../shared/tenant';
 import {
@@ -20,6 +24,7 @@ import {
   CustomerListResult,
   CustomerRecord,
   CustomerStatus,
+  MembershipRetirement,
   UpdateCustomerInput,
 } from './entity';
 import { CustomerRepository } from './repository';
@@ -167,5 +172,86 @@ export class SetCustomerStatusUsecase {
     if (!existing) throw new NotFoundError('Customer');
 
     return this.repository.setStatus(id, status);
+  }
+}
+
+/**
+ * DELETE /api/customers/:id/membership — drop the MEMBERSHIP, keep the customer.
+ *
+ * The row survives on purpose. `orders.customer_id` is ON DELETE RESTRICT, and
+ * the nota's printed name is the `orders.customer_name` snapshot, so a real
+ * delete is either refused by the FK or — with SET NULL — cuts the nota off
+ * from the member it belongs to. Flipping `is_member` to 0 achieves what the
+ * operator asked for (the person stops being a member) while every historical
+ * nota still resolves its customer, and the CUST-<NNN> code stays reserved
+ * instead of being reissued to a different person by the MAX(suffix) allocator.
+ *
+ * NOTHING IS ERASED. Loyalty slots and LOAD rewards are DERIVED from `orders`,
+ * so they come back identical if the person is enrolled again — the probe that
+ * shipped with this route demoted a member with 18 loads and 6 loyalty notas
+ * and restored every counter byte-for-byte. What changes is REDEEMABILITY: a
+ * non-member is refused at the till.
+ *
+ * That is exactly why the guard exists. Dropping the flag while a reward is
+ * still redeemable takes something away from the customer with no warning, and
+ * a mis-tap looks identical to a deliberate one. So the default answer is 409
+ * with the counts spelled out, and `force=true` is the operator saying they
+ * know. The guard only counts what can be redeemed TODAY: with the LOAD promo
+ * switched off, a stored reward is not spendable, so it cannot be forfeited
+ * either — and it reappears the moment the promo is turned back on, because
+ * the counter is computed from orders and never stored.
+ */
+export class RetireMembershipUsecase {
+  constructor(
+    private readonly repository: CustomerRepository,
+    private readonly loyalty: LoyaltyRepository,
+    private readonly loadPromo: LoadPromoRepository
+  ) {}
+
+  async execute(
+    id: number,
+    scope: WriteScope,
+    force: boolean
+  ): Promise<MembershipRetirement> {
+    const branchId = requireWriteBranchId(scope, 'removing a membership');
+
+    const existing = await this.repository.findByIdScoped(id, { branchId });
+    if (!existing) throw new NotFoundError('Customer');
+
+    if (!existing.isMember) {
+      throw new ConflictError(
+        `Customer ${existing.code} (${existing.name}) is not a member — there is no membership to remove.`
+      );
+    }
+
+    const promo = await this.loadPromo.getSettings();
+    const loadCounters = await this.loadPromo.countersFor(id, branchId);
+    // A switched-off promo cannot be redeemed, so it cannot be forfeited.
+    const loadRewards = promo.isActive
+      ? rewardsAvailableOf(
+          loadCounters.totalLoads,
+          loadCounters.rewardsUsed,
+          promo.paidLoadsBefore
+        )
+      : 0;
+
+    const loyalty = await this.loyalty.getSettings();
+    const loyaltyCounters = await this.loyalty.countersFor(id, branchId);
+    const loyaltyFreeSlots = freeSlotsOf(
+      loyaltyCounters.qualifiedCount,
+      loyalty.freeEvery,
+      loyaltyCounters.freeUsedCount
+    );
+
+    if (!force && (loadRewards > 0 || loyaltyFreeSlots > 0)) {
+      throw new ConflictError(
+        `${existing.name} still holds ${loadRewards} unused LOAD reward(s) and ` +
+          `${loyaltyFreeSlots} loyalty free nota(s). Redeem them first, or repeat ` +
+          `with ?force=true to forfeit them.`
+      );
+    }
+
+    const customer = await this.repository.update(id, { isMember: false });
+    return { customer, forfeited: { loadRewards, loyaltyFreeSlots } };
   }
 }

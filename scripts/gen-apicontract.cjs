@@ -753,6 +753,63 @@ function screen(url, method, request, response, opts) {
   const custList = customers; // captured from customerBranch above
   const custToken = { token, branchId: customerBranch.id };
 
+  // ---- the membership door, REPLAYED ----
+  // `DELETE /api/customers/:id/membership` removes the MEMBERSHIP and keeps the
+  // customer row, so the sample must NOT be a real member: demoting one would
+  // edit the very dev data this document describes, and the answer would be a
+  // 409 the moment that member holds a reward. A throwaway member with no nota
+  // holds nothing redeemable — exactly the state the guard lets through without
+  // `?force=true` — so the replay documents the ordinary 200. The fixture row is
+  // removed in the cleanup block at the end of this script.
+  let custMemberRequest = null;
+  let custMemberRetire = { status: 0, json: { note: 'membership fixture could not be created' } };
+  let custMemberId = null;
+  try {
+    custMemberRequest = {
+      body: { name: '<customer name>', phone: '<08xx phone>', isMember: true },
+    };
+    const createdMember = await api('POST', '/api/customers', {
+      token,
+      branchId: customerBranch.id,
+      // A FIXED name, not a stamped one: the response is published in the
+      // document, and a name that changes on every run makes the file churn on
+      // every regeneration — a diff nobody reads. The cleanup deletes every
+      // no-nota row with this name, so a crashed run cannot accumulate them.
+      body: { name: 'Contract Member', isMember: true },
+    });
+    custMemberId = createdMember.json?.data?.id ?? null;
+    if (custMemberId) {
+      custMemberRetire = await api('DELETE', `/api/customers/${custMemberId}/membership`, {
+        token,
+        branchId: customerBranch.id,
+      });
+    } else {
+      console.warn('membership fixture create failed:', createdMember.status);
+    }
+  } catch (err) {
+    console.warn('membership fixture skipped:', err.message);
+  }
+  console.log('membership retire replay:', custMemberRetire.status, 'customerId', custMemberId);
+
+  /**
+   * The membership fixture is a REAL row carrying a REAL code, so `trim` treats
+   * it as reference data and publishes its auto-increment id verbatim — and that
+   * id is different on every run, which rewrites the document every time. Pin it
+   * to 1, the value every other fixture id gets. The CODE is left alone on
+   * purpose: it is allocated deterministically (the row is deleted again, so the
+   * branch's MAX suffix returns to where it was) and it is the field that proves
+   * the code is NOT recycled to a different person.
+   */
+  const custMemberPublished = custMemberRetire.json?.data?.customer
+    ? {
+        ...custMemberRetire.json,
+        data: {
+          ...custMemberRetire.json.data,
+          customer: { ...custMemberRetire.json.data.customer, id: 1 },
+        },
+      }
+    : custMemberRetire.json;
+
   // ---- the users directory + the `employeeId` door, REPLAYED ----
   // The contract has to document POST /api/users with employeeId, because that
   // is the door the Android "buat akun" screen uses. A hand-written example
@@ -955,6 +1012,17 @@ function screen(url, method, request, response, opts) {
       if (doorEmployeeId) await db.employee.deleteMany({ where: { id: doorEmployeeId } });
       if (acctEmployeeId) await db.employee.deleteMany({ where: { id: acctEmployeeId } });
       if (empNoAccountId) await db.employee.deleteMany({ where: { id: empNoAccountId } });
+      // The membership fixture is a CUSTOMER, and this is the one place a
+      // customer row may be removed: it was minted by this run, it has no nota,
+      // and leaving it behind would put a fake person in the branch's customer
+      // list on every regeneration. Matched by NAME as well as id so a run that
+      // crashed between the create and the retire does not leave a stray row
+      // behind — and `orders: none` keeps that sweep honest, because a fixture
+      // that somehow acquired a nota is history, not garbage.
+      if (custMemberId) await db.customer.deleteMany({ where: { id: custMemberId } });
+      await db.customer.deleteMany({
+        where: { name: 'Contract Member', orders: { none: {} } },
+      });
       await db.$disconnect();
     } catch (err) {
       // A dirty dev database must not stop the contract from being written.
@@ -1960,7 +2028,7 @@ function screen(url, method, request, response, opts) {
           header: { Authorization: 'Bearer <token>', 'X-Branch-Id': customerBranch.id },
           body: { code: null, name: 'Bu Sari Wulandari', phone: '<phone>', address: 'Jl. Melati No. 4', notes: 'langganan bulanan', isMember: true },
         },
-        notes: 'Partial: at least one of code/name/phone/address/notes/isMember, else 400. code is nullable here too — `null` (or omitting it) leaves the existing code untouched, only a real string changes it. A real code is unique PER BRANCH (409) and upper-cased; the uniqueness probe excludes the row being edited. phone is normalised to canonical 08xx or 400. isMember flips member status, which is what makes the customer eligible for loyalty slots and the LOAD promo — turning it off does not erase the counters already earned. Branch comes from the session or X-Branch-Id; a customer from another branch is 404, never 403. There is no DELETE: history (nota, loyalty, LOAD counters) is never removed.',
+        notes: 'Partial: at least one of code/name/phone/address/notes/isMember, else 400. code is nullable here too — `null` (or omitting it) leaves the existing code untouched, only a real string changes it. A real code is unique PER BRANCH (409) and upper-cased; the uniqueness probe excludes the row being edited. phone is normalised to canonical 08xx or 400. isMember flips member status, which is what makes the customer eligible for loyalty slots and the LOAD promo — turning it off does not erase the counters already earned. Branch comes from the session or X-Branch-Id; a customer from another branch is 404, never 403. This route never deletes anything: the customer row is permanent, and the ONLY thing that can be taken away is the membership (DELETE /api/customers/:id/membership, which is a flag flip and still keeps the row).',
       },
 
       pelanggan_status: {
@@ -1970,7 +2038,22 @@ function screen(url, method, request, response, opts) {
           header: { Authorization: 'Bearer <token>', 'X-Branch-Id': customerBranch.id },
           body: { status: 'INACTIVE' },
         },
-        notes: 'body { status: ACTIVE|INACTIVE }. The only retirement path for a customer — nota, loyalty slots and LOAD counters stay intact, and a retired customer drops out of the kasir picker while old nota keep their name. Foreign-branch customer is 404, never 403.',
+        notes: 'body { status: ACTIVE|INACTIVE }. Retirement of the customer RECORD — nota, loyalty slots and LOAD counters stay intact, and a retired customer drops out of the kasir picker while old nota keep their name. This is a different axis from DELETE /api/customers/:id/membership: status is about whether the person is still a customer at all, isMember is about the loyalty card. A customer can be ACTIVE and not a member, and the till can still serve them. Foreign-branch customer is 404, never 403.',
+      },
+
+      /**
+       * The ONLY destructive-looking customer route, and it destroys nothing:
+       * it drops `is_member` and keeps the row.
+       */
+      pelanggan_membership_retire: {
+        url: BASE + '/api/customers/:id/membership',
+        method: 'DELETE',
+        request: {
+          header: { Authorization: 'Bearer <token>', 'X-Branch-Id': customerBranch.id },
+          query: { force: '<true|false, default false>' },
+        },
+        response: trim(custMemberPublished),
+        notes: 'Removes the MEMBERSHIP, not the customer. NO ROW IS DELETED: is_member flips to 0 and the customers row, its CUST-<NNN> code and every nota pointing at it survive — which is why the path ends in /membership and not /:id. Consequence for the Android client: a nota from before the removal still resolves its customerId AND still prints the name snapshot taken at creation (orders.customer_name), so a LATER customer with the same name never inherits the old nota, and nothing needs to be re-printed. data.customer is the updated row (isMember false); data.forfeited reports what stops being redeemable right now — loadRewards (unused LOAD rewards) and loyaltyFreeSlots (free nota the punch-card still owes). Those counters are NOT stored: they are derived from orders, so re-enrolling the same person (PUT /api/customers/:id {isMember:true}, or becomeMember:true on the next nota) brings every number back exactly as it was. 409 while any reward is still redeemable, naming both counts, e.g. "Cuki still holds 1 unused LOAD reward(s) and 3 loyalty free nota(s). Redeem them first, or repeat with ?force=true to forfeit them." — force=true means the operator accepts the loss and the response then reports what was given up. The guard only counts what is redeemable TODAY, so with the LOAD promo switched off a stored reward is neither offered nor forfeited. `force` is parsed literally: only "true" or "false", anything else is 400 (Boolean("false") is true, and a silently forced forfeit is unrecoverable). A customer who is not a member answers 409 "there is no membership to remove". Requires canDelete on the `customers` menu (ADMIN_CABANG and above), not canUpdate — the edit form can still UNCHECK isMember for the harmless direction, this route is the one that takes something away. Foreign-branch customer is 404, never 403.',
       },
 
       loyalty_settings: screen('/api/loyalty-settings', 'GET', { header: { Authorization: 'Bearer <token>' } }, loyaltySettings.json),
