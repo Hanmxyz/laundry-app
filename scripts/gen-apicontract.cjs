@@ -1338,7 +1338,7 @@ function screen(url, method, request, response, opts) {
           'settle:true on an item means "this line is paid in full by the payments of THIS request" — the sum of the flagged lines netAmount must equal the sum of payments EXACTLY (one rupiah off = 400 naming both figures, no nota created); a flagged line is stamped settled at creation and one payment_allocations row per settled line records which payment bought it',
           'a line whose netAmount is 0.00 (fully discounted, e.g. a LOAD reward that covers the whole line) is settled with NO allocation row — the table only accepts a positive amount, so there is no money to attribute',
           'settle:true is refused on a useFree nota (400 — a free nota is settled by construction) and on a nota with no payments (400 — nothing pays for the line)',
-          'the member LOAD reward is applied server-side at create time: at most ONE line per nota (the most expensive LOAD line), capped at what that line still owes with the residue forfeited, and it only fires when the settings policy is active, the customer is a member and a reward is available — never compute it on the device',
+          'the member LOAD reward is applied server-side at create time and the device MUST NOT predict it: at most ONE line per nota, chosen by the SERVER as the LOAD line with the highest grossAmount (qty x unit price, before any discount), tie-broken by the higher unitPrice and then by the earliest line in the request array; the cut is capped at that line remaining balance with the residue forfeited. It only fires when the settings policy is active, the customer is a member and a reward is available. Read the outcome back from items[].discountLabel / items[].discountAmount / orders.discount — a device that ranks lines its own way (by unit price, or by qty) can pick a DIFFERENT line than the server and then disagree with the receipt',
         ].join('; '),
       },
 
@@ -1776,7 +1776,7 @@ function screen(url, method, request, response, opts) {
         notes:
           'Owner (superadmin) only — a branch admin is 403 even holding canUpdate. Every field optional, at least one required, unknown fields rejected. ' +
           'paidLoadsBefore is the DYNAMIC threshold: 5 = five paid loads then the sixth free, 9 = every tenth load free. Nothing is hardcoded server-side. ' +
-          'rewardAmount is a FIXED NOMINAL rupiah amount (never a percentage), capped at the discounted load line unit price so a line can never go negative. ' +
+          'rewardAmount is a FIXED NOMINAL rupiah amount (never a percentage), capped at the REMAINING BALANCE OF THE CHOSEN LINE (its grossAmount minus its own catalogue promo), never at that line unit price — with qty above 1 the two differ and only the balance is right: a 10.000 reward on 3 x 7.000 = 21.000 takes the whole 10.000 and leaves 11.000. A line can therefore never go negative, and whatever does not fit is FORFEITED rather than carried to a sibling line. ' +
           'At most ONE reward per nota, attached to the LOAD line and never spread across the other lines. ' +
           'MEMBERS ONLY: a walk-in or non-member never accrues and never gets a reward. ' +
           'Ships DISABLED (isActive false) — the promo does nothing until this endpoint turns it on.',
@@ -1785,7 +1785,7 @@ function screen(url, method, request, response, opts) {
       load_promo_member: loadPromoMember ? screen('/api/customers/:id/load-promo', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': customerBranch.id } }, loadPromoMember.json) : undefined,
 
       '_load_promo_rules': [
-        'only services.unit_type = LOAD lines count; qty is whole loads',
+        'only services.unit_type = LOAD lines count; qty is whole loads — a fractional qty on a LOAD line is 400 ("sold per machine load"), so qty 2.5 never reaches this logic',
         'totalLoads = SUM(order_items.qty) over LOAD lines of non-CANCELLED notas for this customer in this branch',
         'rewardsEarned = totalLoads >= paidLoadsBefore ? floor((totalLoads - paidLoadsBefore) / (paidLoadsBefore + 1)) + 1 : 0',
         'rewardsUsed = COUNT(order_items with discount_amount > 0) on those same notas (max 1 reward per nota)',
@@ -1793,6 +1793,11 @@ function screen(url, method, request, response, opts) {
         'members only: customerId set AND customers.is_member = 1, otherwise every counter is 0',
         'a voided (CANCELLED) nota leaves both counts at once, so the reward returns by itself',
         'isActive false means the promo is off everywhere; the client hides the block',
+        'WHICH line the reward lands on is decided by the SERVER, not by the client: highest grossAmount (qty x unitPrice, BEFORE any discount) among LOAD lines that still owe something after their own catalogue promo; tie -> higher unitPrice; tie -> earliest line in the request array. Ranking by unitPrice alone or by qty alone picks a different line once the lines differ in both',
+        'the cut is min(rewardAmount, that line grossAmount - its catalogue promo) — the LINE BALANCE, not the unit price. On 3 x 7.000 = 21.000 a 10.000 reward applies all 10.000; a unit-price cap would have wrongly applied 7.000',
+        'the residue above the line balance is FORFEITED, never moved to a sibling line: one reward, one line',
+        'this GET is a PREVIEW ONLY. The balance is re-derived and the customer row locked FOR UPDATE inside the create transaction, so a nota closed on another till between this read and the create changes the answer. The AUTHORITATIVE outcome is in the create response: items[].discountLabel (POTONGAN LOAD KE-<n>, null when nothing landed) and orders.discount',
+        'if a reward lands that this preview did not show and the cashier already collected the full price, the create is 400 ("payments add up to X but the nota totals Y") — resend with the extra cash as tenderedAmount so it comes back as change, or as a smaller amount',
       ].join('; '),
     },
   };

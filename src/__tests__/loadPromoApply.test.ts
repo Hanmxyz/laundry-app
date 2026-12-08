@@ -412,6 +412,36 @@ describe('load reward — applying it', () => {
     expect(line.discountLabel).toBe('POTONGAN LOAD KE-3');
     expect(Number(nota.total)).toBe(0);
   }, 30_000);
+
+  /**
+   * The cap is the LINE BALANCE, not the unit price.
+   *
+   * Every other cap test above uses `qty: '1'`, where the two numbers are the
+   * same — which is exactly why the contract could claim "capped at the unit
+   * price" and no test ever failed. With qty 3 they diverge: 3 x 7.000 = 21.000
+   * of balance takes the whole 10.000, while a unit-price cap would have taken
+   * 7.000 and silently left 3.000 of the customer's reward unspent.
+   */
+  it('caps at the line balance, not the unit price, when qty is above 1', async () => {
+    const member = await newCustomer('cap-qty', true);
+    await seedLoads(member, 5);
+    await setPolicy({ isActive: true });
+
+    const nota = await createNota({
+      customerId: member,
+      items: [{ serviceId: fx.loadCheap, qty: '3' }],
+    });
+
+    const line = lineFor(nota, fx.loadCheap!);
+    expect(Number(line.grossAmount)).toBe(CHEAP_LOAD * 3);
+    // The full nominal, not the 7.000 unit price.
+    expect(Number(line.discountAmount)).toBe(10_000);
+    expect(Number(line.subtotal)).toBe(CHEAP_LOAD * 3 - 10_000);
+    expect(line.discountLabel).toBe('POTONGAN LOAD KE-6');
+
+    expect(Number(nota.total)).toBe(CHEAP_LOAD * 3 - 10_000);
+    expectMoneyConsistent(nota);
+  }, 30_000);
 });
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -450,6 +480,43 @@ describe('load reward — one per nota', () => {
 
     expect(Number(nota.discount)).toBe(10_000);
     expect(Number(nota.total)).toBe(CHEAP_LOAD + PRICEY_LOAD - 10_000);
+    expectMoneyConsistent(nota);
+  }, 30_000);
+
+  /**
+   * The ranking key is the GROSS AMOUNT, not the unit price.
+   *
+   * The test above has both lines at qty 1, where "most expensive" is
+   * unambiguous. Here the two keys disagree: 5 x 7.000 = 35.000 has the LOWER
+   * unit price, while 1 x 30.000 has the higher one. A device that ranks by
+   * unit price puts the reward on the 30.000 line; the server puts it on the
+   * 35.000 line. Two tills, two receipts — so the client is told not to predict
+   * this at all, and the test pins which line the server actually picks.
+   */
+  it('ranks by gross amount, so a bigger qty outranks a higher unit price', async () => {
+    const member = await newCustomer('rank-gross', true);
+    await seedLoads(member, 5);
+    await setPolicy({ isActive: true });
+
+    const nota = await createNota({
+      customerId: member,
+      items: [
+        { serviceId: fx.loadCheap, qty: '5' },
+        { serviceId: fx.loadPricey, qty: '1' },
+      ],
+    });
+
+    const cheap = lineFor(nota, fx.loadCheap!);
+    const pricey = lineFor(nota, fx.loadPricey!);
+
+    // 35.000 of balance beats 30.000 of balance despite the cheaper unit price.
+    expect(Number(cheap.discountAmount)).toBe(10_000);
+    expect(cheap.discountLabel).toBe('POTONGAN LOAD KE-6');
+
+    expect(Number(pricey.discountAmount)).toBe(0);
+    expect(pricey.discountLabel).toBeNull();
+
+    expect(Number(nota.total)).toBe(CHEAP_LOAD * 5 + PRICEY_LOAD - 10_000);
     expectMoneyConsistent(nota);
   }, 30_000);
 
