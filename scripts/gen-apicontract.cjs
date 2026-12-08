@@ -2207,6 +2207,25 @@ function screen(url, method, request, response, opts) {
         notes: 'type: PANEN_COIN_BOX|KOMPENSASI_MESIN_RUSAK|BELI_SUPPLIER|KOREKSI_AUDIT (manual) — JUAL is system-only (400 on manual POST).',
       },
 
+      /**
+       * The decision table an Android screen needs before it can draw a single
+       * button: there are now THREE ways stock can move, and picking the wrong
+       * one is the bug this block exists to prevent.
+       */
+      '_stock_rules': [
+        'THREE write paths, pick by MEANING not by convenience: (1) stock ARRIVES at the branch and nobody paid -> POST /api/branch-stocks/restock with a POSITIVE DELTA; (2) stock ARRIVES and IS PAID -> POST /api/expenses kind=RESTOCK with items[].unitCost, also a delta, amount computed by the server; (3) RECOUNT the shelf (opname) -> PUT /api/branch-stocks/:serviceId with an ABSOLUTE quantity',
+        'restock vs opname is the one that bites: restock quantity is ADDED, opname quantity is WRITTEN OVER. Sending 12 to restock when the shelf holds 296 gives 308; sending 12 to opname gives 12. Two devices filing deliveries both add, so nothing is lost; two devices opname at the same time silently lose one count',
+        'never call opname to record a delivery — a delivery that lands while another till is counting gets erased by that count',
+        'restock returns quantityBefore/quantityAfter/movementId per line, so the app renders "296 -> 308" straight from the create response and does NOT need to re-fetch GET /api/branch-stocks',
+        'restock is ALL-OR-NOTHING: one bad line (unknown service, not stock-tracked, INACTIVE, another branch private item, quantity 0/negative/fractional, duplicate serviceId, more than 50 lines) rejects the whole receipt with 400 and writes nothing. There is no partial delivery note left to clean up',
+        'the branch is NEVER in the payload: it comes from the session, or from X-Branch-Id for ALL-scope users. A body carrying branchId is 400, and a BRANCH-scoped user cannot be redirected by the header',
+        'permission: restock and opname both need branchStock.canUpdate (GUDANG, ADMIN_CABANG). KASIR can READ the shelf (branchStock.canRead) but gets 403 on both writes — hide the buttons for that role instead of letting the tap fail',
+        'restock writes ZERO expense rows. If the operator also paid, that is the expense path, and the two must not be filed for the same delivery or the stock doubles',
+        'after any restock/opname, belowMinStock in the response is the authoritative low-stock flag — do not compare quantity against minStock on the client, because minStock is null for a service that never set one',
+        'READ side: GET /api/branch-stocks for the matrix, GET /api/branch-stocks/movements for the ledger. Every write above appends one signed row there (TRANSFER_IN for restock, ADJUSTMENT for opname, PURCHASE/PURCHASE_VOID for the expense path), so the ledger is the single audit trail',
+        'undo: only the expense path can be voided (POST /api/expenses/:id/void), which writes the compensating PURCHASE_VOID row. A restock and an opname have no undo endpoint — correct them with a new opname, which is exactly why opname is the reconciler',
+      ].join('; '),
+
       // ---- customers + loyalty ----
       pelanggan: screen('/api/customers?search=&page=1&limit=20', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': customerBranch.id } }, custList.json),
 

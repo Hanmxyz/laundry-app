@@ -599,6 +599,33 @@ describe('docs/apicontractMobile.json', () => {
     expect(screen.notes).toContain('kind=RESTOCK');
   });
 
+  it('spells out which of the three stock write paths an app must pick', () => {
+    const rules = contract._stock_rules as string;
+
+    // The whole point of the block: three paths, each named, each with its
+    // payload shape. A dev who reads only one endpoint cannot derive this.
+    expect(rules).toContain('POST /api/branch-stocks/restock');
+    expect(rules).toContain('kind=RESTOCK');
+    expect(rules).toContain('PUT /api/branch-stocks/:serviceId');
+    expect(rules).toContain('DELTA');
+    expect(rules).toContain('ABSOLUTE');
+
+    // The one confusion that silently corrupts a shelf: add vs overwrite.
+    expect(rules).toContain('ADDED');
+    expect(rules).toContain('WRITTEN OVER');
+    expect(rules).toContain('308');
+    expect(rules).toContain('gives 12');
+
+    // Operational facts the client must not re-invent.
+    expect(rules).toContain('ALL-OR-NOTHING');
+    expect(rules).toContain('branchStock.canUpdate');
+    expect(rules).toContain('403');
+    expect(rules).toContain('ZERO expense rows');
+    expect(rules).toContain('TRANSFER_IN');
+    expect(rules).toContain('ADJUSTMENT');
+    expect(rules).toContain('belowMinStock');
+  });
+
   it('documents the retired-service price rows the kasir list hides on purpose', () => {
     const active = contract.hargaOutlet_resolved;
     const retired = contract.hargaOutlet_resolved_inactive;
