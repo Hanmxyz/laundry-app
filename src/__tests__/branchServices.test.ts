@@ -175,10 +175,10 @@ describe('branch services — create', () => {
     });
 
     expect(res.status).toBe(201);
-    expect(res.body.data.branchId).toBe(fx.branchA);
-    expect(res.body.data.code).toBe(svcCode('A1'));
+    expect(res.body.data.service.branchId).toBe(fx.branchA);
+    expect(res.body.data.service.code).toBe(svcCode('A1'));
 
-    state.ownServiceA = res.body.data.id as number;
+    state.ownServiceA = res.body.data.service.id as number;
   }, 30_000);
 
   it('a superadmin still creates a GLOBAL service (branch_id null)', async () => {
@@ -193,9 +193,9 @@ describe('branch services — create', () => {
     });
 
     expect(res.status).toBe(201);
-    expect(res.body.data.branchId).toBeNull();
+    expect(res.body.data.service.branchId).toBeNull();
 
-    state.globalService = res.body.data.id as number;
+    state.globalService = res.body.data.service.id as number;
   }, 30_000);
 
   it('another branch admin creates its own service too (B)', async () => {
@@ -210,9 +210,9 @@ describe('branch services — create', () => {
     });
 
     expect(res.status).toBe(201);
-    expect(res.body.data.branchId).toBe(fx.branchB);
+    expect(res.body.data.service.branchId).toBe(fx.branchB);
 
-    state.ownServiceB = res.body.data.id as number;
+    state.ownServiceB = res.body.data.service.id as number;
   }, 30_000);
 });
 
@@ -322,7 +322,7 @@ describe('branch services — list visibility', () => {
     });
     expect(created.status).toBe(201);
 
-    const retired = await api(token, 'patch', `/api/services/${created.body.data.id}/status`, {
+    const retired = await api(token, 'patch', `/api/services/${created.body.data.service.id}/status`, {
       status: 'INACTIVE',
     });
     expect(retired.status).toBe(200);
@@ -410,11 +410,11 @@ describe('branch services — order flow', () => {
       price: 25000,
     });
     expect(created.status).toBe(201);
-    expect(created.body.data.unitType).toBe('JERIGEN');
-    expect(created.body.data.code).toBe(code);
-    expect(created.body.data.branchId).toBe(fx.branchA);
+    expect(created.body.data.service.unitType).toBe('JERIGEN');
+    expect(created.body.data.service.code).toBe(code);
+    expect(created.body.data.service.branchId).toBe(fx.branchA);
 
-    const serviceId = created.body.data.id as number;
+    const serviceId = created.body.data.service.id as number;
 
     // A fractional can is refused, and the message names the unit.
     const fractional = await api(token, 'post', '/api/orders', {
@@ -451,9 +451,9 @@ describe('branch services — order flow', () => {
       price: 30000,
     });
     expect(created.status).toBe(201);
-    expect(created.body.data.unitType).toBe('LOAD');
+    expect(created.body.data.service.unitType).toBe('LOAD');
 
-    const serviceId = created.body.data.id as number;
+    const serviceId = created.body.data.service.id as number;
 
     // Half a machine run is a typo, and the message names the unit.
     const fractional = await api(token, 'post', '/api/orders', {

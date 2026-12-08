@@ -117,11 +117,13 @@ export const createService = async (
   try {
     // branchId is NEVER taken from the body: the scope alone decides whether
     // the row is GLOBAL (ALL/super caller) or the caller's OWN branch row.
-    const row = await createServiceUsecase.execute(
-      req.body as CreateServicePayload,
+    // `createdById` stamps the session actor onto any OPENING movement an
+    // `initialStock` line writes, so the ledger never has an anonymous author.
+    const result = await createServiceUsecase.execute(
+      { ...(req.body as CreateServicePayload), createdById: req.user?.id ?? null },
       serviceWriteScope(req)
     );
-    return void createdResponse(res, row, 'Service created');
+    return void createdResponse(res, result, 'Service created');
   } catch (err) {
     next(err);
   }

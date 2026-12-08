@@ -152,15 +152,15 @@ describe('POST /api/services', () => {
 
     expect(res.status).toBe(201);
     expect(res.body.success).toBe(true);
-    expect(res.body.data.code).toBe(svcCode('A'));
-    expect(res.body.data.unitType).toBe('KG');
-    expect(res.body.data.category).toBe('FULL_SERVICE');
-    expect(res.body.data.isActive).toBe(true);
+    expect(res.body.data.service.code).toBe(svcCode('A'));
+    expect(res.body.data.service.unitType).toBe('KG');
+    expect(res.body.data.service.category).toBe('FULL_SERVICE');
+    expect(res.body.data.service.isActive).toBe(true);
     // DECIMAL(14,2) travels as a STRING, never as a float.
-    expect(typeof res.body.data.price).toBe('string');
-    expect(Number(res.body.data.price)).toBe(7500);
+    expect(typeof res.body.data.service.price).toBe('string');
+    expect(Number(res.body.data.service.price)).toBe(7500);
 
-    state.serviceId = res.body.data.id as number;
+    state.serviceId = res.body.data.service.id as number;
   }, 30_000);
 
   it('returns 409 for a duplicate service code, naming the code', async () => {
@@ -214,9 +214,10 @@ describe('POST /api/services', () => {
 // 2. Item services — stock-tracked accessories (Wave 5; products retired)
 // ────────────────────────────────────────────────────────────────────────────
 describe('POST /api/services (category ITEM, tracksStock)', () => {
-  it('creates a stock-tracked item service with a minStock threshold', async () => {
+  it('creates a stock-tracked item service with a minStock threshold (tracking is DERIVED)', async () => {
     const token = await loginToken(email('super'), PASSWORD);
 
+    // No `tracksStock` key: it is DERIVED from category (ITEM = tracked).
     const res = await request(app)
       .post('/api/services')
       .set('Authorization', `Bearer ${token}`)
@@ -226,19 +227,43 @@ describe('POST /api/services (category ITEM, tracksStock)', () => {
         unitType: 'SASET',
         category: 'ITEM',
         price: 1000,
-        tracksStock: true,
         minStock: 10,
       });
 
     expect(res.status).toBe(201);
-    expect(res.body.data.code).toBe(itemCode('OK'));
-    expect(res.body.data.category).toBe('ITEM');
-    expect(res.body.data.tracksStock).toBe(true);
-    expect(res.body.data.minStock).toBe(10);
-    expect(typeof res.body.data.price).toBe('string');
-    expect(Number(res.body.data.price)).toBe(1000);
+    expect(res.body.data.service.code).toBe(itemCode('OK'));
+    expect(res.body.data.service.category).toBe('ITEM');
+    // ITEM is ALWAYS tracked now — one source of truth (the category).
+    expect(res.body.data.service.tracksStock).toBe(true);
+    expect(res.body.data.service.minStock).toBe(10);
+    expect(typeof res.body.data.service.price).toBe('string');
+    expect(Number(res.body.data.service.price)).toBe(1000);
 
-    state.itemId = res.body.data.id as number;
+    state.itemId = res.body.data.service.id as number;
+  }, 30_000);
+
+  it('refuses an explicit tracksStock key with 400 (the flag is derived, not accepted)', async () => {
+    const token = await loginToken(email('super'), PASSWORD);
+
+    // Even `tracksStock: true` on a correctly-categorised ITEM is refused:
+    // accepting the key at all would be a second source of truth.
+    const res = await request(app)
+      .post('/api/services')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        code: itemCode('KEY'),
+        name: 'Phase3A Explicit Flag',
+        unitType: 'SASET',
+        category: 'ITEM',
+        price: 1000,
+        tracksStock: true,
+      });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('VALIDATION_ERROR');
+    expect(String(res.body.error.message)).toMatch(/tracksStock/);
+
+    expect(await prisma.service.count({ where: { code: itemCode('KEY') } })).toBe(0);
   }, 30_000);
 
   it('refuses tracksStock=true on a non-ITEM service (400) and creates NO row', async () => {
@@ -272,6 +297,8 @@ describe('POST /api/services (category ITEM, tracksStock)', () => {
       .set('Authorization', `Bearer ${token}`)
       .send({ tracksStock: false, minStock: 99 });
 
+    // 400 either way: `tracksStock` is not accepted at all, and minStock on a
+    // non-ITEM category would be refused regardless.
     expect(res.status).toBe(400);
 
     const stored = await prisma.service.findUnique({
@@ -320,7 +347,7 @@ describe('catalogue authorization', () => {
     // row. The service below was smuggled in as global (branchId null in the
     // body), so the server must have forced the branch onto it instead.
     expect(res.status).toBe(201);
-    expect(res.body.data.branchId).toBe(fx.branchA);
+    expect(res.body.data.service.branchId).toBe(fx.branchA);
     // No GLOBAL row was created.
     expect(
       await prisma.service.count({ where: { code: svcCode('DENIED'), branchId: null } })
@@ -339,14 +366,13 @@ describe('catalogue authorization', () => {
         unitType: 'SASET',
         category: 'ITEM',
         price: 1000,
-        tracksStock: true,
       });
 
     // Phase 3C: same rule — the branch admin may file an ITEM service, but it
     // lands as a BRANCH-OWNED row (branch_id forced), never in the global
     // catalogue.
     expect(res.status).toBe(201);
-    expect(res.body.data.branchId).toBe(fx.branchA);
+    expect(res.body.data.service.branchId).toBe(fx.branchA);
     expect(
       await prisma.service.count({ where: { code: itemCode('DENIED'), branchId: null } })
     ).toBe(0);

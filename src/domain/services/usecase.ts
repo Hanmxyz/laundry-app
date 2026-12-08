@@ -3,6 +3,8 @@ import { PaginationParams } from '../../utils/pagination';
 import {
   ArchiveServiceResult,
   CreateServiceInput,
+  CreateServiceResult,
+  InitialStockLine,
   ServiceListOptions,
   ServiceListResult,
   ServiceRecord,
@@ -17,12 +19,26 @@ export function normalizeServiceCode(code: string): string {
 }
 
 /**
- * A price of 0 (or a negative one) is refused HERE as well as in the zod
- * schema. The schema is the client-facing contract; this is the invariant.
+ * THE single derivation rule (Wave 5, option 1): stock tracking is a FACT of
+ * the category, not a client choice. A category-ITEM service (soap/softener
+ * shelf goods) is ALWAYS tracked; every other category is NEVER tracked. With
+ * one source of truth an ITEM row can never again be born silently untracked.
  */
-function assertPositivePrice(price: number): void {
-  if (!Number.isFinite(price) || price <= 0) {
-    throw new ValidationError('Service price must be greater than 0');
+export function deriveTracksStock(category: string): boolean {
+  return category === 'ITEM';
+}
+
+/**
+ * A NEGATIVE price (or a non-finite one) is refused HERE as well as in the zod
+ * schema. The schema is the client-facing contract; this is the invariant.
+ *
+ * Zero is deliberately allowed: a free service is a real catalogue line (a
+ * complimentary add-on, an item bundled into a package), and the nota maths
+ * already handles a 0-priced line — the `useFree` path prices every line at 0.
+ */
+function assertNonNegativePrice(price: number): void {
+  if (!Number.isFinite(price) || price < 0) {
+    throw new ValidationError('Service price cannot be negative');
   }
 }
 
@@ -56,19 +72,10 @@ export type ServiceWriteScope =
 export class CreateServiceUsecase {
   constructor(private readonly repo: ServiceRepository) {}
 
-  async execute(input: CreateServiceInput, scope: ServiceWriteScope): Promise<ServiceRecord> {
+  async execute(input: CreateServiceInput, scope: ServiceWriteScope): Promise<CreateServiceResult> {
     const code = normalizeServiceCode(input.code);
 
-    assertPositivePrice(input.price);
-
-    // The zod schema already refuses tracksStock on a non-ITEM category; this
-    // is the invariant restated at the domain boundary, so no caller can ever
-    // route around it.
-    if (input.tracksStock === true && input.category !== 'ITEM') {
-      throw new ValidationError(
-        'tracksStock is only allowed for category ITEM (soap/softener and other shelf goods).'
-      );
-    }
+    assertNonNegativePrice(input.price);
 
     if (await this.repo.existsByCode(code)) {
       throw new ConflictError(`Service code "${code}" is already in use`);
@@ -76,7 +83,49 @@ export class CreateServiceUsecase {
 
     // branchId comes from the SESSION scope, never from the payload — a body
     // value is silently overwritten, not trusted.
-    return this.repo.create({ ...input, code, branchId: scope.kind === 'GLOBAL' ? null : scope.branchId });
+    const branchId = scope.kind === 'GLOBAL' ? null : scope.branchId;
+
+    // tracksStock is DERIVED from the category — one source of truth. The
+    // zod schema already refuses a client that sends the key explicitly.
+    const tracksStock = deriveTracksStock(input.category);
+
+    // Opening stock (initialStock) is a category-ITEM concept, same rule as
+    // minStock. The schema already refused it for other categories; this is
+    // the invariant restated at the domain boundary.
+    const initialStock = input.initialStock ?? [];
+    if (initialStock.length > 0 && input.category !== 'ITEM') {
+      throw new ValidationError(
+        'initialStock is only allowed for category ITEM (soap/softener and other shelf goods).'
+      );
+    }
+
+    // Phase 3C branch rule applied to the seed lines too: a BRANCH-scoped
+    // caller may only seed its OWN branch; an ALL/scope caller may name any
+    // branch. An unknown branch is a 400 naming it — and the whole create
+    // rolls back inside the repository transaction, so no orphan service.
+    for (const line of initialStock) {
+      if (scope.kind === 'BRANCH' && line.branchId !== scope.branchId) {
+        throw new ForbiddenError(
+          `initialStock for branch ${line.branchId} is outside your branch. ` +
+            'A branch-scoped caller may only seed its own branch.'
+        );
+      }
+      const branch = await this.repo.findBranchById(line.branchId);
+      if (!branch) {
+        throw new ValidationError(
+          `initialStock names branch ${line.branchId}, which does not exist.`
+        );
+      }
+    }
+
+    return this.repo.create({
+      ...input,
+      code,
+      branchId,
+      tracksStock,
+      // Empty array means "absent" — no seed lines reach the repository.
+      initialStock: initialStock.length > 0 ? initialStock : undefined,
+    });
   }
 }
 
@@ -119,17 +168,20 @@ export class UpdateServiceUsecase {
       next.code = code;
     }
 
-    if (next.price !== undefined) assertPositivePrice(next.price);
+    if (next.price !== undefined) assertNonNegativePrice(next.price);
 
-    // Same ITEM-only rule on update, evaluated against the MERGED row: a caller
-    // may flip tracksStock and category in either order across two requests,
-    // and neither intermediate state may create a stock-tracked non-ITEM row.
-    const nextCategory = next.category ?? (existing.category as UpdateServiceInput['category']);
-    const nextTracksStock = next.tracksStock ?? existing.tracksStock;
-    if (nextTracksStock === true && nextCategory !== 'ITEM') {
-      throw new ValidationError(
-        'tracksStock is only allowed for category ITEM (soap/softener and other shelf goods).'
-      );
+    // tracksStock is DERIVED, never accepted: when the category moves, the
+    // flag moves with it. Evaluated against the MERGED row so a category flip
+    // in either direction lands with the correct derived value in ONE write —
+    // there is no flip-dance any more, because there is one source of truth.
+    const nextCategory = next.category ?? existing.category;
+    next.tracksStock = deriveTracksStock(nextCategory);
+
+    // A service that stops being ITEM stops tracking stock, so its reorder
+    // threshold is no longer meaningful — reset it rather than leave a stale
+    // number the stock screens can never reach again.
+    if (nextCategory !== 'ITEM' && next.minStock === undefined) {
+      next.minStock = 0;
     }
 
     // `actorId` rides along to the repository, which appends the price_histories

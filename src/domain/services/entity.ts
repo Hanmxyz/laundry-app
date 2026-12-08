@@ -161,12 +161,45 @@ export interface CreateServiceInput {
    * caller's branch; any client-supplied branchId is ignored).
    */
   branchId?: number | null;
+  /**
+   * DERIVED, never accepted: `category === 'ITEM'` means tracked, anything
+   * else means not tracked. Kept on the input shape only so the usecase can
+   * hand the DERIVED value to the repository in the same call.
+   */
   tracksStock?: boolean;
   minStock?: number;
   coinOut?: number;
   durationMin?: number;
   sortOrder?: number;
   description?: string | null;
+  /**
+   * Opening stock per branch, create-only. Written in the SAME transaction
+   * as the service row: a branch_stocks upsert plus an OPENING movement per
+   * line. Absent/empty = no seeding at all.
+   */
+  initialStock?: InitialStockLine[];
+  /** The session actor, stamped onto every opening movement row. */
+  createdById?: number | null;
+}
+
+/** One opening-stock seed line on the create payload. */
+export interface InitialStockLine {
+  branchId: number;
+  quantity: number;
+}
+
+/** What the create response reports for each seeded opening-stock line. */
+export interface InitialStockResult {
+  branchId: number;
+  quantity: number;
+  branchStockId: number;
+  movementId: number;
+}
+
+/** The create result: the service row plus what the opening seed wrote. */
+export interface CreateServiceResult {
+  service: ServiceRecord;
+  initialStock: InitialStockResult[];
 }
 
 /** Every field optional, but the zod schema requires at least one key. */

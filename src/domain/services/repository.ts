@@ -2,6 +2,7 @@ import { PaginationParams } from '../../utils/pagination';
 import {
   ArchiveServiceResult,
   CreateServiceInput,
+  CreateServiceResult,
   ServiceListOptions,
   ServiceListResult,
   ServiceRecord,
@@ -39,7 +40,17 @@ export interface ServiceRepository {
   /** Unscoped single lookup — used to decide existence before a write. */
   findById(id: number): Promise<ServiceRecord | null>;
 
-  create(input: CreateServiceInput): Promise<ServiceRecord>;
+  /**
+   * Create the service row AND — when `initialStock` lines are present — the
+   * per-branch `branch_stocks` upserts plus one OPENING `stock_movements`
+   * row per line, all in ONE transaction: an unknown branch or any other
+   * failure rolls the whole create back, leaving no orphan service.
+   *
+   * The usecase has ALREADY validated that every `branchId` exists and that
+   * the caller's scope allows seeding it; the repository re-checks existence
+   * only to guard direct callers.
+   */
+  create(input: CreateServiceInput): Promise<CreateServiceResult>;
 
   /**
    * Update a service row. When `price` changes, a `price_histories` row
@@ -63,4 +74,10 @@ export interface ServiceRepository {
 
   /** Unique-code probe; `exceptId` excludes the row being edited. */
   existsByCode(code: string, exceptId?: number): Promise<boolean>;
+
+  /**
+   * Branch existence probe for `initialStock` lines on create — a usecase
+   * must never import PrismaClient, so the branch check goes through here.
+   */
+  findBranchById(id: number): Promise<{ id: number; name: string } | null>;
 }

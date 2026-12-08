@@ -330,7 +330,7 @@ describe('stock status derivation', () => {
 });
 
 // ────────────────────────────────────────────────────────────────────────────
-// 3. tracksStock is ITEM-only
+// 3. tracksStock is DERIVED from category (one source of truth)
 // ────────────────────────────────────────────────────────────────────────────
 describe('tracksStock boundary', () => {
   it('refuses tracksStock=true on a non-ITEM service with 400', async () => {
@@ -356,9 +356,54 @@ describe('tracksStock boundary', () => {
         tracksStock: true,
       });
 
+    // 400 either way: the key itself is forbidden (the flag is derived from
+    // the category), and a non-ITEM service could never be tracked regardless.
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('VALIDATION_ERROR');
     expect(await prisma.service.count({ where: { code: `W5-BAD-${RUNU}` } })).toBe(0);
+  }, 30_000);
+
+  it('creates an ITEM service as tracked WITHOUT any tracksStock key (derived)', async () => {
+    const superAdmin = process.env.SEED_SUPERADMIN_EMAIL;
+    const password = process.env.SEED_SUPERADMIN_PASSWORD;
+
+    const login = await request(app)
+      .post('/api/auth/login')
+      .send({ email: superAdmin, password });
+    expect(login.status).toBe(200);
+
+    const res = await request(app)
+      .post('/api/services')
+      .set('Authorization', `Bearer ${login.body.data.token}`)
+      .send({
+        code: `W5-DER-${RUNU}`,
+        name: `Wave5 Derived ${RUN}`,
+        unitType: 'SASET',
+        category: 'ITEM',
+        price: 2000,
+        minStock: 3,
+        // no initialStock: a bare tracked ITEM must still be creatable
+      });
+
+    expect(res.status).toBe(201);
+    // The row is BORN tracked — the silent-default bug this wave fixed.
+    expect(res.body.data.service.tracksStock).toBe(true);
+    expect(res.body.data.service.minStock).toBe(3);
+    // The create result reports the (empty) opening seed for verification.
+    expect(res.body.data.initialStock).toEqual([]);
+
+    // And the derived row immediately appears in a branch stock matrix.
+    const kasir = await loginToken(email('kasira'));
+    const matrix = await request(app)
+      .get('/api/branch-stocks')
+      .set('Authorization', `Bearer ${kasir}`);
+    expect(matrix.status).toBe(200);
+    const seeded = (matrix.body.data as { serviceId: number }[]).find(
+      (r) => r.serviceId === res.body.data.service.id
+    );
+    expect(seeded).toBeDefined();
+
+    await prisma.service.delete({ where: { id: res.body.data.service.id as number } });
   }, 30_000);
 });
 

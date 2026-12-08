@@ -1,10 +1,12 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database';
-import { NotFoundError } from '../../config/errors';
+import { NotFoundError, ValidationError } from '../../config/errors';
 import { ServiceRepository } from '../../domain/services/repository';
 import {
   ArchiveServiceResult,
   CreateServiceInput,
+  CreateServiceResult,
+  InitialStockResult,
   SERVICE_SORT_FIELDS,
   ServiceListOptions,
   ServiceListResult,
@@ -139,29 +141,95 @@ export class PrismaServiceRepository implements ServiceRepository {
     return row ? toRecord(row as ServiceRow) : null;
   }
 
-  async create(input: CreateServiceInput): Promise<ServiceRecord> {
-    const row = await prisma.service.create({
-      data: {
-        code: input.code,
-        name: input.name,
-        unitType: input.unitType,
-        category: input.category,
-        // toFixed(2) keeps the DECIMAL(14,2) scale instead of relying on float
-        // formatting.
-        price: input.price.toFixed(2),
-        // Phase 3C: NULL = global catalogue row, non-null = a branch's own
-        // private service. The value is derived from the session scope.
-        branchId: input.branchId ?? null,
-        description: input.description ?? null,
-        isActive: true,
-        tracksStock: input.tracksStock ?? false,
-        minStock: input.minStock ?? 0,
-        coinOut: input.coinOut ?? 0,
-        durationMin: input.durationMin ?? 0,
-        sortOrder: input.sortOrder ?? 0,
-      },
+  /**
+   * Create the service row — and, when `initialStock` lines are present, the
+   * per-branch `branch_stocks` counter plus ONE OPENING movement per line, all
+   * in ONE transaction. Any failure (an unknown branch, a CHECK violation)
+   * rolls the service row back with everything else: an opening seed can never
+   * leave an orphan service behind.
+   *
+   * `tracksStock` arrives DERIVED from the category (usecase); the repository
+   * writes exactly what it was handed and adds no second source of truth.
+   */
+  async create(input: CreateServiceInput): Promise<CreateServiceResult> {
+    const initialStock = input.initialStock ?? [];
+
+    return prisma.$transaction(async (tx) => {
+      const row = await tx.service.create({
+        data: {
+          code: input.code,
+          name: input.name,
+          unitType: input.unitType,
+          category: input.category,
+          // toFixed(2) keeps the DECIMAL(14,2) scale instead of relying on float
+          // formatting.
+          price: input.price.toFixed(2),
+          // Phase 3C: NULL = global catalogue row, non-null = a branch's own
+          // private service. The value is derived from the session scope.
+          branchId: input.branchId ?? null,
+          description: input.description ?? null,
+          isActive: true,
+          // DERIVED from category by the usecase — `input.tracksStock` here is
+          // the derived value, never a client-supplied flag.
+          tracksStock: input.tracksStock ?? false,
+          minStock: input.minStock ?? 0,
+          coinOut: input.coinOut ?? 0,
+          durationMin: input.durationMin ?? 0,
+          sortOrder: input.sortOrder ?? 0,
+        },
+      });
+
+      const seeded: InitialStockResult[] = [];
+      for (const line of initialStock) {
+        // Re-checked inside the transaction so even a direct repository caller
+        // cannot seed a branch that does not exist.
+        const branch = await tx.branch.findUnique({
+          where: { id: line.branchId },
+          select: { id: true },
+        });
+        if (!branch) {
+          throw new ValidationError(
+            `initialStock names branch ${line.branchId}, which does not exist.`
+          );
+        }
+
+        // A brand-new service has no counter anywhere, so the "upsert" is a
+        // create — kept as upsert shape so a future re-seed path reuses it.
+        const counter = await tx.branchStock.upsert({
+          where: {
+            branchId_serviceId: { branchId: line.branchId, serviceId: row.id },
+          },
+          update: { quantity: { set: line.quantity } },
+          create: {
+            branchId: line.branchId,
+            serviceId: row.id,
+            quantity: line.quantity,
+          },
+        });
+
+        const movement = await tx.stockMovement.create({
+          data: {
+            branchId: line.branchId,
+            serviceId: row.id,
+            type: 'OPENING',
+            quantity: line.quantity,
+            quantityBefore: 0,
+            quantityAfter: line.quantity,
+            note: 'Opening stock at service creation',
+            createdById: input.createdById ?? null,
+          },
+        });
+
+        seeded.push({
+          branchId: line.branchId,
+          quantity: line.quantity,
+          branchStockId: counter.id,
+          movementId: movement.id,
+        });
+      }
+
+      return { service: toRecord(row as ServiceRow), initialStock: seeded };
     });
-    return toRecord(row as ServiceRow);
   }
 
   async update(id: number, input: UpdateServiceInput, actorId?: number | null): Promise<ServiceRecord> {
@@ -204,6 +272,9 @@ export class PrismaServiceRepository implements ServiceRepository {
           ...(input.category !== undefined ? { category: input.category } : {}),
           ...(input.price !== undefined ? { price: input.price.toFixed(2) } : {}),
           ...(input.description !== undefined ? { description: input.description } : {}),
+          // DERIVED flag: the usecase recomputes it from the merged category,
+          // so it is written whenever the input carries it (a category flip
+          // always carries it, keeping the two columns in lockstep).
           ...(input.tracksStock !== undefined ? { tracksStock: input.tracksStock } : {}),
           ...(input.minStock !== undefined ? { minStock: input.minStock } : {}),
           ...(input.coinOut !== undefined ? { coinOut: input.coinOut } : {}),
@@ -301,6 +372,15 @@ export class PrismaServiceRepository implements ServiceRepository {
     const row = await prisma.service.findUnique({ where: { code }, select: { id: true } });
     if (!row) return false;
     return exceptId === undefined ? true : row.id !== exceptId;
+  }
+
+  /** Branch existence probe for `initialStock` lines on create. */
+  async findBranchById(id: number): Promise<{ id: number; name: string } | null> {
+    const row = await prisma.branch.findUnique({
+      where: { id },
+      select: { id: true, name: true },
+    });
+    return row ?? null;
   }
 }
 
