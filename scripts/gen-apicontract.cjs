@@ -91,6 +91,23 @@ function isReferenceRow(parent) {
   );
 }
 
+/**
+ * True for a nota LINE. Its `id` is not fixture noise: it is the key the client
+ * sends back in `itemIds` to settle exactly that line, and the same nota
+ * publishes it a second time as `settlement.openItemIds`. Renumbering the line
+ * to 1,2 while the block keeps the real id left the two disagreeing, so the
+ * documented pickup call could not be built from the documented nota.
+ */
+function isOrderLine(parent) {
+  return (
+    parent !== null &&
+    typeof parent === 'object' &&
+    typeof parent.sortOrder === 'number' &&
+    typeof parent.unitType === 'string' &&
+    typeof parent.netAmount === 'string'
+  );
+}
+
 function stabilize(key, value, parent, counters) {
   // Server-assigned auto-increment ids. MUST stay a NUMBER: the client reads
   // them as numbers (apiContract.test.ts asserts typeof data.id === 'number').
@@ -108,6 +125,7 @@ function stabilize(key, value, parent, counters) {
     // the client to ask branch 1 for a branch 2 nota.
     if (key === 'X-Branch-Id') return undefined;
     if (isReferenceRow(parent)) return undefined;
+    if (isOrderLine(parent)) return undefined;
     // A cross-reference to seeded reference data is stable even when the parent
     // row is not: an order item's `serviceId` points at the same catalogue row
     // on every run. Keeping it real is what lets the reader match an order line
@@ -436,22 +454,63 @@ function screen(url, method, request, response, opts) {
   const coinBalance = await api('GET', '/api/coin-movements/balance', { token, branchId: branch.id });
   const coinMovements = await api('GET', '/api/coin-movements', { token, branchId: branch.id });
   const orders = ordersPick;
-  const order = orders.json?.data?.[0]
-    ? await api('GET', `/api/orders/${orders.json.data[0].id}`, { token, branchId: orderBranch.id })
+
+  // A nota paid in TWO visits is the shape the till gets wrong: the lines paid
+  // at drop-off carry no money due, and the pickup visit has to collect only the
+  // rest. Sampled on purpose, because an example where every line is open (or
+  // every line is paid) documents `settlementLabel` as always null and the
+  // `settlement` split as 0-or-nothing — and a contract that never shows the
+  // interesting case is exactly how the double-discount bug reached the app.
+  const notaScan = await api('GET', '/api/orders?limit=50', { token, branchId: orderBranch.id });
+  const twoVisitNota = (notaScan.json?.data || []).find(
+    (row) => (row.settlement?.settledLines ?? 0) > 0 && (row.settlement?.openLines ?? 0) > 0
+  );
+  if (!twoVisitNota) {
+    console.log('no partially settled nota in branch', orderBranch?.id, '— settlement example falls back to a fresh nota');
+  }
+  const notaPick = twoVisitNota ?? orders.json?.data?.[0];
+
+  const order = notaPick
+    ? await api('GET', `/api/orders/${notaPick.id}`, { token, branchId: orderBranch.id })
     : { status: 200, json: { note: 'no seeded order — see request body example' } };
-  const receipt = orders.json?.data?.[0]
-    ? await api('GET', `/api/orders/${orders.json.data[0].id}/receipt`, { token, branchId: orderBranch.id })
+  const receipt = notaPick
+    ? await api('GET', `/api/orders/${notaPick.id}/receipt`, { token, branchId: orderBranch.id })
     : null;
+
+  // The pickup call of that same nota, built from its own `settlement` block:
+  // openAmount is exactly what the open lines add up to, so the documented body
+  // cannot trip the exact-sum guard. Falls back to a stub only when the sampled
+  // nota has nothing left to collect.
+  const liveSettlement = order.json?.data?.settlement;
+  const paymentExample =
+    liveSettlement && Array.isArray(liveSettlement.openItemIds) && liveSettlement.openItemIds.length > 0
+      ? {
+          method: 'CASH',
+          amount: liveSettlement.openAmount,
+          tenderedAmount: '50000',
+          itemIds: liveSettlement.openItemIds,
+        }
+      : { method: 'CASH', amount: '12000', tenderedAmount: '50000', itemIds: [42] };
 
   // The cart screen. Unlike POST /api/orders this route is READ-ONLY, so the
   // generator may call it: it prices a real nota's lines without writing one.
   // Building the body from a seeded nota means the services are ones this
   // branch actually sells, instead of hand-written ids that may be retired.
-  const previewBody = order.json?.data?.items?.length
+  //
+  // The source is a nota that CONTAINS a LOAD line, not necessarily the nota the
+  // settlement example uses: only a LOAD line can carry the member reward, so a
+  // cart without one documents discountAmount 0.00 on every line whatever member
+  // it belongs to. Two different samples on purpose — one shows a cut, the other
+  // shows a half-paid nota.
+  const loadNota = (notaScan.json?.data || []).find((row) =>
+    (row.items || []).some((line) => line.unitType === 'LOAD')
+  );
+  const cartSource = loadNota ?? order.json?.data;
+  const previewBody = cartSource?.items?.length
     ? {
-        customerId: order.json.data.customerId ?? null,
-        customerName: order.json.data.customerName,
-        items: order.json.data.items.map((i) => ({ serviceId: i.serviceId, qty: i.qty })),
+        customerId: cartSource.customerId ?? null,
+        customerName: cartSource.customerName,
+        items: cartSource.items.map((i) => ({ serviceId: i.serviceId, qty: i.qty })),
       }
     : null;
   const notaPreview = previewBody
@@ -472,7 +531,19 @@ function screen(url, method, request, response, opts) {
   let previewExampleBody = previewBody;
   let previewDiscounted = null;
   const loadLine = (notaPreview?.json?.data?.items || []).find((i) => i.unitType === 'LOAD');
-  if (loadLine) {
+
+  // The reward only prices while the settings policy is ACTIVE, and the shipped
+  // default is INACTIVE — loadPromo.test.ts even restores is_active=0 when it is
+  // done with its own fixture. So a dev database that just ran the suite
+  // documents discountAmount 0.00 on every line and a contract in which
+  // `subtotal` always equals `netAmount`: the exact blind spot that produced the
+  // double discount bug. Enable the policy for the capture, then put the row
+  // back in a finally so the run leaves the settings as it found them.
+  const promoBefore = await api('GET', '/api/load-promo-settings', { token });
+  const promoRow = promoBefore.json?.data;
+
+  const sweepMemberCut = async () => {
+    if (!loadLine) return null;
     const memberList = await api('GET', '/api/customers?limit=50', { token, branchId: orderBranch.id });
     const members = (memberList.json?.data || []).filter((c) => c.isMember === true).slice(0, 20);
     for (const member of members) {
@@ -491,21 +562,46 @@ function screen(url, method, request, response, opts) {
         body: cartBody,
       });
       const carriesCut = (cart.json?.data?.items || []).some((i) => Number(i.discountAmount) > 0);
-      if (carriesCut) {
-        previewDiscounted = cart;
-        previewExample = cart;
-        previewExampleBody = cartBody;
-        console.log(
-          'preview example: member',
-          member.id,
-          'discount',
-          cart.json.data.discount,
-          'total',
-          cart.json.data.total,
-        );
-        break;
+      if (!carriesCut) continue;
+      console.log(
+        'preview example: member',
+        member.id,
+        'discount',
+        cart.json.data.discount,
+        'total',
+        cart.json.data.total,
+      );
+      return { cart, cartBody };
+    }
+    return null;
+  };
+
+  let cut = await sweepMemberCut();
+  if (!cut && promoRow?.isActive === false) {
+    const enabled = await api('PUT', '/api/load-promo-settings', { token, body: { isActive: true } });
+    if (enabled.status !== 200) {
+      console.error('PROMO POLICY ENABLE FAILED:', enabled.status, JSON.stringify(enabled.json).slice(0, 200));
+    }
+    try {
+      cut = await sweepMemberCut();
+    } finally {
+      const restored = await api('PUT', '/api/load-promo-settings', {
+        token,
+        body: {
+          isActive: false,
+          paidLoadsBefore: promoRow.paidLoadsBefore,
+          rewardAmount: promoRow.rewardAmount,
+        },
+      });
+      if (restored.status !== 200) {
+        console.error('PROMO POLICY RESTORE FAILED:', restored.status, JSON.stringify(restored.json).slice(0, 200));
       }
     }
+  }
+  if (cut) {
+    previewDiscounted = cut.cart;
+    previewExample = cut.cart;
+    previewExampleBody = cut.cartBody;
   }
   if (notaPreview && !previewDiscounted) {
     console.warn(
@@ -1444,12 +1540,13 @@ function screen(url, method, request, response, opts) {
           'code is accepted on this payload as null (or omitted) and nothing else — the Android app builds the customer form and the nota form from one object, so it sends code:null on both routes; here it means "no code from me" and is ignored, while a REAL code is a 400 because the member row is minted inside the nota transaction',
           'instant-DONE: a nota whose lines have no FULL_SERVICE and no EXPRESS service is born status DONE with finishedAt (self-service wash — skips the production queue); mixed nota follows RECEIVED->PROCESSING->DONE->PICKED_UP as usual',
           'statusBayar: LUNAS | BAYAR_BELAKANG; statusProduksi chain: RECEIVED->PROCESSING->DONE->PICKED_UP',
-          'each returned item carries subtotal (line price BEFORE the discount, identical to grossAmount and to the nota-level meaning), discountAmount (catalogue promo + LOAD reward on that line), discountLabel (POTONGAN LOAD KE-<n>, null unless a member LOAD reward landed on it), netAmount (what the customer pays for that line: subtotal - discountAmount, the settlement basis) and settled/settledAt (false/null until the line is paid in full)',
+          'each returned item carries subtotal (line price BEFORE the discount, identical to grossAmount and to the nota-level meaning), discountAmount (catalogue promo + LOAD reward on that line), discountLabel (POTONGAN LOAD KE-<n>, null unless a member LOAD reward landed on it), netAmount (what the customer pays for that line: subtotal - discountAmount, the settlement basis), settled/settledAt (false/null until the line is paid in full) and settlementLabel (the same fact as PRINT TEXT: \"LUNAS 08/12 22:46\" once the line is paid, null while it is open; the stamp is already Asia/Jakarta, so print the string instead of formatting settledAt on the device)',
           'THE RESPONSE IS THE PRINTABLE NOTA: it carries everything the paper needs in one payload — branch {code,name,address,phone} for the header, shiftName, customerCode, items[] with unitType and sortOrder, payments[], and the CASH tendered/change figures. The till does NOT need a follow-up GET /:id/receipt to print; that route returns the same OrderView wrapped with a balance block and printedAt, for reprints from history',
           'items[].unitType is the catalogue unit (KG / LOAD / COIN / JERIGEN / PIECE) joined from the service row, because qty alone cannot tell "2.5 kg" from "2.5 loads"; it is null when the service row is gone, so print the bare number instead of failing',
           'items[] are returned in sortOrder, which is the position of the line in the items array you sent — a reprint lists the lines the way the cashier entered them, not in id order',
           'item.subtotal is the line price BEFORE the discount — the same meaning as orders.subtotal — so sum(items.subtotal) = orders.subtotal, and sum(items.netAmount) = orders.total whenever no manual nota-level discount was sent. NEVER subtract discountAmount (or orders.discount) from netAmount: that counts the same promo twice, which is exactly how a 30.000 line with a 10.000 LOAD reward got printed as 10.000 while the server charged 20.000',
           'settle:true on an item means "this line is paid in full by the payments of THIS request" — the sum of the flagged lines netAmount must equal the sum of payments EXACTLY (one rupiah off = 400 naming both figures, no nota created); a flagged line is stamped settled at creation and one payment_allocations row per settled line records which payment bought it',
+          'settlement (nota level) splits the lines by money: settledAmount and openAmount (sums of netAmount), settledLines and openLines (counts), and openItemIds — the ids of the lines still to collect, in printed order. A nota paid in two visits (soap at drop-off, wash at pickup) is collected with ONE call: POST /api/orders/:id/payments { amount: settlement.openAmount, itemIds: settlement.openItemIds }, and since both figures come from the server the exact-sum guard cannot be tripped by a client that re-added the lines itself. openAmount equals bbAmount on every nota except one carrying a MANUAL nota-level discount, which no line holds',
           'a line whose netAmount is 0.00 (fully discounted, e.g. a LOAD reward that covers the whole line) is settled with NO allocation row — the table only accepts a positive amount, so there is no money to attribute',
           'settle:true is refused on a useFree nota (400 — a free nota is settled by construction) and on a nota with no payments (400 — nothing pays for the line)',
           'the member LOAD reward is applied server-side at create time and the device MUST NOT predict it: at most ONE line per nota, chosen by the SERVER as the LOAD line with the highest grossAmount (qty x unit price, before any discount), tie-broken by the higher unitPrice and then by the earliest line in the request array; the cut is capped at that line remaining balance with the residue forfeited. It only fires when the settings policy is active, the customer is a member and a reward is available. Read the outcome back from items[].discountLabel / items[].discountAmount / orders.discount — a device that ranks lines its own way (by unit price, or by qty) can pick a DIFFERENT line than the server and then disagree with the receipt',
@@ -1458,7 +1555,11 @@ function screen(url, method, request, response, opts) {
 
       notaList: screen('/api/orders?page=1&limit=20', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': orderBranch.id } }, orders.json),
 
-      notaDetail: screen('/api/orders/:id', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': orderBranch.id } }, order.json),
+      // listLimit 3 so a two-visit nota shows BOTH lines — the settled one that
+      // prints "LUNAS ..." and the open one the pickup visit collects. At the
+      // default limit of 1 the example kept only the first line, so the
+      // settlementLabel field documented itself as always null.
+      notaDetail: screen('/api/orders/:id', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': orderBranch.id } }, order.json, { maxDepth: 5, listLimit: 3 }),
 
       notaReceipt: receipt
         ? {
@@ -1470,6 +1571,7 @@ function screen(url, method, request, response, opts) {
               'customer is null for a walk-in (no customer row) — order.customerPhone still carries the number snapshotted on the nota, so the WhatsApp button works either way',
               'order is the SAME object POST /api/orders and GET /api/orders/:id return: printing needs no extra fields from this route, only the balance block and printedAt added here for a reprint from history',
               'balance.remaining is total - paid and fullyPaid is remaining === "0.00"; both are server-computed so a reprint never re-derives money on the device',
+              'order.items[].settlementLabel prints the paid lines (\"LUNAS 08/12 22:46\", null while open) and order.settlement names the open ids + openAmount, so the reprint of a two-visit nota shows the cashier which lines the earlier visit already paid for and exactly what is left to collect',
             ].join('; '),
           }
         : undefined,
@@ -1481,13 +1583,16 @@ function screen(url, method, request, response, opts) {
           header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
           // itemIds: settle THESE lines and nothing else. The amount must equal
           // the named lines netAmount exactly; omit itemIds to pay the balance.
-          body: { method: 'CASH', amount: '12000', tenderedAmount: '50000', itemIds: [42] },
+          // Taken from the sampled nota's own `settlement` block so the example
+          // is the pickup call of a real two-visit nota (settle.openAmount +
+          // settle.openItemIds) instead of a hand-written id that may not exist.
+          body: paymentExample,
         },
         notes: [
           'amount = money APPLIED; tenderedAmount = cash handed over (change computed). QRIS sends no tenderedAmount',
           'itemIds (optional, 1..50 ids, no repeats): settle exactly these lines of THIS nota — per-item partial settlement, the rest of the nota stays open with bbAmount untouched by them',
           'the named lines must add up to `amount` EXACTLY (their netAmount sum); one rupiah off = 400 naming both figures, and nothing is stamped, allocated or paid',
-          'a line is settled ONCE: naming an already settled line = 400; an id that belongs to another nota = 400 (it does not belong to this nota); the same id twice = 400 (it would be counted twice)',
+          'a line is settled ONCE: naming an already settled line = 400; an id that belongs to another nota = 400 (it does not belong to this nota); the same id twice = 400 (it would be counted twice). The already-settled refusal ends with "Still open: <ids>" (or "Nothing is open on this nota any more"), so a till that printed the nota BEFORE the first payment can recover by sending those ids instead of retrying blind',
           'each settled line gets one payment_allocations row pointing at this payment, so the ledger says which money bought which line; a line whose netAmount is 0.00 gets no row (the table only accepts a positive amount)',
           'omit itemIds to apply money to the balance: when that closes the nota (bbAmount 0.00) every open line is stamped settled, and allocations are written only if the open lines netAmount sum equals `amount` exactly — on a nota with a manual nota-level discount they never are, so no allocation is invented',
           'per-line settlement is refused (400) on a nota that carries a manual nota-level discount: that discount is not attached to any line, so no line-level split can be exact — settle the nota balance instead',

@@ -159,6 +159,7 @@ interface NotaLine {
   netAmount: string;
   settled: boolean;
   settledAt: string | null;
+  settlementLabel: string | null;
 }
 
 interface NotaBody {
@@ -171,6 +172,13 @@ interface NotaBody {
   bbAmount: string;
   items: NotaLine[];
   payments: { id: number; amount: string }[];
+  settlement: {
+    settledAmount: string;
+    openAmount: string;
+    openItemIds: number[];
+    settledLines: number;
+    openLines: number;
+  };
 }
 
 /**
@@ -621,6 +629,81 @@ describe('per-item settlement — later, by itemIds', () => {
 // 3. Closing the balance
 // ────────────────────────────────────────────────────────────────────────────
 describe('per-item settlement — closing the balance', () => {
+  it('labels the line paid at drop-off so the pickup visit can collect only the rest', async () => {
+    const nota = await createNota({
+      customerName: `Bu Dua Kunjungan ${RUN}`,
+      items: [
+        { serviceId: fx.soap, qty: '1', settle: true },
+        { serviceId: fx.wash, qty: '1' },
+      ],
+      payments: [{ method: 'CASH', amount: SOAP.toFixed(2) }],
+    });
+
+    const soap = lineFor(nota, fx.soap!);
+    const wash = lineFor(nota, fx.wash!);
+
+    // The paper has to SAY the soap is paid, not merely carry a boolean: the
+    // cashier at pickup reads a printed nota, and "settled: true" prints as
+    // nothing at all.
+    expect(soap.settlementLabel).toMatch(/^LUNAS \d{2}\/\d{2} \d{2}:\d{2}$/);
+    expect(wash.settlementLabel).toBeNull();
+
+    // The pickup visit gets the two figures it needs, without filtering lines
+    // or re-adding money on the device.
+    expect(nota.settlement.settledLines).toBe(1);
+    expect(nota.settlement.openLines).toBe(1);
+    expect(nota.settlement.openItemIds).toEqual([wash.id]);
+    expect(cents(nota.settlement.openAmount)).toBe(WASH * 100);
+    expect(cents(nota.settlement.settledAmount)).toBe(SOAP * 100);
+    expect(cents(nota.settlement.openAmount)).toBe(cents(nota.bbAmount));
+
+    // Paying exactly what the nota said is open closes the rest, with no
+    // arithmetic on the client side.
+    const closed = await payNota(nota.id, {
+      method: 'CASH',
+      amount: nota.settlement.openAmount,
+      itemIds: nota.settlement.openItemIds,
+    });
+    expect(closed.status, JSON.stringify(closed.body)).toBe(201);
+
+    const paid = closed.body.data as NotaBody;
+    expect(paid.settlement.openLines).toBe(0);
+    expect(paid.settlement.openItemIds).toEqual([]);
+    expect(cents(paid.settlement.openAmount)).toBe(0);
+    expect(cents(paid.settlement.settledAmount)).toBe(cents(paid.total));
+    expect(paid.items.every((line) => line.settlementLabel !== null)).toBe(true);
+    expectMoneyConsistent(paid);
+  }, 30_000);
+
+  it('names the open lines when a payment re-sends an already settled one', async () => {
+    const nota = await createNota({
+      customerName: `Bu Recover ${RUN}`,
+      items: [
+        { serviceId: fx.soap, qty: '1', settle: true },
+        { serviceId: fx.wash, qty: '1' },
+      ],
+      payments: [{ method: 'CASH', amount: SOAP.toFixed(2) }],
+    });
+
+    const soap = lineFor(nota, fx.soap!);
+    const wash = lineFor(nota, fx.wash!);
+
+    // The classic double charge: the cashier bills the soap a second time. The
+    // money fits inside the balance, so the overpay guard does not fire and the
+    // refusal has to come from the line itself.
+    const blocked = await payNota(nota.id, {
+      method: 'CASH',
+      amount: soap.netAmount,
+      itemIds: [soap.id],
+    });
+
+    expect(blocked.status).toBe(400);
+    const message = String(blocked.body.error.message);
+    expect(message).toContain('already settled');
+    // Recovery is only possible if the failure says which ids are still open.
+    expect(message).toContain(`Still open: ${wash.id}.`);
+  }, 30_000);
+
   it('settles every line when the whole balance is paid with no itemIds', async () => {
     const nota = await createNota({
       customerName: `Bu Full ${RUN}`,

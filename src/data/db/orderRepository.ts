@@ -49,6 +49,7 @@ import {
   toThousandths,
 } from '../../domain/shared/money';
 import { resolveLinePrice, ResolvablePromo } from '../../domain/orders/priceResolver';
+import { jakartaStamp } from '../../domain/shared/jakarta';
 import { PaginationParams } from '../../utils/pagination';
 
 /**
@@ -249,6 +250,7 @@ function toItemView(row: OrderItemWithService): OrderItemView {
     netAmount: String(row.netAmount),
     settled: row.settledAt !== null,
     settledAt: row.settledAt?.toISOString() ?? null,
+    settlementLabel: row.settledAt === null ? null : `LUNAS ${jakartaStamp(row.settledAt)}`,
     sortOrder: row.sortOrder,
     notes: row.notes,
   };
@@ -303,6 +305,7 @@ function toPaymentView(row: Prisma.PaymentGetPayload<object>, names: UserNames):
 
 function toOrderView(row: OrderWithRelations, names: UserNames): OrderView {
   const cash = cashTotalsOf(row.payments);
+  const items = row.items.map(toItemView);
 
   return {
     id: row.id,
@@ -332,8 +335,29 @@ function toOrderView(row: OrderWithRelations, names: UserNames): OrderView {
     notes: row.notes,
     createdById: row.createdById,
     cashierName: row.createdById === null ? null : names.get(row.createdById) ?? null,
-    items: row.items.map(toItemView),
+    items,
     payments: row.payments.map((payment) => toPaymentView(payment, names)),
+    settlement: settlementOf(items),
+  };
+}
+
+/**
+ * Split the lines into paid and open, with the money on each side.
+ *
+ * Computed from the lines rather than from `orders.paid_amount` on purpose: the
+ * till collecting the balance needs the ids of the OPEN lines, and a figure it
+ * can hand straight to the payments route without re-adding anything itself.
+ */
+function settlementOf(items: OrderItemView[]): OrderView['settlement'] {
+  const open = items.filter((item) => !item.settled);
+  const settled = items.filter((item) => item.settled);
+
+  return {
+    settledAmount: sumMoney(settled.map((item) => item.netAmount)),
+    openAmount: sumMoney(open.map((item) => item.netAmount)),
+    openItemIds: open.map((item) => item.id),
+    settledLines: settled.length,
+    openLines: open.length,
   };
 }
 
@@ -1741,9 +1765,18 @@ export class PrismaOrderRepository implements OrderRepository {
 
     for (const item of settling) {
       if (item.settledAt !== null) {
+        // Name the lines that ARE open: the till usually got here by sending
+        // every line of a nota it printed earlier, and it can only recover if
+        // the failure tells it which ids to send instead.
+        const open = items.filter((row) => row.settledAt === null).map((row) => row.id);
+        const hint =
+          open.length === 0
+            ? 'Nothing is open on this nota any more.'
+            : `Still open: ${open.join(', ')}.`;
+
         throw new ValidationError(
           `Line ${item.id} ("${item.name}") is already settled. A line is paid for once; settle ` +
-            'the lines that are still open, or the nota balance.'
+            `the lines that are still open, or the nota balance. ${hint}`
         );
       }
     }

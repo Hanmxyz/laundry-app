@@ -1015,6 +1015,65 @@ describe('docs/apicontractMobile.json', () => {
     }
   });
 
+  it('splits a nota into paid and open lines, so the pickup visit knows what to collect', () => {
+    // A nota is often paid in two visits: the soap at drop-off, the wash at
+    // pickup. The till that collects the rest used to receive `settled` per line
+    // and nothing else — no printed word, no total to send back — so it had to
+    // filter the lines and re-add the money itself, and a line paid earlier was
+    // simply invisible on the paper.
+    const nota = contract.notaDetail.response.data;
+    const items = nota.items;
+
+    for (const key of ['settledAmount', 'openAmount', 'openItemIds', 'settledLines', 'openLines']) {
+      expect(nota.settlement, key).toHaveProperty(key);
+    }
+
+    const open = items.filter((line: { settled: boolean }) => !line.settled);
+    const paid = items.filter((line: { settled: boolean }) => line.settled);
+
+    const asCents = (value: string) => Math.round(Number(value) * 100);
+    const sum = (lines: { netAmount: string }[]) =>
+      lines.reduce((total, line) => total + asCents(line.netAmount), 0);
+
+    // The block is derived from the lines, so the two can never disagree.
+    expect(nota.settlement.openItemIds).toEqual(open.map((line: { id: number }) => line.id));
+    expect(nota.settlement.openLines).toBe(open.length);
+    expect(nota.settlement.settledLines).toBe(paid.length);
+    expect(nota.settlement.settledLines + nota.settlement.openLines).toBe(items.length);
+    expect(asCents(nota.settlement.openAmount)).toBe(sum(open));
+    expect(asCents(nota.settlement.settledAmount)).toBe(sum(paid));
+
+    // Print text, not a timestamp the device has to format: a phone with a wrong
+    // clock would print a different hour than the money was filed under.
+    for (const line of items as { settled: boolean; settlementLabel: string | null }[]) {
+      if (line.settled) {
+        expect(line.settlementLabel).toMatch(/^LUNAS \d{2}\/\d{2} \d{2}:\d{2}$/);
+      } else {
+        expect(line.settlementLabel).toBeNull();
+      }
+    }
+  });
+
+  it('documents a payment that settles exactly the lines it names', () => {
+    // The example on POST /api/orders/:id/payments is built from the sampled
+    // nota, so it has to be a body that would actually be accepted: the named
+    // ids belong to that nota and their net amounts add up to `amount` exactly.
+    const nota = contract.notaDetail.response.data;
+    const body = contract.notaPayment.request.body as { amount: string; itemIds: number[] };
+    const byId = new Map(nota.items.map((line: { id: number }) => [line.id, line]));
+
+    const named = body.itemIds.filter((id) => byId.has(id));
+    if (named.length === 0) return; // stub fallback: the sample nota has nothing open
+
+    const asCents = (value: string) => Math.round(Number(value) * 100);
+    const namedSum = named.reduce(
+      (total, id) => total + asCents((byId.get(id) as { netAmount: string }).netAmount),
+      0
+    );
+
+    expect(namedSum).toBe(asCents(body.amount));
+  });
+
   /**
    * Every WRITE route the server exposes must have a screen in the contract.
    *

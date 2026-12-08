@@ -68,6 +68,18 @@ export interface OrderItemView {
   /** ISO timestamp of settlement, null while the line is unpaid. */
   settledAt: string | null;
   /**
+   * The line printed as PAID, ready to render: `LUNAS 08/12 22:46` once the
+   * line has been paid for, null while it is still open.
+   *
+   * A nota is often paid in two visits — the soap at drop-off, the wash at
+   * pickup — and the till that collects the rest has to see WHICH lines the
+   * earlier visit already paid for. Without this the second visit has no way to
+   * tell a paid line from an open one and bills the soap again. The stamp is
+   * formatted server-side in Asia/Jakarta so a phone with a wrong clock cannot
+   * print a different hour than the one the money was filed under.
+   */
+  settlementLabel: string | null;
+  /**
    * Position of this line on the printed nota. Written from the request array
    * order at create time, so a reprint months later lists the lines the way the
    * cashier entered them instead of relying on insertion ids.
@@ -308,6 +320,31 @@ export interface OrderView {
   cashierName: string | null;
   items: OrderItemView[];
   payments: PaymentView[];
+  /**
+   * The nota split by what has been paid and what has not, so a second visit
+   * does not have to filter `items[]` and re-add the money to know what to
+   * collect.
+   *
+   * `openItemIds` and `openAmount` are the two values a final settlement needs:
+   * `POST /api/orders/:id/payments` with `itemIds: openItemIds` and
+   * `amount: openAmount` settles the remaining lines exactly, and the sum guard
+   * on that route cannot be tripped by a client that computed the total itself.
+   *
+   * `settledAmount` counts lines, `paidAmount` counts money received. They agree
+   * on a normal nota; they differ only on one carrying a MANUAL nota-level
+   * discount, which is not allocated to any line, so on such a nota the settled
+   * lines add up to more than the money actually taken.
+   */
+  settlement: {
+    /** `SUM(netAmount)` over the lines already paid for. */
+    settledAmount: string;
+    /** `SUM(netAmount)` over the lines still open — what the final settlement collects. */
+    openAmount: string;
+    /** Ids of the open lines, in printed order. */
+    openItemIds: number[];
+    settledLines: number;
+    openLines: number;
+  };
 }
 
 export interface OrderListResult {

@@ -57,6 +57,28 @@ export function jakartaMinutesOfDay(now: Date = new Date()): number {
   return hour * 60 + minute;
 }
 
+/**
+ * `DD/MM HH:MM` in Asia/Jakarta, for text a human reads on paper.
+ *
+ * The nota is printed in Jakarta and read by a cashier standing in the shop, so
+ * the stamp is formatted HERE instead of on the device: a phone whose timezone
+ * is wrong would print a different hour than the one the server filed the money
+ * under, and the two documents would disagree about when a line was paid.
+ */
+export function jakartaStamp(date: Date): string {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Jakarta',
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(date);
+
+  const pick = (type: string) => parts.find((part) => part.type === type)?.value ?? '00';
+  return `${pick('day')}/${pick('month')} ${pick('hour')}:${pick('minute')}`;
+}
+
 /** `HH:MM` -> minutes after midnight. Assumes the string was already validated. */
 export function hhmmToMinutes(hhmm: string): number {
   const [hour, minute] = hhmm.split(':').map(Number);
