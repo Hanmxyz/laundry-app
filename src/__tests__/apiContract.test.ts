@@ -978,4 +978,62 @@ describe('docs/apicontractMobile.json', () => {
     expect(checked).toBeGreaterThan(40);
     expect(missing).toEqual([]);
   });
+
+  /**
+   * `GET /api/reports/shift-recap` shipped with only an ERROR example: the
+   * generator called it with no `date`/`shiftTemplateId`, took the 400, and
+   * stored that. A client written from this file could not know what a
+   * successful recap looks like, so it guessed at the cashier field name, tried
+   * several candidates, and — correctly — refused to total a shift when more
+   * than one cashier was present and no candidate matched. The fix is not a
+   * cleverer client, it is a real success sample with the stable key in it.
+   */
+  it('documents the SUCCESS shape of the shift recap, keyed by userId', () => {
+    const recap = contract.rekapShift as Record<string, unknown>;
+    const body = recap.response as Record<string, any>;
+
+    expect(recap.method).toBe('GET');
+    expect(body.success).toBe(true);
+    expect(body.error).toBeUndefined();
+
+    const data = body.data;
+    expect(typeof data.date).toBe('string');
+    expect(typeof data.shift.id).toBe('number');
+    expect(typeof data.shift.name).toBe('string');
+
+    // Money is a 2-decimal string, never a float.
+    for (const key of ['cash', 'qris', 'receivable', 'expenses']) {
+      expect(String(data[key])).toMatch(/^-?\d+\.\d{2}$/);
+    }
+
+    // The join key. `name` is display only: it is whatever the user row says
+    // today and falls back to `User #<id>` once that row is gone, so a client
+    // must never match a cashier by name.
+    expect(Array.isArray(data.perCashier)).toBe(true);
+    for (const row of data.perCashier) {
+      expect(typeof row.userId).toBe('number');
+      expect(typeof row.name).toBe('string');
+      expect(String(row.cash)).toMatch(/^-?\d+\.\d{2}$/);
+    }
+
+    // Both query params are required — the example must show them.
+    expect(String(recap.url)).toContain('date=');
+    expect(String(recap.url)).toContain('shiftTemplateId=');
+  });
+
+  /**
+   * `code: null` is what the Android form sends when the operator left the code
+   * field alone. It means "server, mint one" — not "write a null". Both minting
+   * routes must accept it, and the example must say so, or the next client
+   * author repeats the guesswork.
+   */
+  it('documents code: null as the way to let the server mint a customer code', () => {
+    const create = contract.pelanggan_create as Record<string, any>;
+    expect(create.request.body.code).toBeNull();
+    expect(String(create.notes)).toContain('CUST-B19B92D1');
+
+    const nota = contract.createNota as Record<string, any>;
+    expect(nota.request.body.code).toBeNull();
+    expect(([] as string[]).concat(nota.notes).join(' ')).toContain('code:null');
+  });
 });

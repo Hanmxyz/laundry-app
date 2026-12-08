@@ -214,7 +214,7 @@
             "accountEmail": null
           },
           {
-            "id": 1,
+            "id": 2,
             "branchId": 1,
             "code": "EMP-<code>",
             "name": "Karyawan Contoh Kontrak",
@@ -1356,10 +1356,11 @@
           "customerName": "Bu Siti",
           "customerPhone": "0812-3456-7890",
           "useFree": false,
-          "becomeMember": false
+          "becomeMember": false,
+          "code": null
         }
       },
-      "notes": "totals (subtotal/total/paidAmount/bbAmount) are NEVER sent — server computes them; unitPrice is validated against the effective price (override+promo); stale device price = 400; no shift id is sent — the server resolves the covering shift template from the Jakarta clock (409 when none covers now); the nota businessDate is server-derived too, and it is the date the COVERING SHIFT OPENED, not the calendar date on the wall: a 22:00-08:00 shift rung up at 02:00 still files under the previous date, so one night of takings stays in one shift recap instead of splitting at midnight; read businessDate off the response rather than assuming today; customerPhone (optional) is the WhatsApp number, snapshotted on the nota: send it for a walk-in (customerId null) — the only place it can live; with a customerId the server copies customers.phone when omitted and an explicit value overrides it; customerPhone accepts 08xx / 628xx / +628xx and is normalised to one 08xx form (0812-3456-7890 -> 08123456789); implausible = 400 VALIDATION_ERROR; absent/unknown = null; useFree=true (admin only): full-free nota, requires customerId, payments must be empty, consumes a loyalty slot; becomeMember=true (kasir checkbox \"mau jadi member\"): walk-in auto-creates a member customer row (CUST-NNN, is_member=1) linked to the nota in the same transaction; an existing customerId is flipped to member; instant-DONE: a nota whose lines have no FULL_SERVICE and no EXPRESS service is born status DONE with finishedAt (self-service wash — skips the production queue); mixed nota follows RECEIVED->PROCESSING->DONE->PICKED_UP as usual; statusBayar: LUNAS | BAYAR_BELAKANG; statusProduksi chain: RECEIVED->PROCESSING->DONE->PICKED_UP; each returned item carries grossAmount (pre-discount price), discountAmount (catalogue promo + LOAD reward on that line), discountLabel (POTONGAN LOAD KE-<n>, null unless a member LOAD reward landed on it), netAmount (what that line still has to be paid: grossAmount - discountAmount, the settlement basis) and settled/settledAt (false/null until the line is paid in full); item.subtotal is the NET for that line, so sum(items.subtotal) = orders.total whenever no manual nota-level discount was sent; settle:true on an item means \"this line is paid in full by the payments of THIS request\" — the sum of the flagged lines netAmount must equal the sum of payments EXACTLY (one rupiah off = 400 naming both figures, no nota created); a flagged line is stamped settled at creation and one payment_allocations row per settled line records which payment bought it; a line whose netAmount is 0.00 (fully discounted, e.g. a LOAD reward that covers the whole line) is settled with NO allocation row — the table only accepts a positive amount, so there is no money to attribute; settle:true is refused on a useFree nota (400 — a free nota is settled by construction) and on a nota with no payments (400 — nothing pays for the line); the member LOAD reward is applied server-side at create time: at most ONE line per nota (the most expensive LOAD line), capped at what that line still owes with the residue forfeited, and it only fires when the settings policy is active, the customer is a member and a reward is available — never compute it on the device"
+      "notes": "totals (subtotal/total/paidAmount/bbAmount) are NEVER sent — server computes them; unitPrice is validated against the effective price (override+promo); stale device price = 400; no shift id is sent — the server resolves the covering shift template from the Jakarta clock (409 when none covers now); the nota businessDate is server-derived too, and it is the date the COVERING SHIFT OPENED, not the calendar date on the wall: a 22:00-08:00 shift rung up at 02:00 still files under the previous date, so one night of takings stays in one shift recap instead of splitting at midnight; read businessDate off the response rather than assuming today; customerPhone (optional) is the WhatsApp number, snapshotted on the nota: send it for a walk-in (customerId null) — the only place it can live; with a customerId the server copies customers.phone when omitted and an explicit value overrides it; customerPhone accepts 08xx / 628xx / +628xx and is normalised to one 08xx form (0812-3456-7890 -> 08123456789); implausible = 400 VALIDATION_ERROR; absent/unknown = null; useFree=true (admin only): full-free nota, requires customerId, payments must be empty, consumes a loyalty slot; becomeMember=true (kasir checkbox \"mau jadi member\"): walk-in auto-creates a member customer row (CUST-<NNN>, is_member=1) linked to the nota in the same transaction; an existing customerId is flipped to member. The code is minted by the SAME allocator POST /api/customers uses — one sequence per branch, read as MAX(numeric suffix), so an operator-typed code like CUST-B19B92D1 already in the branch is skipped instead of parsed and the new code is not necessarily 001; code is accepted on this payload as null (or omitted) and nothing else — the Android app builds the customer form and the nota form from one object, so it sends code:null on both routes; here it means \"no code from me\" and is ignored, while a REAL code is a 400 because the member row is minted inside the nota transaction; instant-DONE: a nota whose lines have no FULL_SERVICE and no EXPRESS service is born status DONE with finishedAt (self-service wash — skips the production queue); mixed nota follows RECEIVED->PROCESSING->DONE->PICKED_UP as usual; statusBayar: LUNAS | BAYAR_BELAKANG; statusProduksi chain: RECEIVED->PROCESSING->DONE->PICKED_UP; each returned item carries grossAmount (pre-discount price), discountAmount (catalogue promo + LOAD reward on that line), discountLabel (POTONGAN LOAD KE-<n>, null unless a member LOAD reward landed on it), netAmount (what that line still has to be paid: grossAmount - discountAmount, the settlement basis) and settled/settledAt (false/null until the line is paid in full); item.subtotal is the NET for that line, so sum(items.subtotal) = orders.total whenever no manual nota-level discount was sent; settle:true on an item means \"this line is paid in full by the payments of THIS request\" — the sum of the flagged lines netAmount must equal the sum of payments EXACTLY (one rupiah off = 400 naming both figures, no nota created); a flagged line is stamped settled at creation and one payment_allocations row per settled line records which payment bought it; a line whose netAmount is 0.00 (fully discounted, e.g. a LOAD reward that covers the whole line) is settled with NO allocation row — the table only accepts a positive amount, so there is no money to attribute; settle:true is refused on a useFree nota (400 — a free nota is settled by construction) and on a nota with no payments (400 — nothing pays for the line); the member LOAD reward is applied server-side at create time: at most ONE line per nota (the most expensive LOAD line), capped at what that line still owes with the residue forfeited, and it only fires when the settings policy is active, the customer is a member and a reward is available — never compute it on the device"
     },
     "notaList": {
       "url": "http://localhost:3100/api/orders?page=1&limit=20",
@@ -1765,21 +1766,54 @@
       "notes": "Voiding a RESTOCK expense reverses the shelf movement in the same transaction (one PURCHASE_VOID row per line, negative quantity). It REFUSES with 409 when a line's stock was already sold or counted down — the message names the item and the quantity still on the shelf, and nothing is written; record a manual count (PUT /api/branch-stocks/:serviceId) first, then void. Re-sending the current status writes no movement rows at all (idempotent). Re-activating (ACTIVE) adds the quantity back. Needs canUpdate on menu \"branchExpenses\" in addition to \"expenses\"."
     },
     "rekapShift": {
-      "url": "http://localhost:3100/api/reports/shift-recap?date=2026-12-02&shiftTemplateId=1",
+      "url": "http://localhost:3100/api/reports/shift-recap?date=2026-12-08&shiftTemplateId=424",
       "method": "GET",
       "request": {
         "header": {
           "Authorization": "Bearer <token>",
-          "X-Branch-Id": 1
+          "X-Branch-Id": 2
         }
       },
       "response": {
-        "success": false,
-        "error": {
-          "code": "VALIDATION_ERROR",
-          "message": "date must be a YYYY-MM-DD string"
+        "success": true,
+        "data": {
+          "date": "2026-12-08",
+          "shift": {
+            "id": 1,
+            "name": "PAGI",
+            "startTime": "07:30",
+            "endTime": "13:20"
+          },
+          "branchId": 2,
+          "branchName": "Istiqomah",
+          "cash": "420000.00",
+          "qris": "0.00",
+          "receivable": "75000.00",
+          "expenses": "0.00",
+          "orderCount": 10,
+          "perCashier": [
+            {
+              "userId": 1,
+              "name": "farhan",
+              "branchId": 2,
+              "branchName": "Istiqomah",
+              "cash": "375000.00",
+              "qris": "0.00",
+              "orderCount": 8
+            },
+            {
+              "userId": 2,
+              "name": "arif",
+              "branchId": 2,
+              "branchName": "Istiqomah",
+              "cash": "45000.00",
+              "qris": "0.00",
+              "orderCount": 2
+            }
+          ]
         }
-      }
+      },
+      "notes": "Computed LIVE from raw data for exactly one (date, shiftTemplateId) — nothing is stored until POST /api/shift-closures. Both query params are REQUIRED; a bare call is 400. `shift.id` echoes the shiftTemplateId you sent, and `orders.shift_id` IS that template id, so a nota row and this recap join on the same number. perCashier[] is keyed by `userId` (users.id) and sorted ascending by it — JOIN ON userId, never on `name`: `name` is a display string that falls back to `User #<id>` once the user row is gone, and two cashiers may legitimately share a name. A cashier appears here if they RECEIVED a payment OR CREATED a nota in that window, so a row can carry orderCount 0 (took money, wrote no nota) or cash/qris \"0.00\" (wrote notas, took no money). A cashier with neither is absent, not zero-filled. `cash`/`qris`/`receivable`/`expenses` are 2-decimal money strings summed in integer cents; `receivable` is SUM(orders.bb_amount) and `expenses` is branch-wide for the date (expenses carry no shift link). Voided notas and their payments are EXCLUDED from every number. branchId/branchName are the caller branch here; they are null in the consolidated variant (rekapShift_all)."
     },
     "tutupKasir": {
       "url": "http://localhost:3100/api/shift-closures",
@@ -1949,14 +1983,14 @@
               "total": "946000.00"
             },
             {
-              "id": 1,
+              "id": 2,
               "name": "SORE",
               "startTime": "16:30",
               "endTime": "23:30",
               "total": "151000.00"
             },
             {
-              "id": 1,
+              "id": 3,
               "name": "MALAM",
               "startTime": "23:30",
               "endTime": "07:30",
@@ -1980,12 +2014,12 @@
                     "total": "946000.00"
                   },
                   {
-                    "shiftId": 1,
+                    "shiftId": 2,
                     "name": "SORE",
                     "total": "151000.00"
                   },
                   {
-                    "shiftId": 1,
+                    "shiftId": 3,
                     "name": "MALAM",
                     "total": "536500.00"
                   }
@@ -2004,12 +2038,12 @@
                     "total": "0.00"
                   },
                   {
-                    "shiftId": 1,
+                    "shiftId": 2,
                     "name": "SORE",
                     "total": "0.00"
                   },
                   {
-                    "shiftId": 1,
+                    "shiftId": 3,
                     "name": "MALAM",
                     "total": "0.00"
                   }
@@ -2173,11 +2207,11 @@
             },
             {
               "date": "2026-12-03",
-              "shiftId": 1,
+              "shiftId": 2,
               "shiftName": "PAGI",
               "branchId": 2,
               "branchName": "Istiqomah",
-              "cashierUserId": 1,
+              "cashierUserId": 2,
               "cashierName": "Suki",
               "cash": "198500.00",
               "qris": "0.00",
@@ -2265,7 +2299,7 @@
             },
             {
               "date": "2026-12-03",
-              "shiftId": 1,
+              "shiftId": 2,
               "shiftName": "PAGI",
               "branchId": 2,
               "branchName": "Istiqomah",
@@ -2419,14 +2453,53 @@
       "notes": "CONSOLIDATED (owner only, ALL scope): omit X-Branch-Id -> report across EVERY branch. data.branchId null + branchName \"ALL BRANCHES\"; each row carries branchId/branchName (row identity: date+shift+branch); Excel twin adds a Branch column and the title \"STOCK ITEM REPORT - ALL BRANCHES ...\". Branch-scoped callers are always pinned to their own branch."
     },
     "rekapShift_all": {
-      "url": "http://localhost:3100/api/reports/shift-recap?date=2026-12-02&shiftTemplateId=1",
+      "url": "http://localhost:3100/api/reports/shift-recap?date=2026-12-08&shiftTemplateId=424",
       "method": "GET",
       "request": {
         "header": {
           "Authorization": "Bearer <token>"
         }
       },
-      "notes": "CONSOLIDATED (owner only, ALL scope): omit X-Branch-Id -> summary.branchId null (consolidated) and per-cashier rows tagged branchId/branchName; the shiftTemplateId still identifies one template (its own branch), while orders/payments/expenses aggregate without the branch constraint."
+      "response": {
+        "success": true,
+        "data": {
+          "date": "2026-12-08",
+          "shift": {
+            "id": 1,
+            "name": "PAGI",
+            "startTime": "07:30",
+            "endTime": "13:20"
+          },
+          "branchId": null,
+          "branchName": null,
+          "cash": "420000.00",
+          "qris": "0.00",
+          "receivable": "75000.00",
+          "expenses": "0.00",
+          "orderCount": 10,
+          "perCashier": [
+            {
+              "userId": 1,
+              "name": "farhan",
+              "branchId": 2,
+              "branchName": "Istiqomah",
+              "cash": "375000.00",
+              "qris": "0.00",
+              "orderCount": 8
+            },
+            {
+              "userId": 2,
+              "name": "arif",
+              "branchId": 2,
+              "branchName": "Istiqomah",
+              "cash": "45000.00",
+              "qris": "0.00",
+              "orderCount": 2
+            }
+          ]
+        }
+      },
+      "notes": "CONSOLIDATED (owner only, ALL scope): omit X-Branch-Id -> summary.branchId null and branchName null (null MEANS consolidated — it is not a missing branch), while every per-cashier row keeps branchId/branchName of the template's own branch. shiftTemplateId still identifies exactly ONE template, so the per-cashier rows cannot span branches here; only `expenses` is genuinely cross-branch, because expenses carry no shift link and are summed across every active branch on that date. Join per-cashier rows on userId exactly as in the branch-scoped variant. Same money rules: 2-decimal strings, voided notas excluded."
     },
     "laporanStokItem_excel": {
       "url": "http://localhost:3100/api/reports/stock-items/excel?from=2026-12-01&to=2026-12-31",
@@ -2772,7 +2845,7 @@
             "createdAt": "2026-01-01T00:00:00.000Z"
           },
           {
-            "id": 1,
+            "id": 2,
             "branchId": 2,
             "serviceId": 3257,
             "serviceCode": "DOWNY",
@@ -2782,13 +2855,13 @@
             "quantityBefore": 460,
             "quantityAfter": 459,
             "note": "Order IST-20261208-007",
-            "createdById": 1,
+            "createdById": 2,
             "createdByName": "farhan",
             "branchName": "Istiqomah",
             "createdAt": "2026-01-01T00:00:00.000Z"
           },
           {
-            "id": 1,
+            "id": 3,
             "branchId": 2,
             "serviceId": 3257,
             "serviceCode": "DOWNY",
@@ -2798,7 +2871,7 @@
             "quantityBefore": 461,
             "quantityAfter": 460,
             "note": "Order IST-20261208-004",
-            "createdById": 1,
+            "createdById": 3,
             "createdByName": "farhan",
             "branchName": "Istiqomah",
             "createdAt": "2026-01-01T00:00:00.000Z"
@@ -2983,12 +3056,13 @@
           "X-Branch-Id": 2
         },
         "body": {
+          "code": null,
           "name": "Bu Sari",
           "phone": "<phone>",
           "isMember": true
         }
       },
-      "notes": "Branch-owned. code optional: omitted -> server generates the next free CUST-NNN for that branch; an explicit code is still validated (letters/digits/dashes, upper-cased, 409 on duplicate within the branch) and must start with a letter or digit — a code like 123456789 is a 400, never silently coerced. name is required, phone optional and normalised to canonical 08xx or 400. isMember defaults to false and is what makes the customer eligible for loyalty slots and the LOAD promo. Update: PUT /api/customers/:id; retire: PATCH /api/customers/:id/status {status: INACTIVE}."
+      "notes": "Branch-owned. code optional and nullable: OMITTED or `null` -> the server mints the next free CUST-<NNN> for that branch, and `null` is the exact value the Android form sends when the operator left the field alone, so it means \"generate\", never \"write a null code\". The counter is per branch and is read as MAX(numeric suffix), so an operator-typed code like CUST-B19B92D1 sitting in the branch is SKIPPED rather than parsed — do not assume every row matches CUST-<digits>, and do not assume the new code is 001. An explicit code is still validated (letters/digits/dashes, upper-cased, must start with a letter or digit — 123456789 is a 400, never silently coerced) and a per-branch duplicate is 409. name is required, phone optional and normalised to canonical 08xx or 400. isMember defaults to false and is what makes the customer eligible for loyalty slots and the LOAD promo. The same allocation runs on POST /api/orders { becomeMember: true } for a walk-in, so both routes hand out codes from one sequence. Update: PUT /api/customers/:id; retire: PATCH /api/customers/:id/status {status: INACTIVE}."
     },
     "pelanggan_update": {
       "url": "http://localhost:3100/api/customers/:id",
@@ -2999,6 +3073,7 @@
           "X-Branch-Id": 2
         },
         "body": {
+          "code": null,
           "name": "Bu Sari Wulandari",
           "phone": "<phone>",
           "address": "Jl. Melati No. 4",
@@ -3006,7 +3081,7 @@
           "isMember": true
         }
       },
-      "notes": "Partial: at least one of code/name/phone/address/notes/isMember, else 400. code is unique PER BRANCH (409) and upper-cased; the uniqueness probe excludes the row being edited. phone is normalised to canonical 08xx or 400. isMember flips member status, which is what makes the customer eligible for loyalty slots and the LOAD promo — turning it off does not erase the counters already earned. Branch comes from the session or X-Branch-Id; a customer from another branch is 404, never 403. There is no DELETE: history (nota, loyalty, LOAD counters) is never removed."
+      "notes": "Partial: at least one of code/name/phone/address/notes/isMember, else 400. code is nullable here too — `null` (or omitting it) leaves the existing code untouched, only a real string changes it. A real code is unique PER BRANCH (409) and upper-cased; the uniqueness probe excludes the row being edited. phone is normalised to canonical 08xx or 400. isMember flips member status, which is what makes the customer eligible for loyalty slots and the LOAD promo — turning it off does not erase the counters already earned. Branch comes from the session or X-Branch-Id; a customer from another branch is 404, never 403. There is no DELETE: history (nota, loyalty, LOAD counters) is never removed."
     },
     "pelanggan_status": {
       "url": "http://localhost:3100/api/customers/:id/status",

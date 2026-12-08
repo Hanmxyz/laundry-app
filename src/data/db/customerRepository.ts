@@ -10,6 +10,7 @@ import {
   UpdateCustomerInput,
 } from '../../domain/customers/entity';
 import { CustomerRepository } from '../../domain/customers/repository';
+import { nextCustomerCode } from './customerCode';
 import {
   buildOrderBy,
   buildWhereFilter,
@@ -127,7 +128,10 @@ export class PrismaCustomerRepository implements CustomerRepository {
       const row = await prisma.customer.update({
         where: { id },
         data: {
-          ...(input.code !== undefined ? { code: input.code } : {}),
+          // `null` never reaches Prisma: the domain type allows it so the
+          // usecase can say "the form sent null", and the column is NOT NULL,
+          // so a null here means "leave the code alone" — same as absent.
+          ...(input.code != null ? { code: input.code } : {}),
           ...(input.name !== undefined ? { name: input.name } : {}),
           ...(input.phone !== undefined ? { phone: input.phone } : {}),
           ...(input.address !== undefined ? { address: input.address } : {}),
@@ -159,23 +163,9 @@ export class PrismaCustomerRepository implements CustomerRepository {
   }
 
   async nextFreeCode(branchId: number): Promise<string> {
-    // Same lookup as the orderRepository becomeMember walk-in flow: the
-    // highest CUST-* code in THIS branch (codes are unique per branch), the
-    // numeric suffix parsed and incremented, padded to three digits. The
-    // caller retries on P2002 — two devices may read the same MAX at once.
-    // A branch may also hold EXPLICIT codes like `CUST-B19B92D1` (an
-    // operator-typed code that merely happens to start with CUST-); those
-    // sort AHEAD of the numeric series but carry no parsable suffix, so the
-    // scan skips them instead of collapsing to CUST-001 and colliding.
-    const candidates = await prisma.customer.findMany({
-      where: { branchId, code: { startsWith: 'CUST-' } },
-      orderBy: { code: 'desc' },
-      select: { code: true },
-      take: 50,
-    });
-    const numeric = candidates.find((row) => /^CUST-\d+$/.test(row.code));
-    const lastSeq = numeric ? Number.parseInt(numeric.code.slice('CUST-'.length), 10) : 0;
-    return `CUST-${String(lastSeq + 1).padStart(3, '0')}`;
+    // One allocator for both minting flows — see `customerCode.ts`. This method
+    // exists so the domain port stays the same; the rule lives in the module.
+    return nextCustomerCode(prisma, branchId);
   }
 }
 

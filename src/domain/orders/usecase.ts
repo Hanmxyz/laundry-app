@@ -84,7 +84,10 @@ export class CreateOrderUsecase {
     // A nota always prints a name. Either the customer row supplies it, or the
     // cashier types it for a walk-in; an order with no name is an order nobody
     // can hand the laundry back to.
-    if (payload.customerId === undefined && !payload.customerName) {
+    // `== null` on purpose: the form sends `customerId: null` for a walk-in, so
+    // a strict `=== undefined` would let a nameless null-customerId nota through
+    // this guard and only fail later, inside the transaction.
+    if (payload.customerId == null && !payload.customerName) {
       throw new ValidationError(
         'Send customerId for a registered customer, or customerName for a walk-in. ' +
           'Every nota carries a name.'

@@ -87,8 +87,10 @@ export class CreateCustomerUsecase {
     };
 
     // EXPLICIT code: the classic path — normalise, then refuse a per-branch
-    // duplicate with a 409 before the write.
-    if (payload.code !== undefined) {
+    // duplicate with a 409 before the write. `null` is NOT an explicit code: it
+    // is the Android form saying "I left the field alone", so it falls through
+    // to auto-generation below exactly like an absent key.
+    if (payload.code != null) {
       const code = normalizeCodeOrThrow(payload.code);
       if (await this.repository.existsByCode(branchId, code)) {
         throw new ConflictError(`Customer code ${code} already exists in this branch`);
@@ -134,7 +136,7 @@ export class UpdateCustomerUsecase {
 
     const data: UpdateCustomerInput = {};
 
-    if (payload.code !== undefined) {
+    if (payload.code != null) {
       const code = normalizeCodeOrThrow(payload.code);
       if (code !== existing.code && (await this.repository.existsByCode(existing.branchId, code, id))) {
         throw new ConflictError(`Customer code ${code} already exists in this branch`);

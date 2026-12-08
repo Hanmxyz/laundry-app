@@ -91,7 +91,7 @@ function isReferenceRow(parent) {
   );
 }
 
-function stabilize(key, value, parent) {
+function stabilize(key, value, parent, counters) {
   // Server-assigned auto-increment ids. MUST stay a NUMBER: the client reads
   // them as numbers (apiContract.test.ts asserts typeof data.id === 'number').
   //
@@ -113,6 +113,16 @@ function stabilize(key, value, parent) {
     // on every run. Keeping it real is what lets the reader match an order line
     // to the service it names.
     if (key === 'serviceId' || key === 'branchId') return undefined;
+    // Rows inside ONE array are distinct entities, so they must not all read
+    // `1`. `perCashier` shipped with two different cashiers both showing
+    // `userId: 1` — worse than no example at all, because a client cannot tell
+    // whether that key identifies a row or is a constant. Count per key, per
+    // array: first row 1, second row 2, stable for a given payload.
+    if (counters) {
+      const next = (counters.get(key) ?? 0) + 1;
+      counters.set(key, next);
+      return next;
+    }
     return 1;
   }
   // Timestamps, but only an ISO INSTANT. A date-only field (`joinedAt:
@@ -139,10 +149,15 @@ function stabilize(key, value, parent) {
  *   '...'. Three keeps most payloads readable, but the per-nota report nests its
  *   `quantities` map one level deeper, so that screen asks for more.
  */
-function trim(json, depth = 0, listLimit = 1, maxDepth = 3) {
+function trim(json, depth = 0, listLimit = 1, maxDepth = 3, counters) {
   if (json === null || json === undefined) return json;
   if (Array.isArray(json)) {
-    return json.slice(0, listLimit).map((item) => trim(item, depth + 1, listLimit, maxDepth));
+    // One counter map per array, shared by its rows only — nested objects inside
+    // a row get their own scope, so an inner `id` never steals the outer series.
+    const rowCounters = new Map();
+    return json
+      .slice(0, listLimit)
+      .map((item) => trim(item, depth + 1, listLimit, maxDepth, rowCounters));
   }
   if (typeof json === 'object') {
     if (depth > maxDepth) return '...';
@@ -156,7 +171,7 @@ function trim(json, depth = 0, listLimit = 1, maxDepth = 3) {
       // Second pass, for a value that is safe to publish but new on every run.
       // The whole object is handed over so the rule can tell a seeded reference
       // row (id is part of the example) from a fixture row (id is noise).
-      const stable = stabilize(k, v, json);
+      const stable = stabilize(k, v, json, counters);
       out[k] = stable !== undefined ? stable : trim(v, depth + 1, listLimit, maxDepth);
     }
     return out;
@@ -440,7 +455,48 @@ function screen(url, method, request, response, opts) {
     if (e.json?.data?.length) { expenses = e; expenseBranch = b; break; }
   }
   console.log('expense branch:', expenseBranch?.id, (expenses.json?.data || []).length, 'expense(s)');
-  const recap = await api('GET', '/api/reports/shift-recap', { token, branchId: branch.id });
+  // GET /reports/shift-recap is computed LIVE from (date, shiftTemplateId). A
+  // bare call carries neither and answers 400 — which is how this screen ended
+  // up documenting an ERROR as its only example, forcing the client to guess the
+  // success shape. The only honest sample is the pair a real nota was written
+  // with: `orders.shift_id` IS the shift TEMPLATE id, so (businessDate, shiftId)
+  // of a captured nota is exactly what the recap expects.
+  const recapOrder = orders.json?.data?.[0];
+  if (!recapOrder?.businessDate || !recapOrder?.shiftId) {
+    console.error(
+      'SHIFT RECAP NEEDS A SEEDED NOTA: first order carries no businessDate/shiftId.',
+    );
+    process.exit(1);
+  }
+  const recapQuery = `?date=${recapOrder.businessDate}&shiftTemplateId=${recapOrder.shiftId}`;
+  const recap = await api('GET', `/api/reports/shift-recap${recapQuery}`, {
+    token,
+    branchId: orderBranch.id,
+  });
+  if (recap.status !== 200) {
+    console.error(
+      'SHIFT RECAP CAPTURE FAILED:',
+      recap.status,
+      JSON.stringify(recap.json).slice(0, 300),
+    );
+    process.exit(1);
+  }
+  // Same shift, no X-Branch-Id: the summary reports branchId/branchName null
+  // while every per-cashier row keeps the template's own branch. The two shapes
+  // differ, so the branch-scoped sample cannot stand in for the consolidated one.
+  const recapAll = await api('GET', `/api/reports/shift-recap${recapQuery}`, { token });
+  if (recapAll.status !== 200) {
+    console.error(
+      'CONSOLIDATED SHIFT RECAP CAPTURE FAILED:',
+      recapAll.status,
+      JSON.stringify(recapAll.json).slice(0, 300),
+    );
+    process.exit(1);
+  }
+  console.log(
+    'shift recap:', recapOrder.businessDate, 'shift', recapOrder.shiftId,
+    '| cashiers:', (recap.json?.data?.perCashier || []).length,
+  );
   const closures = await api('GET', '/api/shift-closures', { token, branchId: branch.id });
   const stockItems = await api('GET', '/api/reports/stock-items', { token, branchId: branch.id });
   // The stock history screens need a range that actually MOVED. A fixed calendar
@@ -1262,6 +1318,7 @@ function screen(url, method, request, response, opts) {
             customerPhone: '0812-3456-7890',
             useFree: false,
             becomeMember: false,
+            code: null,
           },
         },
         notes: [
@@ -1272,7 +1329,8 @@ function screen(url, method, request, response, opts) {
           'customerPhone (optional) is the WhatsApp number, snapshotted on the nota: send it for a walk-in (customerId null) — the only place it can live; with a customerId the server copies customers.phone when omitted and an explicit value overrides it',
           'customerPhone accepts 08xx / 628xx / +628xx and is normalised to one 08xx form (0812-3456-7890 -> 08123456789); implausible = 400 VALIDATION_ERROR; absent/unknown = null',
           'useFree=true (admin only): full-free nota, requires customerId, payments must be empty, consumes a loyalty slot',
-          'becomeMember=true (kasir checkbox "mau jadi member"): walk-in auto-creates a member customer row (CUST-NNN, is_member=1) linked to the nota in the same transaction; an existing customerId is flipped to member',
+          'becomeMember=true (kasir checkbox "mau jadi member"): walk-in auto-creates a member customer row (CUST-<NNN>, is_member=1) linked to the nota in the same transaction; an existing customerId is flipped to member. The code is minted by the SAME allocator POST /api/customers uses — one sequence per branch, read as MAX(numeric suffix), so an operator-typed code like CUST-B19B92D1 already in the branch is skipped instead of parsed and the new code is not necessarily 001',
+          'code is accepted on this payload as null (or omitted) and nothing else — the Android app builds the customer form and the nota form from one object, so it sends code:null on both routes; here it means "no code from me" and is ignored, while a REAL code is a 400 because the member row is minted inside the nota transaction',
           'instant-DONE: a nota whose lines have no FULL_SERVICE and no EXPRESS service is born status DONE with finishedAt (self-service wash — skips the production queue); mixed nota follows RECEIVED->PROCESSING->DONE->PICKED_UP as usual',
           'statusBayar: LUNAS | BAYAR_BELAKANG; statusProduksi chain: RECEIVED->PROCESSING->DONE->PICKED_UP',
           'each returned item carries grossAmount (pre-discount price), discountAmount (catalogue promo + LOAD reward on that line), discountLabel (POTONGAN LOAD KE-<n>, null unless a member LOAD reward landed on it), netAmount (what that line still has to be paid: grossAmount - discountAmount, the settlement basis) and settled/settledAt (false/null until the line is paid in full)',
@@ -1412,7 +1470,25 @@ function screen(url, method, request, response, opts) {
       },
 
       // ---- reports ----
-      rekapShift: screen('/api/reports/shift-recap?date=2026-12-02&shiftTemplateId=1', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, recap.json),
+      rekapShift: {
+        ...screen(
+          `/api/reports/shift-recap${recapQuery}`,
+          'GET',
+          { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': orderBranch.id } },
+          recap.json,
+          // `perCashier` sits at depth 3 and its rows at depth 4; the default
+          // walk would collapse the whole array to "..." and hide the one field
+          // the client actually needs to join on.
+          { listLimit: 5, maxDepth: 4 },
+        ),
+        notes:
+          'Computed LIVE from raw data for exactly one (date, shiftTemplateId) — nothing is stored until POST /api/shift-closures. Both query params are REQUIRED; a bare call is 400. ' +
+          '`shift.id` echoes the shiftTemplateId you sent, and `orders.shift_id` IS that template id, so a nota row and this recap join on the same number. ' +
+          'perCashier[] is keyed by `userId` (users.id) and sorted ascending by it — JOIN ON userId, never on `name`: `name` is a display string that falls back to `User #<id>` once the user row is gone, and two cashiers may legitimately share a name. ' +
+          'A cashier appears here if they RECEIVED a payment OR CREATED a nota in that window, so a row can carry orderCount 0 (took money, wrote no nota) or cash/qris "0.00" (wrote notas, took no money). A cashier with neither is absent, not zero-filled. ' +
+          '`cash`/`qris`/`receivable`/`expenses` are 2-decimal money strings summed in integer cents; `receivable` is SUM(orders.bb_amount) and `expenses` is branch-wide for the date (expenses carry no shift link). Voided notas and their payments are EXCLUDED from every number. ' +
+          'branchId/branchName are the caller branch here; they are null in the consolidated variant (rekapShift_all).',
+      },
 
       tutupKasir: {
         url: BASE + '/api/shift-closures',
@@ -1521,10 +1597,14 @@ function screen(url, method, request, response, opts) {
       },
 
       rekapShift_all: {
-        url: BASE + '/api/reports/shift-recap?date=2026-12-02&shiftTemplateId=1',
+        url: BASE + `/api/reports/shift-recap${recapQuery}`,
         method: 'GET',
         request: { header: { Authorization: 'Bearer <token>' } },
-        notes: 'CONSOLIDATED (owner only, ALL scope): omit X-Branch-Id -> summary.branchId null (consolidated) and per-cashier rows tagged branchId/branchName; the shiftTemplateId still identifies one template (its own branch), while orders/payments/expenses aggregate without the branch constraint.',
+        response: trim(recapAll.json, 0, 5, 4),
+        notes:
+          'CONSOLIDATED (owner only, ALL scope): omit X-Branch-Id -> summary.branchId null and branchName null (null MEANS consolidated — it is not a missing branch), while every per-cashier row keeps branchId/branchName of the template\'s own branch. ' +
+          'shiftTemplateId still identifies exactly ONE template, so the per-cashier rows cannot span branches here; only `expenses` is genuinely cross-branch, because expenses carry no shift link and are summed across every active branch on that date. ' +
+          'Join per-cashier rows on userId exactly as in the branch-scoped variant. Same money rules: 2-decimal strings, voided notas excluded.',
       },
 
       laporanStokItem_excel: {
@@ -1644,8 +1724,8 @@ function screen(url, method, request, response, opts) {
       pelanggan_create: {
         url: BASE + '/api/customers',
         method: 'POST',
-        request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': customerBranch.id }, body: { name: 'Bu Sari', phone: '<phone>', isMember: true } },
-        notes: 'Branch-owned. code optional: omitted -> server generates the next free CUST-NNN for that branch; an explicit code is still validated (letters/digits/dashes, upper-cased, 409 on duplicate within the branch) and must start with a letter or digit — a code like 123456789 is a 400, never silently coerced. name is required, phone optional and normalised to canonical 08xx or 400. isMember defaults to false and is what makes the customer eligible for loyalty slots and the LOAD promo. Update: PUT /api/customers/:id; retire: PATCH /api/customers/:id/status {status: INACTIVE}.',
+        request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': customerBranch.id }, body: { code: null, name: 'Bu Sari', phone: '<phone>', isMember: true } },
+        notes: 'Branch-owned. code optional and nullable: OMITTED or `null` -> the server mints the next free CUST-<NNN> for that branch, and `null` is the exact value the Android form sends when the operator left the field alone, so it means "generate", never "write a null code". The counter is per branch and is read as MAX(numeric suffix), so an operator-typed code like CUST-B19B92D1 sitting in the branch is SKIPPED rather than parsed — do not assume every row matches CUST-<digits>, and do not assume the new code is 001. An explicit code is still validated (letters/digits/dashes, upper-cased, must start with a letter or digit — 123456789 is a 400, never silently coerced) and a per-branch duplicate is 409. name is required, phone optional and normalised to canonical 08xx or 400. isMember defaults to false and is what makes the customer eligible for loyalty slots and the LOAD promo. The same allocation runs on POST /api/orders { becomeMember: true } for a walk-in, so both routes hand out codes from one sequence. Update: PUT /api/customers/:id; retire: PATCH /api/customers/:id/status {status: INACTIVE}.',
       },
 
       pelanggan_update: {
@@ -1653,9 +1733,9 @@ function screen(url, method, request, response, opts) {
         method: 'PUT',
         request: {
           header: { Authorization: 'Bearer <token>', 'X-Branch-Id': customerBranch.id },
-          body: { name: 'Bu Sari Wulandari', phone: '<phone>', address: 'Jl. Melati No. 4', notes: 'langganan bulanan', isMember: true },
+          body: { code: null, name: 'Bu Sari Wulandari', phone: '<phone>', address: 'Jl. Melati No. 4', notes: 'langganan bulanan', isMember: true },
         },
-        notes: 'Partial: at least one of code/name/phone/address/notes/isMember, else 400. code is unique PER BRANCH (409) and upper-cased; the uniqueness probe excludes the row being edited. phone is normalised to canonical 08xx or 400. isMember flips member status, which is what makes the customer eligible for loyalty slots and the LOAD promo — turning it off does not erase the counters already earned. Branch comes from the session or X-Branch-Id; a customer from another branch is 404, never 403. There is no DELETE: history (nota, loyalty, LOAD counters) is never removed.',
+        notes: 'Partial: at least one of code/name/phone/address/notes/isMember, else 400. code is nullable here too — `null` (or omitting it) leaves the existing code untouched, only a real string changes it. A real code is unique PER BRANCH (409) and upper-cased; the uniqueness probe excludes the row being edited. phone is normalised to canonical 08xx or 400. isMember flips member status, which is what makes the customer eligible for loyalty slots and the LOAD promo — turning it off does not erase the counters already earned. Branch comes from the session or X-Branch-Id; a customer from another branch is 404, never 403. There is no DELETE: history (nota, loyalty, LOAD counters) is never removed.',
       },
 
       pelanggan_status: {

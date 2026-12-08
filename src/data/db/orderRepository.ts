@@ -18,6 +18,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database';
 import { ConflictError, NotFoundError, ValidationError } from '../../config/errors';
 import { loyaltyCounters } from './loyaltyRepository';
+import { CUSTOMER_CODE_ATTEMPTS, nextCustomerCode } from './customerCode';
 import { loadPromoCounters } from './loadPromoRepository';
 import { rewardsAvailableOf } from '../../domain/loadPromo/usecase';
 import { planLoadReward } from '../../domain/orders/loadPromoReward';
@@ -465,9 +466,10 @@ export class PrismaOrderRepository implements OrderRepository {
       // ── Wave 11: the membership checkbox ────────────────────────────────
       // Walk-in + becomeMember: a member row is created HERE, in the same
       // transaction as the nota, and the nota is linked to it — there is no
-      // window where the member exists without its first nota. The code is the
-      // next free `CUST-<NNN>` in THIS branch (codes are unique per branch),
-      // with a P2002 retry because two devices may read the same MAX at once.
+      // window where the member exists without its first nota. The code comes
+      // from the shared allocator in `customerCode.ts`, the same one the
+      // customer register uses, so the two minting flows cannot disagree. It is
+      // not a reservation: two devices may read the same MAX, hence the retry.
       let customerId = input.customerId;
 
       if (input.becomeMember && customerId === null) {
@@ -477,22 +479,8 @@ export class PrismaOrderRepository implements OrderRepository {
           throw new ValidationError('Registering a walk-in as a member needs a customer name.');
         }
 
-        for (let memberAttempt = 0; memberAttempt < 5; memberAttempt += 1) {
-          // Codes sort LEXICALLY, so an operator-typed `CUST-B19B92D1` sits
-          // ahead of the numeric series. parseInt() on it yields NaN, which
-          // restarts the counter at CUST-001 and collides on every retry — the
-          // branch could never register another member. Scan the head of the
-          // descending list and take the highest code that really parses, the
-          // same guard customerRepository.nextFreeCode uses.
-          const candidates = await tx.customer.findMany({
-            where: { branchId: input.branchId, code: { startsWith: 'CUST-' } },
-            orderBy: { code: 'desc' },
-            select: { code: true },
-            take: 50,
-          });
-          const highest = candidates.find((row) => /^CUST-\d+$/.test(row.code));
-          const lastSeq = highest ? Number.parseInt(highest.code.slice('CUST-'.length), 10) : 0;
-          const code = `CUST-${String(lastSeq + 1).padStart(3, '0')}`;
+        for (let memberAttempt = 0; memberAttempt < CUSTOMER_CODE_ATTEMPTS; memberAttempt += 1) {
+          const code = await nextCustomerCode(tx, input.branchId);
 
           try {
             const member = await tx.customer.create({
@@ -513,7 +501,7 @@ export class PrismaOrderRepository implements OrderRepository {
             // the write — re-read the MAX and try the next number.
             const isDuplicate =
               error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
-            if (!isDuplicate || memberAttempt === 4) {
+            if (!isDuplicate || memberAttempt === CUSTOMER_CODE_ATTEMPTS - 1) {
               if (isDuplicate) {
                 throw new ConflictError(
                   'Could not allocate the next member code: another device kept taking it. Try again.'

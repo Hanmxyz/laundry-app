@@ -65,13 +65,16 @@ const forbiddenBranchId = z
 
 export const createCustomerSchema = z.object({
   /**
-   * Optional on CREATE: when omitted the server generates the next free
-   * `CUST-<NNN>` for the branch. An explicit code is still honoured and
-   * validated exactly as before (min 1, letters/digits/dashes, stored
-   * upper-case, 409 on a per-branch duplicate) — only the ABSENT key
-   * triggers auto-generation; an empty/whitespace string stays a 400.
+   * Optional on CREATE: when omitted — or sent as `null` — the server generates
+   * the next free `CUST-<NNN>` for the branch. `null` is accepted on purpose:
+   * the Android register form shares one payload builder with the order form
+   * and sends `code: null` to mean "no code from me", exactly as it already
+   * does for `phone`, `address` and `notes`. An explicit code is still honoured
+   * and validated as before (min 1, letters/digits/dashes, stored upper-case,
+   * 409 on a per-branch duplicate) — only the ABSENT/NULL case triggers
+   * auto-generation; an empty/whitespace string stays a 400.
    */
-  code: customerCode.optional(),
+  code: customerCode.nullable().optional(),
   name: customerName,
   phone: customerPhone,
   address: customerAddress,
@@ -84,7 +87,8 @@ export const createCustomerSchema = z.object({
 /** Update payload: every field optional, at least one key required. */
 export const updateCustomerSchema = z
   .object({
-    code: customerCode.optional(),
+    /** `null` means "leave the code alone", matching the create form. */
+    code: customerCode.nullable().optional(),
     name: customerName.optional(),
     phone: customerPhone,
     address: customerAddress,

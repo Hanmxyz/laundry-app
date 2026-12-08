@@ -388,6 +388,67 @@ describe('becomeMember on order create', () => {
     expect(member.isMember).toBe(true);
     expect(member.branchId).toBe(fx.branch);
   }, 30_000);
+
+  it('accepts code: null on create and mints the next numeric code', async () => {
+    // The Android form builds its payload once and always includes `code`, so an
+    // untouched field arrives as null — never as an absent key. A plain
+    // `z.string().optional()` reads that null as a type error and 400s the whole
+    // registration, which is what made the app believe it could not register
+    // customers at all.
+    const res = await createCustomer({
+      code: null,
+      name: `Null Code ${RUN}`,
+      phone: '08126666010',
+    });
+
+    expect(res.status).toBe(201);
+    expect(res.body.data.code).toMatch(/^CUST-\d{3,}$/);
+  }, 30_000);
+
+  it('treats code: null on update as "leave the code alone"', async () => {
+    const created = await createCustomer({
+      code: `CM-NULL-${RUNU}`,
+      name: `Null Update ${RUN}`,
+      phone: '08126666011',
+    });
+    expect(created.status).toBe(201);
+    const id = created.body.data.id as number;
+
+    const res = await request(app)
+      .put(`/api/customers/${id}`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ code: null, notes: 'edited' });
+
+    expect(res.status).toBe(200);
+    // Untouched, not blanked: `customers.code` is NOT NULL, so a null here can
+    // only mean "I am not changing it".
+    expect(res.body.data.code).toBe(`CM-NULL-${RUNU}`);
+    expect(res.body.data.notes).toBe('edited');
+  }, 30_000);
+
+  it('accepts code: null and customerId: null on nota create, but refuses a real code', async () => {
+    const ok = await createOrder({
+      items: [{ serviceId: fx.service, qty: '1' }],
+      customerId: null,
+      customerName: `Null Walkin ${RUN}`,
+      customerPhone: '08126666012',
+      becomeMember: true,
+      code: null,
+    });
+    expect(ok.status).toBe(201);
+    expect(ok.body.data.customerId).not.toBeNull();
+
+    // A REAL code is still refused: the member row is minted inside the nota
+    // transaction, so a client-chosen code would race the nota and could
+    // collide. Only the null that means "no code from me" is tolerated.
+    const refused = await createOrder({
+      items: [{ serviceId: fx.service, qty: '1' }],
+      customerName: `Real Code ${RUN}`,
+      code: 'CUST-777',
+    });
+    expect(refused.status).toBe(400);
+    expect(String(refused.body.error.message)).toContain('code cannot be set on a nota');
+  }, 30_000);
 });
 
 describe('loyalty accrual is gated to members', () => {

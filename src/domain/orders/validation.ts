@@ -40,6 +40,30 @@ const forbiddenShiftId = z
   .optional();
 
 /**
+ * `code` is not part of a nota — but `null` must be ACCEPTED, not refused.
+ *
+ * The Android app builds the customer form and the nota form from one payload
+ * object, so both requests carry `code: null` meaning "I am not supplying a
+ * code, you mint it". On the customer route that null triggers auto-generation.
+ * Here there is nothing to generate from the client side, but a `.strict()`
+ * schema would 400 the whole nota on a key that says nothing — which is exactly
+ * how "register this walk-in as a member" appeared broken on the order screen
+ * while working on the customer screen.
+ *
+ * A REAL code is still refused: the member row is minted inside the nota
+ * transaction, so a client-chosen code would race the nota and could collide
+ * with a row created microseconds earlier.
+ */
+const nullOnlyCustomerCode = z
+  .never({
+    message:
+      'code cannot be set on a nota. The customer code is minted by the server when becomeMember ' +
+      'creates the member row; send null (or omit the key) to mean "no code from me".',
+  })
+  .nullable()
+  .optional();
+
+/**
  * The number to WhatsApp, snapshotted on the nota.
  *
  * Optional, but when present it must be a plausible Indonesian number — the
@@ -181,7 +205,13 @@ const paymentInput = z
 
 export const createOrderSchema = z
   .object({
-    customerId: z.number().int().positive().optional(),
+    /**
+     * `null` is a first-class value here, not a type error: a walk-in has no
+     * customer row, and the Android form sends `customerId: null` rather than
+     * dropping the key. The column is nullable and the nota keeps the name and
+     * phone snapshot, so null and absent mean the same thing downstream.
+     */
+    customerId: z.number().int().positive().nullable().optional(),
     /** Required for a walk-in with no customer row; ignored when customerId is set. */
     customerName: z.string().trim().min(1).max(150).optional(),
     /** Snapshot of the number to WhatsApp; for a walk-in it is the only place it can live. */
@@ -208,6 +238,7 @@ export const createOrderSchema = z
      * `customerId` it flips that customer's `isMember` to true.
      */
     becomeMember: z.boolean().optional(),
+    code: nullOnlyCustomerCode,
     branchId: forbiddenBranchId,
     shiftId: forbiddenShiftId,
   })

@@ -66,8 +66,13 @@ export interface CustomerListResult {
 /** Row the repository writes. `branchId` is resolved from the SESSION. */
 export interface CreateCustomerInput {
   branchId: number;
-  /** Optional: omitted means the server generates the next free CUST-NNN. */
-  code?: string;
+  /**
+   * Optional: absent OR `null` means the server generates the next free
+   * `CUST-NNN` for the branch. `null` is what the Android form sends when the
+   * operator left the field alone, so it must mean "generate", never "write a
+   * null code" — the column is NOT NULL.
+   */
+  code?: string | null;
   name: string;
   phone?: string | null;
   address?: string | null;
@@ -78,7 +83,8 @@ export interface CreateCustomerInput {
 
 /** Every field optional; the branch is never updatable — a row cannot change tenant. */
 export interface UpdateCustomerInput {
-  code?: string;
+  /** `null`/absent means "leave the code alone"; only a real string changes it. */
+  code?: string | null;
   name?: string;
   phone?: string | null;
   address?: string | null;
