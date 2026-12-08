@@ -34,15 +34,20 @@ export interface OrderItemView {
   qty: string;
   unitPrice: string;
   /**
-   * The NET the customer pays for THIS line: `grossAmount - discountAmount`.
-   * Summed over the lines it equals `orders.total` on every nota the POS writes,
-   * which is the invariant a per-item settlement screen is built on. The one
-   * exception is a MANUAL nota-level discount (`POST /api/orders` `discount`):
-   * it is not allocated to any line, so the line sum then exceeds `total` by
-   * exactly that amount.
+   * The line price BEFORE any discount (qty x unitPrice) — the SAME meaning
+   * `subtotal` carries at the nota level, so the two levels add up:
+   * `SUM(items.subtotal) = orders.subtotal`.
+   *
+   * It used to hold the NET here while `orders.subtotal` held the GROSS, and
+   * that collision cost real money on the counter: a till that printed
+   * `subtotal` beside `discountAmount` and subtracted them cut the promo twice
+   * (30.000 line with a 10.000 reward printed as 20.000 - 10.000 = 10.000)
+   * while the server had charged 20.000. One name, one meaning, on both levels.
+   *
+   * What the customer actually pays for the line is `netAmount`.
    */
   subtotal: string;
-  /** The line price BEFORE any discount (qty x unitPrice). */
+  /** The line price BEFORE any discount (qty x unitPrice). Alias of `subtotal`. */
   grossAmount: string;
   /**
    * Everything taken off this line: the catalogue promo that won it plus the
@@ -81,13 +86,22 @@ export interface OrderItemView {
  * cashier's cart and the customer's paper could disagree about what a field
  * means while both look right.
  *
- * The two money fields that matter at the counter:
+ * The three money fields that matter at the counter, in the order a receipt
+ * prints them:
  *
- *   - `subtotal` / `netAmount` are the NET for this line (gross minus every
- *     discount on it), which is what the customer actually pays;
- *   - `discountLabel` names the member LOAD reward when one landed here
- *     (`POTONGAN LOAD KE-<n>`), null otherwise. It is the ONLY way the till can
- *     explain to the customer why a load came out cheaper than the price list.
+ *   - `subtotal` / `grossAmount` are the line price BEFORE any discount, and
+ *     they mean the same thing here as at the nota level, so
+ *     `SUM(items.subtotal) = subtotal` holds;
+ *   - `discountAmount` is what came off this line, named by `discountLabel` when
+ *     the member LOAD reward landed here (`POTONGAN LOAD KE-<n>`) — the ONLY way
+ *     the till can explain to the customer why a load came out cheaper than the
+ *     price list;
+ *   - `netAmount` is what the customer actually pays for the line:
+ *     `subtotal - discountAmount`. Summed over the lines it equals `total`.
+ *
+ * NEVER subtract `discountAmount` from a `netAmount`, and never subtract the
+ * nota-level `discount` from a line that is already net — that is the same promo
+ * counted twice.
  */
 export interface NotaPreviewLine {
   serviceId: number;
@@ -96,9 +110,9 @@ export interface NotaPreviewLine {
   unitType: string | null;
   qty: string;
   unitPrice: string;
-  /** The NET the customer pays for this line: `grossAmount - discountAmount`. */
+  /** The line price BEFORE any discount: `grossAmount` (`qty x unitPrice`). */
   subtotal: string;
-  /** The line price BEFORE any discount (qty x unitPrice). */
+  /** The line price BEFORE any discount (qty x unitPrice). Alias of `subtotal`. */
   grossAmount: string;
   /** Everything taken off this line: catalogue promo + the member LOAD reward. */
   discountAmount: string;
@@ -169,8 +183,11 @@ export interface NotaPreviewView {
     becomesMember: boolean;
   };
   items: NotaPreviewLine[];
+  /** GROSS sum of the lines: `SUM(items.subtotal)`. */
   subtotal: string;
+  /** Everything taken off the nota: line promos + the member LOAD reward. */
   discount: string;
+  /** What the customer owes: `subtotal - discount`, which is also `SUM(items.netAmount)`. */
   total: string;
   /** The money the request carried, already checked against `total`. */
   paidAmount: string;

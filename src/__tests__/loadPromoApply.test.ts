@@ -158,10 +158,13 @@ async function seedLoads(
 interface NotaLine {
   serviceId: number;
   qty: string;
+  /** GROSS, same meaning as `orders.subtotal`. */
   subtotal: string;
   grossAmount: string;
   discountAmount: string;
   discountLabel: string | null;
+  /** What the customer pays for this line: `subtotal - discountAmount`. */
+  netAmount: string;
 }
 
 interface NotaBody {
@@ -182,14 +185,23 @@ async function createNota(body: Record<string, unknown>): Promise<NotaBody> {
   return res.body.data as NotaBody;
 }
 
-/** `subtotal - discount` must equal `total`, and the lines must add up to it. */
+/**
+ * `subtotal - discount` must equal `total`, and the lines must add up on BOTH
+ * sides of the cut: `subtotal` is the gross on a line exactly as it is on the
+ * nota, and `netAmount` is what the customer pays. Summing the net is what the
+ * per-item settlement screen does; summing the gross is what the printed nota's
+ * "subtotal" column does. Mixing them is the double-discount bug.
+ */
 function expectMoneyConsistent(nota: NotaBody): void {
   const cents = (value: string) => Math.round(Number(value) * 100);
   expect(cents(nota.subtotal) - cents(nota.discount)).toBe(cents(nota.total));
-  const lineSum = nota.items.reduce((sum, line) => sum + cents(line.subtotal), 0);
-  expect(lineSum).toBe(cents(nota.total));
+  const grossSum = nota.items.reduce((sum, line) => sum + cents(line.subtotal), 0);
+  expect(grossSum).toBe(cents(nota.subtotal));
+  const netSum = nota.items.reduce((sum, line) => sum + cents(line.netAmount), 0);
+  expect(netSum).toBe(cents(nota.total));
   for (const line of nota.items) {
-    expect(cents(line.grossAmount) - cents(line.discountAmount)).toBe(cents(line.subtotal));
+    expect(cents(line.subtotal)).toBe(cents(line.grossAmount));
+    expect(cents(line.subtotal) - cents(line.discountAmount)).toBe(cents(line.netAmount));
   }
 }
 
@@ -371,7 +383,8 @@ describe('load reward — applying it', () => {
     expect(Number(line.grossAmount)).toBe(CHEAP_LOAD);
     // Capped at 7.000, not the full 10.000: the other 3.000 is gone, not banked.
     expect(Number(line.discountAmount)).toBe(CHEAP_LOAD);
-    expect(Number(line.subtotal)).toBe(0);
+    expect(Number(line.subtotal)).toBe(CHEAP_LOAD);
+    expect(Number(line.netAmount)).toBe(0);
     expect(line.discountLabel).toBe('POTONGAN LOAD KE-6');
 
     expect(Number(nota.subtotal)).toBe(CHEAP_LOAD);
@@ -393,7 +406,8 @@ describe('load reward — applying it', () => {
     const line = lineFor(nota, fx.loadPricey!);
     expect(Number(line.grossAmount)).toBe(PRICEY_LOAD);
     expect(Number(line.discountAmount)).toBe(10_000);
-    expect(Number(line.subtotal)).toBe(20_000);
+    expect(Number(line.subtotal)).toBe(PRICEY_LOAD);
+    expect(Number(line.netAmount)).toBe(20_000);
     expect(Number(nota.total)).toBe(20_000);
     expectMoneyConsistent(nota);
   }, 30_000);
@@ -436,7 +450,8 @@ describe('load reward — applying it', () => {
     expect(Number(line.grossAmount)).toBe(CHEAP_LOAD * 3);
     // The full nominal, not the 7.000 unit price.
     expect(Number(line.discountAmount)).toBe(10_000);
-    expect(Number(line.subtotal)).toBe(CHEAP_LOAD * 3 - 10_000);
+    expect(Number(line.subtotal)).toBe(CHEAP_LOAD * 3);
+    expect(Number(line.netAmount)).toBe(CHEAP_LOAD * 3 - 10_000);
     expect(line.discountLabel).toBe('POTONGAN LOAD KE-6');
 
     expect(Number(nota.total)).toBe(CHEAP_LOAD * 3 - 10_000);
@@ -466,7 +481,8 @@ describe('load reward — one per nota', () => {
 
     // The 30.000 line takes the 10.000, so the nominal is used in full.
     expect(Number(pricey.discountAmount)).toBe(10_000);
-    expect(Number(pricey.subtotal)).toBe(20_000);
+    expect(Number(pricey.subtotal)).toBe(PRICEY_LOAD);
+    expect(Number(pricey.netAmount)).toBe(20_000);
     expect(pricey.discountLabel).toBe('POTONGAN LOAD KE-6');
 
     // The 7.000 line pays normally and is NOT labelled — it still counts toward

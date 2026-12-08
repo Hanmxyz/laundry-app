@@ -460,6 +460,58 @@ function screen(url, method, request, response, opts) {
   if (previewBody && notaPreview?.status !== 200) {
     console.error('PREVIEW CAPTURE FAILED:', notaPreview?.status, JSON.stringify(notaPreview?.json).slice(0, 300));
   }
+
+  // The plain cart above usually belongs to a NON-member, so every line comes
+  // back with discountAmount 0.00 — and that is exactly how the till learned the
+  // wrong arithmetic: it never saw a line where `subtotal` and `netAmount`
+  // differ, so printing `subtotal` next to `discountAmount` and subtracting the
+  // two looked right while the server had already taken the cut once. Price a
+  // MEMBER cart that still has a LOAD reward, so the documented example carries
+  // a real cut on a real line. Read-only, same as the plain capture.
+  let previewExample = notaPreview;
+  let previewExampleBody = previewBody;
+  let previewDiscounted = null;
+  const loadLine = (notaPreview?.json?.data?.items || []).find((i) => i.unitType === 'LOAD');
+  if (loadLine) {
+    const memberList = await api('GET', '/api/customers?limit=50', { token, branchId: orderBranch.id });
+    const members = (memberList.json?.data || []).filter((c) => c.isMember === true).slice(0, 20);
+    for (const member of members) {
+      const promo = await api('GET', `/api/customers/${member.id}/load-promo`, {
+        token,
+        branchId: orderBranch.id,
+      });
+      if (!(promo.json?.data?.rewardsAvailable > 0)) continue;
+      const cartBody = {
+        customerId: member.id,
+        items: [{ serviceId: loadLine.serviceId, qty: '1' }],
+      };
+      const cart = await api('POST', '/api/orders/preview', {
+        token,
+        branchId: orderBranch.id,
+        body: cartBody,
+      });
+      const carriesCut = (cart.json?.data?.items || []).some((i) => Number(i.discountAmount) > 0);
+      if (carriesCut) {
+        previewDiscounted = cart;
+        previewExample = cart;
+        previewExampleBody = cartBody;
+        console.log(
+          'preview example: member',
+          member.id,
+          'discount',
+          cart.json.data.discount,
+          'total',
+          cart.json.data.total,
+        );
+        break;
+      }
+    }
+  }
+  if (notaPreview && !previewDiscounted) {
+    console.warn(
+      'PREVIEW EXAMPLE HAS NO DISCOUNTED LINE: no member of this branch holds a LOAD reward, so the documented cart never shows subtotal != netAmount.',
+    );
+  }
   const receivables = await api('GET', '/api/receivables', { token, branchId: branch.id });
   const voidReqs = await api('GET', '/api/void-requests', { token, branchId: branch.id });
   // The expense screen has to show BOTH kinds a client must render, so it is
@@ -1321,7 +1373,7 @@ function screen(url, method, request, response, opts) {
       // The cart screen comes BEFORE the create on purpose: a till calls it on
       // every keystroke and only then posts the nota.
       notaPreview:
-        previewBody && notaPreview?.status === 200
+        previewExampleBody && previewExample?.status === 200
           ? {
               // Built by hand instead of screen() so the REQUEST keeps as many
               // lines as the RESPONSE: screen() trims the request at the default
@@ -1331,12 +1383,12 @@ function screen(url, method, request, response, opts) {
               method: 'POST',
               request: {
                 header: { Authorization: 'Bearer <token>', 'X-Branch-Id': orderBranch.id },
-                body: trim(previewBody, 0, 3, 5),
+                body: trim(previewExampleBody, 0, 3, 5),
               },
               // maxDepth 5 so items[] survives the cut: at the default depth the
               // lines collapse to ["..."] and the per-line discount — the whole
               // reason this endpoint exists — would not be documented at all.
-              response: trim(notaPreview.json, 0, 3, 5),
+              response: trim(previewExample.json, 0, 3, 5),
               notes: [
                 'READ-ONLY: this route prices a cart and writes NOTHING — no order, no daily_seq consumption (calling it on every keystroke does not punch holes in the nota numbering), no customer row for becomeMember, no payment. POST /api/orders remains the only route that creates a nota',
                 'the body is the SAME payload POST /api/orders accepts: same validation, same service and price rules, same error codes. Send what you would send to create, minus the parts the cashier has not typed yet',
@@ -1346,7 +1398,7 @@ function screen(url, method, request, response, opts) {
                 'money guards fire only when money is sent: with payments present an overpay is refused HERE with exactly the message the create gives; with payments omitted the cart still prices a settle:true line that has no money behind it yet, while the create keeps refusing that',
                 'customer.becomesMember is the EFFECTIVE state: with becomeMember:true on a non-member row the cart already prices the LOAD reward, while customers.is_member stays 0 until the create commits. Quote from this response, never from an is_member you read earlier',
                 'loadPromo is null when the policy is inactive, or the customer is neither a member nor becoming one. When present it is { isActive, paidLoadsBefore, rewardAmount, totalLoads, rewardsUsed, rewardsAvailable, applied, discountLabel, loadsInCart } — applied is the rupiah already taken off THIS cart and discountLabel is the exact string the printed nota must show (POTONGAN LOAD KE-<n>)',
-                'items[] mirrors the create response line for line: unitType, qty, unitPrice, grossAmount, discountAmount, discountLabel, netAmount, sortOrder, settle. Render the cut from discountLabel and discountAmount — the reward is derived from the member ledger and cannot be predicted on the device',
+                'items[] mirrors the create response line for line: subtotal, unitType, qty, unitPrice, grossAmount, discountAmount, discountLabel, netAmount, sortOrder, settle. subtotal and grossAmount are the line price BEFORE the discount (same meaning as the nota-level subtotal); netAmount is what the customer pays for the line (subtotal - discountAmount). NEVER subtract discountAmount from netAmount, and never subtract the nota-level discount from a line that is already net — that counts the same promo twice. Render the cut from discountLabel and discountAmount — the reward is derived from the member ledger and cannot be predicted on the device',
                 'warnings[] is advisory text for the cashier (the cart spends the member last available reward; the member has a reward but no LOAD line in the cart). It is not an error: show it, do not block the sale on it',
               ].join('; '),
             }
@@ -1392,11 +1444,11 @@ function screen(url, method, request, response, opts) {
           'code is accepted on this payload as null (or omitted) and nothing else — the Android app builds the customer form and the nota form from one object, so it sends code:null on both routes; here it means "no code from me" and is ignored, while a REAL code is a 400 because the member row is minted inside the nota transaction',
           'instant-DONE: a nota whose lines have no FULL_SERVICE and no EXPRESS service is born status DONE with finishedAt (self-service wash — skips the production queue); mixed nota follows RECEIVED->PROCESSING->DONE->PICKED_UP as usual',
           'statusBayar: LUNAS | BAYAR_BELAKANG; statusProduksi chain: RECEIVED->PROCESSING->DONE->PICKED_UP',
-          'each returned item carries grossAmount (pre-discount price), discountAmount (catalogue promo + LOAD reward on that line), discountLabel (POTONGAN LOAD KE-<n>, null unless a member LOAD reward landed on it), netAmount (what that line still has to be paid: grossAmount - discountAmount, the settlement basis) and settled/settledAt (false/null until the line is paid in full)',
+          'each returned item carries subtotal (line price BEFORE the discount, identical to grossAmount and to the nota-level meaning), discountAmount (catalogue promo + LOAD reward on that line), discountLabel (POTONGAN LOAD KE-<n>, null unless a member LOAD reward landed on it), netAmount (what the customer pays for that line: subtotal - discountAmount, the settlement basis) and settled/settledAt (false/null until the line is paid in full)',
           'THE RESPONSE IS THE PRINTABLE NOTA: it carries everything the paper needs in one payload — branch {code,name,address,phone} for the header, shiftName, customerCode, items[] with unitType and sortOrder, payments[], and the CASH tendered/change figures. The till does NOT need a follow-up GET /:id/receipt to print; that route returns the same OrderView wrapped with a balance block and printedAt, for reprints from history',
           'items[].unitType is the catalogue unit (KG / LOAD / COIN / JERIGEN / PIECE) joined from the service row, because qty alone cannot tell "2.5 kg" from "2.5 loads"; it is null when the service row is gone, so print the bare number instead of failing',
           'items[] are returned in sortOrder, which is the position of the line in the items array you sent — a reprint lists the lines the way the cashier entered them, not in id order',
-          'item.subtotal is the NET for that line, so sum(items.subtotal) = orders.total whenever no manual nota-level discount was sent',
+          'item.subtotal is the line price BEFORE the discount — the same meaning as orders.subtotal — so sum(items.subtotal) = orders.subtotal, and sum(items.netAmount) = orders.total whenever no manual nota-level discount was sent. NEVER subtract discountAmount (or orders.discount) from netAmount: that counts the same promo twice, which is exactly how a 30.000 line with a 10.000 LOAD reward got printed as 10.000 while the server charged 20.000',
           'settle:true on an item means "this line is paid in full by the payments of THIS request" — the sum of the flagged lines netAmount must equal the sum of payments EXACTLY (one rupiah off = 400 naming both figures, no nota created); a flagged line is stamped settled at creation and one payment_allocations row per settled line records which payment bought it',
           'a line whose netAmount is 0.00 (fully discounted, e.g. a LOAD reward that covers the whole line) is settled with NO allocation row — the table only accepts a positive amount, so there is no money to attribute',
           'settle:true is refused on a useFree nota (400 — a free nota is settled by construction) and on a nota with no payments (400 — nothing pays for the line)',

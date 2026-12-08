@@ -237,14 +237,19 @@ function expectPreviewConsistent(cart: PreviewBody): void {
   const cents = (value: string) => Math.round(Number(value) * 100);
   expect(cents(cart.subtotal) - cents(cart.discount)).toBe(cents(cart.total));
 
-  const lineSum = cart.items.reduce((sum, line) => sum + cents(line.subtotal), 0);
-  expect(lineSum).toBe(cents(cart.total));
+  // `subtotal` is the gross on a cart line exactly as it is on a nota line, so
+  // the gross adds up to the cart's subtotal...
+  const grossSum = cart.items.reduce((sum, line) => sum + cents(line.subtotal), 0);
+  expect(grossSum).toBe(cents(cart.subtotal));
+
+  // ...and the net adds up to what the customer owes. A till that mixes the two
+  // (net line minus the line's own discount) cuts the promo twice.
+  const netSum = cart.items.reduce((sum, line) => sum + cents(line.netAmount), 0);
+  expect(netSum).toBe(cents(cart.total));
 
   for (const line of cart.items) {
-    expect(cents(line.grossAmount) - cents(line.discountAmount)).toBe(cents(line.subtotal));
-    // `netAmount` is the settlement basis, and the line is settled in full or
-    // not at all, so it can never differ from what the customer pays for it.
-    expect(cents(line.netAmount)).toBe(cents(line.subtotal));
+    expect(cents(line.subtotal)).toBe(cents(line.grossAmount));
+    expect(cents(line.subtotal) - cents(line.discountAmount)).toBe(cents(line.netAmount));
   }
 }
 

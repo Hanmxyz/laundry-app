@@ -835,6 +835,19 @@ describe('docs/apicontractMobile.json', () => {
     expect(line).toHaveProperty('sortOrder');
     expect(line).toHaveProperty('settle');
 
+    // The line has to read like a receipt line, or the till prints the discount
+    // twice: `subtotal` is the price BEFORE the cut (same meaning as the cart's
+    // own `subtotal`), `netAmount` is what the customer pays for it.
+    const cents = (value: unknown) => Math.round(Number(value) * 100);
+    expect(cents(line.subtotal)).toBe(cents(line.grossAmount));
+    expect(cents(line.subtotal) - cents(line.discountAmount)).toBe(cents(line.netAmount));
+    expect(data.items.reduce((sum: number, l: any) => sum + cents(l.subtotal), 0)).toBe(
+      cents(data.subtotal)
+    );
+    expect(data.items.reduce((sum: number, l: any) => sum + cents(l.netAmount), 0)).toBe(
+      cents(data.total)
+    );
+
     // Effective membership + the promo block are what make the quote honest for
     // a becomeMember tick; warnings carry the cashier-facing caveats.
     expect(data.customer).toHaveProperty('becomesMember');
@@ -945,7 +958,7 @@ describe('docs/apicontractMobile.json', () => {
 
   it('exposes the per-line money split on a nota, so the client can print a discount', () => {
     // Phase 2 moved the discount basis to GROSS and started writing the split on
-    // every line. A client that only knows `subtotal` cannot render
+    // every line. A client that only knows `netAmount` cannot render
     // "7.000 -> 0" on the receipt, and cannot show WHICH load was the free one,
     // so the three fields are part of the contract now.
     const item = contract.notaDetail.response.data.items[0];
@@ -954,13 +967,16 @@ describe('docs/apicontractMobile.json', () => {
       expect(item, key).toHaveProperty(key);
     }
 
-    // `grossAmount` is the pre-discount price of the line and `subtotal` is what
-    // the customer actually pays for it — the difference is the discount, which
-    // keeps `sum(subtotal) = orders.total` true on a nota with no manual
-    // nota-level discount.
+    // A line is a receipt line: `subtotal` is the price BEFORE the discount, the
+    // same meaning the nota-level `subtotal` carries, and `netAmount` is what the
+    // customer pays. A till that subtracted `discountAmount` from a `subtotal`
+    // that was already net used to cut the promo twice.
+    expect(Math.round(Number(item.subtotal) * 100)).toBe(
+      Math.round(Number(item.grossAmount) * 100)
+    );
     expect(
-      Math.round(Number(item.grossAmount) * 100) - Math.round(Number(item.discountAmount) * 100)
-    ).toBe(Math.round(Number(item.subtotal) * 100));
+      Math.round(Number(item.subtotal) * 100) - Math.round(Number(item.discountAmount) * 100)
+    ).toBe(Math.round(Number(item.netAmount) * 100));
 
     // `discountLabel` is null unless a LOAD reward landed on that exact line; the
     // captured example runs with the shipped policy (`is_active = 0`), so null is
@@ -980,8 +996,10 @@ describe('docs/apicontractMobile.json', () => {
     }
 
     // `netAmount` is the amount a payment must name to settle this line, so it
-    // equals what the customer pays for it.
-    expect(Math.round(Number(item.netAmount) * 100)).toBe(Math.round(Number(item.subtotal) * 100));
+    // equals what the customer pays for it — `subtotal` minus the discount.
+    expect(
+      Math.round(Number(item.subtotal) * 100) - Math.round(Number(item.discountAmount) * 100)
+    ).toBe(Math.round(Number(item.netAmount) * 100));
 
     // Strictly boolean: a client that truth-tests `settled` must not be fooled by
     // a string "false" or a null.

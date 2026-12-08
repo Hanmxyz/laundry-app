@@ -217,11 +217,22 @@ function userIdsOf(row: OrderWithRelations): Array<number | null> {
 /**
  * One order line on the wire.
  *
- * `subtotal` is the NET the customer pays for the line (gross minus every
- * discount bound to it) and `grossAmount` is the price BEFORE any discount, so
- * a receipt can print "7.000 -> 0" for a free load instead of a bare zero.
- * `discountAmount` is what came off this line (catalogue promo + LOAD reward)
- * and `discountLabel` names the reward when one landed here — null otherwise.
+ * The three money fields follow the order a receipt prints them:
+ *
+ *   `subtotal` / `grossAmount` -> `discountAmount` -> `netAmount`
+ *
+ * `subtotal` is the price BEFORE any discount. Note the DELIBERATE mismatch with
+ * the column it is built from: `order_items.subtotal` stores the NET (that is
+ * what the report queries sum as "line money"), while the wire sends the GROSS
+ * under the same name the nota-level `orders.subtotal` uses. The old shape sent
+ * the net here and the gross at the nota level, and a till that printed
+ * `subtotal` next to `discountAmount` and subtracted them cut the promo twice —
+ * the server charged 20.000, the paper said 10.000. A client must be able to
+ * read the same field name at both levels and get the same kind of number.
+ *
+ * `netAmount` is what the customer pays for the line, and summing it over the
+ * lines gives `orders.total` (a manual nota-level discount is not allocated to
+ * any line, so it is the one case where the sum exceeds `total`).
  */
 function toItemView(row: OrderItemWithService): OrderItemView {
   return {
@@ -231,7 +242,7 @@ function toItemView(row: OrderItemWithService): OrderItemView {
     unitType: row.service?.unitType ?? null,
     qty: String(row.qty),
     unitPrice: String(row.unitPrice),
-    subtotal: String(row.subtotal),
+    subtotal: String(row.grossAmount),
     grossAmount: String(row.grossAmount),
     discountAmount: String(row.discountAmount),
     discountLabel: row.discountLabel,
@@ -1066,15 +1077,17 @@ export class PrismaOrderRepository implements OrderRepository {
               select: { id: true, code: true },
             });
 
-      // Same field names as a nota line, so one renderer draws both. `subtotal`
-      // is the NET, as on `order_items.subtotal`.
+      // Same field names as a nota line, so one renderer draws both — including
+      // the meaning of `subtotal`, which is the GROSS here exactly as it is on
+      // the nota and at the nota level. Sending the net under that name is what
+      // let a till subtract the promo a second time.
       const items: NotaPreviewLine[] = nota.lines.map((line, index) => ({
         serviceId: line.serviceId,
         name: line.name,
         unitType: line.unitType,
         qty: line.qty,
         unitPrice: line.unitPrice,
-        subtotal: line.subtotal,
+        subtotal: line.grossSubtotal,
         grossAmount: line.grossSubtotal,
         discountAmount: line.discountAmount,
         discountLabel: line.discountLabel,

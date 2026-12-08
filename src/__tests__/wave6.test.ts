@@ -603,24 +603,28 @@ describe('order create under override + promos', () => {
     const items = res.body.data.items as {
       serviceId: number;
       unitPrice: string;
+      /** GROSS, same meaning as the nota-level subtotal. */
       subtotal: string;
       grossAmount: string;
       discountAmount: string;
+      netAmount: string;
     }[];
 
-    // svcKg: override 8000, PERSENTASE 10% -> gross 8000, discount 800.
+    // svcKg: override 8000, PERSENTASE 10% -> gross 8000, discount 800, net 7200.
     const kg = items.find((i) => i.serviceId === fx.svcKg);
     expect(Number(kg?.unitPrice)).toBe(8000);
     expect(Number(kg?.grossAmount)).toBe(8000);
     expect(Number(kg?.discountAmount)).toBe(800);
-    expect(Number(kg?.subtotal)).toBe(7200);
+    expect(Number(kg?.subtotal)).toBe(8000);
+    expect(Number(kg?.netAmount)).toBe(7200);
 
     // svcItem: override 6000 x 2, JUMLAH 1000 -> gross 12000, discount 1000.
     const item = items.find((i) => i.serviceId === fx.svcItem);
     expect(Number(item?.unitPrice)).toBe(6000);
     expect(Number(item?.grossAmount)).toBe(12000);
     expect(Number(item?.discountAmount)).toBe(1000);
-    expect(Number(item?.subtotal)).toBe(11000);
+    expect(Number(item?.subtotal)).toBe(12000);
+    expect(Number(item?.netAmount)).toBe(11000);
 
     // svcPlain: no override, the stale-window promo must NOT fire.
     const plain = items.find((i) => i.serviceId === fx.svcPlain);
@@ -628,16 +632,21 @@ describe('order create under override + promos', () => {
     expect(Number(plain?.grossAmount)).toBe(7000);
     expect(Number(plain?.discountAmount)).toBe(0);
     expect(Number(plain?.subtotal)).toBe(7000);
+    expect(Number(plain?.netAmount)).toBe(7000);
 
     // Order-level totals: subtotal is the GROSS sum, discount is what came off
-    // once. The line subtotals are already net, so summing them here (the old
-    // basis) took the promo off twice and wrote 25200 / 1800 / 23400.
+    // once, total is the difference. Both levels use `subtotal` for the gross,
+    // so the lines add up to the nota subtotal — subtracting the discount from a
+    // line that is already net is the double cut that wrote 25200 / 1800 / 23400.
     expect(Number(res.body.data.subtotal)).toBe(27000);
     expect(Number(res.body.data.discount)).toBe(1800);
     expect(Number(res.body.data.total)).toBe(25200);
+    expect(items.reduce((sum, line) => sum + Number(line.subtotal), 0)).toBe(27000);
 
-    // The invariant the per-item settlement screen relies on.
-    expect(items.reduce((sum, line) => sum + Number(line.subtotal), 0)).toBe(
+    // The invariant the per-item settlement screen relies on: the NET of the
+    // lines is what the customer owes. `subtotal` on a line is the gross, so it
+    // is `netAmount` that adds up to the nota total.
+    expect(items.reduce((sum, line) => sum + Number(line.netAmount), 0)).toBe(
       Number(res.body.data.total)
     );
   }, 30_000);

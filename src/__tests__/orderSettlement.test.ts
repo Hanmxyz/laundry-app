@@ -220,11 +220,15 @@ async function allocationsOf(orderId: number) {
   });
 }
 
-/** `subtotal - discount` must equal `total`, and the lines must add up to it. */
+/**
+ * `subtotal - discount` must equal `total`. `subtotal` is the GROSS on a line
+ * exactly as it is on the nota; `netAmount` is the money a payment must name, so
+ * that is the column that has to add up to `total`.
+ */
 function expectMoneyConsistent(nota: NotaBody): void {
   expect(cents(nota.subtotal) - cents(nota.discount)).toBe(cents(nota.total));
-  const lineSum = nota.items.reduce((sum, line) => sum + cents(line.subtotal), 0);
-  expect(lineSum).toBe(cents(nota.total));
+  const netSum = nota.items.reduce((sum, line) => sum + cents(line.netAmount), 0);
+  expect(netSum).toBe(cents(nota.total));
 }
 
 beforeAll(async () => {
