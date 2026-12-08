@@ -409,6 +409,25 @@ export class PrismaOrderRepository implements OrderRepository {
     const customerId = Number(filters.customerId);
     if (Number.isInteger(customerId) && customerId > 0) where.customerId = customerId;
 
+    // ── money state, NOT the wash state ──────────────────────────────────────
+    // `bbAmount` is the persisted piutang (what is still owed) and is the same
+    // column the dashboard sums as `receivable` and /api/receivables filters on.
+    // Deliberately NOT derived from `order_items.settled_at`: notas written
+    // before per-item settlement existed have their lines open while bb_amount
+    // is 0 (fully paid), so an item-based filter would resurrect 43 already-paid
+    // notas as "pending".
+    //
+    // A CANCELLED nota lands in neither bucket — the wash was voided, so there is
+    // nothing to collect and nothing was paid. `?status=CANCELLED` still lists
+    // them, which is why this clause is skipped when the caller asked for
+    // CANCELLED explicitly.
+    const payment = String(filters.payment ?? '').toLowerCase();
+    const statusAskedFor = String(filters.status ?? '').toUpperCase();
+    if (payment === 'pending' || payment === 'paid') {
+      where.bbAmount = payment === 'pending' ? { gt: 0 } : { lte: 0 };
+      if (statusAskedFor !== 'CANCELLED') where.status = { not: 'CANCELLED' };
+    }
+
     const from = filters.from;
     const to = filters.to;
     if (typeof from === 'string' || typeof to === 'string') {

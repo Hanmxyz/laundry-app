@@ -13,6 +13,25 @@
 
 export type OrderStatus = 'RECEIVED' | 'PROCESSING' | 'DONE' | 'PICKED_UP' | 'CANCELLED';
 
+/**
+ * The `?payment=` filter on GET /api/orders — a nota's MONEY state, which is not
+ * the same axis as `status`.
+ *
+ * `status` is where the laundry is (RECEIVED → PROCESSING → DONE → PICKED_UP);
+ * `payment` is whether the money is in. A nota can be PICKED_UP and still owed
+ * (a piutang), so the two filters are independent and may be combined.
+ *
+ *   all      every nota (default) — no filter at all
+ *   pending  bbAmount > 0: money still owed. What the "Pending" tab lists.
+ *   paid     bbAmount <= 0: nothing owed.
+ *
+ * A CANCELLED nota is in NEITHER bucket: the wash was voided, so it is not a
+ * debt to collect and it was not paid either. Read those with ?status=CANCELLED.
+ */
+export const ORDER_PAYMENT_FILTERS = ['all', 'pending', 'paid'] as const;
+
+export type OrderPaymentFilter = (typeof ORDER_PAYMENT_FILTERS)[number];
+
 export type PaymentMethod = 'CASH' | 'QRIS';
 
 /** One line on a nota — always a service (Wave 5: an ITEM-category service IS the accessory sale). */

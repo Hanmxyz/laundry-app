@@ -722,9 +722,9 @@
         "success": true,
         "data": [
           {
-            "id": 1,
-            "code": "KG",
-            "name": "Kilogram",
+            "id": 278,
+            "code": "COIN",
+            "name": "Coin",
             "status": "ACTIVE",
             "createdAt": "2026-01-01T00:00:00.000Z",
             "updatedAt": "2026-01-01T00:00:00.000Z"
@@ -733,7 +733,7 @@
         "meta": {
           "page": 1,
           "limit": 10,
-          "total": 3,
+          "total": 8,
           "totalPages": 1
         }
       }
@@ -1702,7 +1702,78 @@
           "total": 55,
           "totalPages": 55
         }
-      }
+      },
+      "notes": "query: page, limit, search (matches code OR customerName), status, payment, customerId, from, to (YYYY-MM-DD, inclusive of BOTH ends); status is where the WASH is (RECEIVED, PROCESSING, DONE, PICKED_UP, CANCELLED) and payment is whether the MONEY is in (all, pending, paid) — two independent axes, so a nota can be PICKED_UP and still owed. Combine them freely; see notaListPending for the piutang tab; payment=pending is bbAmount > 0 and payment=paid is bbAmount <= 0, read from orders.bb_amount — the same column the dashboard sums as `receivable` and /api/receivables lists. A CANCELLED nota is in NEITHER bucket (the wash was voided: nothing to collect, nothing paid); it is only reachable with ?status=CANCELLED, and that explicit status keeps the payment filter from hiding it; an unknown ?payment= value is a 400, not a silent no-op: a typo must not look like a working tab that never narrows anything"
+    },
+    "notaListPending": {
+      "url": "http://localhost:3100/api/orders?payment=pending&page=1&limit=20",
+      "method": "GET",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 2
+        }
+      },
+      "response": {
+        "success": true,
+        "data": [
+          {
+            "id": 13622,
+            "branchId": 2,
+            "branch": {
+              "id": 2,
+              "code": "BR-ISTIQOMAH",
+              "name": "Istiqomah",
+              "address": "Istiqomah branch",
+              "phone": null
+            },
+            "code": "IST-20261208-029",
+            "businessDate": "2026-12-08",
+            "shiftId": 426,
+            "shiftName": "MALAM",
+            "customerId": 4473,
+            "customerName": "Cuki",
+            "customerCode": "CUST-009",
+            "customerPhone": "081123345567",
+            "status": "RECEIVED",
+            "isFree": false,
+            "receivedAt": "2026-01-01T00:00:00.000Z",
+            "promisedAt": null,
+            "finishedAt": null,
+            "pickedUpAt": null,
+            "subtotal": "75000",
+            "discount": "0",
+            "total": "75000",
+            "paidAmount": "0",
+            "bbAmount": "75000",
+            "tenderedAmount": null,
+            "changeAmount": null,
+            "notes": null,
+            "createdById": 7468,
+            "cashierName": "farhan",
+            "items": [
+              "..."
+            ],
+            "payments": [],
+            "settlement": {
+              "settledAmount": "0.00",
+              "openAmount": "75000.00",
+              "openItemIds": [
+                14689
+              ],
+              "settledLines": 0,
+              "openLines": 2
+            }
+          }
+        ],
+        "meta": {
+          "page": 1,
+          "limit": 5,
+          "total": 4,
+          "totalPages": 1
+        }
+      },
+      "notes": "every row here has bbAmount > 0 — the money still owed on that nota; the total is the count of pending notas, NOT a sum of money (the dashboard owns the rupiah total, see transaksi_dashboard); order.settlement.openAmount is NOT the filter basis: a nota written before per-item settlement existed has its lines open while bbAmount is 0, and the older nota keeps bb_amount as the authoritative piutang; collecting one is POST /api/orders/:id/payments { amount: settlement.openAmount, itemIds: settlement.openItemIds } — both figures come from the server"
     },
     "notaDetail": {
       "url": "http://localhost:3100/api/orders/:id",

@@ -118,6 +118,33 @@ describe('docs/apicontractMobile.json', () => {
     expect(Object.keys(voided.quantities as object).length).toBeGreaterThan(0);
   });
 
+  it('documents the pending (piutang) list as a real, non-empty example', () => {
+    // The "Pending" tab is a filter on the SAME list, so the contract has to show
+    // a body where the filter actually bites: an example of `[]` would document
+    // `?payment=pending` as returning nothing.
+    const pending = contract.notaListPending as
+      | { url: string; notes: string; response: { data: Record<string, unknown>[]; meta: { total: number } } }
+      | undefined;
+    expect(pending, 'notaListPending missing from the contract').toBeTruthy();
+    expect(pending!.url).toContain('payment=pending');
+    expect(pending!.notes).toContain('bbAmount');
+
+    const rows = pending!.response.data;
+    expect(rows.length).toBeGreaterThan(0);
+    // Every row must genuinely owe money — the whole meaning of the filter.
+    for (const row of rows) {
+      expect(Number(row.bbAmount)).toBeGreaterThan(0);
+    }
+    expect(pending!.response.meta.total).toBeGreaterThan(0);
+  });
+
+  it('documents payment as a filter independent of status', () => {
+    const list = contract.notaList as { notes?: string };
+    expect(list.notes ?? '').toContain('payment');
+    // The two axes are the point: a nota can be picked up AND still owed.
+    expect(list.notes ?? '').toContain('PICKED_UP');
+  });
+
   it('documents login by username, with email as the legacy fallback', () => {
     // The Android login screen sends ONE identifier. If the contract still shows
     // `email` as the primary field, a client will keep sending an address for

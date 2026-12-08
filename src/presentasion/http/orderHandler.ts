@@ -22,9 +22,10 @@ import type {
   CreatePaymentPayload,
   OrderStatusPayload,
 } from '../../domain/orders/validation';
+import { ORDER_PAYMENT_FILTERS } from '../../domain/orders/entity';
 import { toWriteScope, WriteScope } from '../../domain/shared/tenant';
 import { prisma } from '../../config/database';
-import { UnauthorizedError, ForbiddenError } from '../../config/errors';
+import { UnauthorizedError, ForbiddenError, ValidationError } from '../../config/errors';
 import { getPaginationMeta, parsePagination, PaginationQuery } from '../../utils/pagination';
 import { parseIdParam } from '../../utils/params';
 import { createdResponse, paginatedResponse, successResponse } from '../../utils/response';
@@ -76,19 +77,37 @@ async function assertCanUseFree(req: Request): Promise<void> {
   }
 }
 
-/** GET /api/orders — scoped list. `?status=`, `?customerId=`, `?from=`, `?to=`, `?search=`. */
+/**
+ * GET /api/orders — scoped list. `?status=`, `?payment=`, `?customerId=`,
+ * `?from=`, `?to=`, `?search=`.
+ *
+ * `payment` is the MONEY filter (`all` | `pending` | `paid`), independent of
+ * `status`: a nota can be PICKED_UP and still owed. An unknown value is a 400
+ * rather than a silent no-op — `?payment=pendingg` quietly listing every nota
+ * would look like a working tab that never narrows anything.
+ */
 export const listOrders = async (
   req: Request,
   res: Response,
   next: NextFunction
 ): Promise<void> => {
   try {
+    const rawPayment = req.query.payment;
+    if (rawPayment !== undefined) {
+      const value = String(rawPayment).toLowerCase();
+      if (!(ORDER_PAYMENT_FILTERS as readonly string[]).includes(value)) {
+        throw new ValidationError(
+          `payment must be one of ${ORDER_PAYMENT_FILTERS.join(', ')}`
+        );
+      }
+    }
+
     const params = parsePagination(
       req.query as PaginationQuery,
       ['code', 'customerName'],
       'id',
       'desc',
-      ['status', 'customerId', 'from', 'to']
+      ['status', 'payment', 'customerId', 'from', 'to']
     );
 
     const { items, total } = await listOrdersUsecase.execute(params, req.baseWhere ?? {});

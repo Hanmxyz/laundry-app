@@ -455,6 +455,18 @@ function screen(url, method, request, response, opts) {
   const coinMovements = await api('GET', '/api/coin-movements', { token, branchId: branch.id });
   const orders = ordersPick;
 
+  // The "Pending" tab: the same list narrowed to notas that still owe money.
+  // Sampled so the example carries a real piutang (bbAmount > 0) instead of an
+  // empty array — an example of `[]` documents the filter as returning nothing.
+  const pendingScan = await api('GET', '/api/orders?payment=pending&limit=5', {
+    token,
+    branchId: orderBranch.id,
+  });
+  const pendingNotas = pendingScan.json?.data?.length ? pendingScan : null;
+  if (!pendingNotas) {
+    console.log('no pending nota in branch', orderBranch?.id, '— payment filter example falls back to the plain list');
+  }
+
   // A nota paid in TWO visits is the shape the till gets wrong: the lines paid
   // at drop-off carry no money due, and the pickup visit has to collect only the
   // rest. Sampled on purpose, because an example where every line is open (or
@@ -1706,7 +1718,28 @@ function screen(url, method, request, response, opts) {
         ].join('; '),
       },
 
-      notaList: screen('/api/orders?page=1&limit=20', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': orderBranch.id } }, orders.json),
+      notaList: {
+        ...screen('/api/orders?page=1&limit=20', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': orderBranch.id } }, orders.json),
+        notes: [
+          'query: page, limit, search (matches code OR customerName), status, payment, customerId, from, to (YYYY-MM-DD, inclusive of BOTH ends)',
+          'status is where the WASH is (RECEIVED, PROCESSING, DONE, PICKED_UP, CANCELLED) and payment is whether the MONEY is in (all, pending, paid) — two independent axes, so a nota can be PICKED_UP and still owed. Combine them freely; see notaListPending for the piutang tab',
+          'payment=pending is bbAmount > 0 and payment=paid is bbAmount <= 0, read from orders.bb_amount — the same column the dashboard sums as `receivable` and /api/receivables lists. A CANCELLED nota is in NEITHER bucket (the wash was voided: nothing to collect, nothing paid); it is only reachable with ?status=CANCELLED, and that explicit status keeps the payment filter from hiding it',
+          'an unknown ?payment= value is a 400, not a silent no-op: a typo must not look like a working tab that never narrows anything',
+        ].join('; '),
+      },
+
+      // The "Pending" tab, sampled from a branch that actually has a piutang so
+      // the body is non-empty and bbAmount shows a real remainder.
+      notaListPending: pendingNotas
+        ? {
+            ...screen('/api/orders?payment=pending&page=1&limit=20', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': orderBranch.id } }, pendingNotas.json),
+            notes: [
+              'every row here has bbAmount > 0 — the money still owed on that nota; the total is the count of pending notas, NOT a sum of money (the dashboard owns the rupiah total, see transaksi_dashboard)',
+              'order.settlement.openAmount is NOT the filter basis: a nota written before per-item settlement existed has its lines open while bbAmount is 0, and the older nota keeps bb_amount as the authoritative piutang',
+              'collecting one is POST /api/orders/:id/payments { amount: settlement.openAmount, itemIds: settlement.openItemIds } — both figures come from the server',
+            ].join('; '),
+          }
+        : undefined,
 
       // listLimit 3 so a two-visit nota shows BOTH lines — the settled one that
       // prints "LUNAS ..." and the open one the pickup visit collects. At the
