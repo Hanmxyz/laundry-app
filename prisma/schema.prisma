@@ -233,6 +233,11 @@ model Service {
   /// `branchId` is derived from the session on the write side, never the body.
   branchId    Int?            @map("branch_id")
   description String?         @map("description") @db.Text
+  /// Soft delete. NULL = a live row (ACTIVE or INACTIVE). Non-NULL = ARCHIVED:
+  /// the row is kept only so old nota lines, price history and stock movements
+  /// still resolve; it can never be sold again.
+  archivedAt  DateTime?       @map("archived_at")
+  archivedBy  Int?            @map("archived_by")
   createdAt   DateTime        @default(now()) @map("created_at")
   updatedAt   DateTime        @updatedAt @map("updated_at")
 
@@ -248,6 +253,7 @@ model Service {
   @@index([category])
   @@index([isActive])
   @@index([branchId])
+  @@index([archivedAt])
   @@map("services")
 }
 

@@ -1333,6 +1333,7 @@ export class PrismaOrderRepository implements OrderRepository {
         unitType: true,
         category: true,
         isActive: true,
+        archivedAt: true,
         tracksStock: true,
         coinOut: true,
         branchId: true,
@@ -1357,6 +1358,14 @@ export class PrismaOrderRepository implements OrderRepository {
       if (!service) {
         throw new ValidationError(
           `Service ${item.serviceId} does not exist. Refresh the price list.`
+        );
+      }
+      // Archived wins over INACTIVE in the message: an archived service is
+      // deleted, so "retired" would misdescribe it. The row is kept only so old
+      // nota still resolve — it can never be sold again.
+      if (service.archivedAt !== null) {
+        throw new ValidationError(
+          `Service "${service.name}" is archived (deleted) and can no longer be sold.`
         );
       }
       if (!service.isActive) {
@@ -1448,6 +1457,7 @@ export class PrismaOrderRepository implements OrderRepository {
         unitType: true,
         category: true,
         isActive: true,
+        archivedAt: true,
         tracksStock: true,
         coinOut: true,
         branchId: true,
@@ -1512,6 +1522,14 @@ export class PrismaOrderRepository implements OrderRepository {
       if (!service) {
         throw new ValidationError(
           `Service ${item.serviceId} does not exist. Refresh the price list.`
+        );
+      }
+      // Archived wins over INACTIVE in the message: an archived service is
+      // deleted, so "retired" would misdescribe it. The row is kept only so old
+      // nota still resolve — it can never be sold again.
+      if (service.archivedAt !== null) {
+        throw new ValidationError(
+          `Service "${service.name}" is archived (deleted) and can no longer be sold.`
         );
       }
       if (!service.isActive) {

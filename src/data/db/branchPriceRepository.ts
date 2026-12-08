@@ -167,6 +167,10 @@ export class PrismaBranchPriceRepository implements BranchPriceRepository {
         // as the master catalogue list (`servicesRepository`): global rows plus
         // this branch's own rows, never a sibling's.
         where: {
+          // An ARCHIVED service is deleted, not retired: it can never be priced
+          // or sold again, so `includeInactive` must not bring it back. The
+          // archive clause is therefore unconditional.
+          archivedAt: null,
           ...(options.includeInactive ? {} : { isActive: true }),
           OR: [{ branchId: null }, { branchId }],
         },

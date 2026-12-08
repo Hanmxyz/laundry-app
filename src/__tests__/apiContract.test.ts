@@ -908,6 +908,50 @@ describe('docs/apicontractMobile.json', () => {
     expect(create.notes).toContain('UNIQUE ACROSS THE WHOLE TABLE');
   });
 
+  it('documents archive as a DELETE that keeps the row and its nota history', () => {
+    const api = contract as Record<string, any>;
+
+    // The verb is the contract: the client has to reach for DELETE, and the doc
+    // has to say out loud that this is the delete path — otherwise a dev builds
+    // a second "archive" flag on top of the reversible PATCH /:id/status.
+    const archive = api.layanan_arsip as Record<string, any>;
+    expect(archive.method).toBe('DELETE');
+    expect(archive.url).toContain('/api/services/:id');
+
+    expect(archive.notes).toContain('ARCHIVE IS DELETE');
+    expect(archive.notes).toContain('WHAT IS NOT DELETED');
+    expect(archive.notes).toContain('TERMINAL');
+    // The three states, named, because a client that only sees two booleans
+    // cannot tell "retired" from "deleted".
+    expect(archive.notes).toContain('ACTIVE | INACTIVE | ARCHIVED');
+    // The usage block is the whole reason the operator can press the button:
+    // it proves what was kept instead of asking them to trust the server.
+    expect(archive.notes).toContain('notaLines');
+
+    // A real archived row, not a fixture with zero history.
+    const service = archive.response?.data?.service;
+    expect(service).toBeTruthy();
+    expect(service.status).toBe('ARCHIVED');
+    expect(service.archivedAt).not.toBeNull();
+    const usage = archive.response?.data?.usage;
+    expect(usage).toBeTruthy();
+    expect(typeof usage.notaLines).toBe('number');
+    expect(usage.notaLines).toBeGreaterThan(0);
+    expect(typeof usage.stockOnHand).toBe('number');
+
+    // The trash screen is the ONLY door to an archived row, and it says so.
+    const trash = api.layanan_arsip_list as Record<string, any>;
+    expect(trash.method).toBe('GET');
+    expect(trash.url).toContain('includeArchived=true');
+    expect(trash.notes).toContain('ONLY way to see archived rows');
+    expect(trash.response?.data?.[0]?.status).toBe('ARCHIVED');
+
+    // includeInactive must NOT be documented as a way to reach archived rows.
+    const widened = api.services_include_inactive as Record<string, any>;
+    expect(widened.notes).toContain('includeArchived=true');
+    expect(widened.notes).toContain('ACTIVE + INACTIVE');
+  });
+
   it('documents the LOAD promo policy and the counter it pays out from', () => {
     const api = contract as Record<string, any>;
 

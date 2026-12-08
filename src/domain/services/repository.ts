@@ -1,10 +1,12 @@
 import { PaginationParams } from '../../utils/pagination';
 import {
+  ArchiveServiceResult,
   CreateServiceInput,
   ServiceListOptions,
   ServiceListResult,
   ServiceRecord,
   ServiceStatus,
+  ServiceUsageCounts,
   UpdateServiceInput,
 } from './entity';
 
@@ -20,6 +22,10 @@ export interface ServiceRepository {
    * them explicitly (`?isActive=false` for ONLY retired rows, or
    * `includeInactive` for every status at once); that default belongs to the
    * data layer.
+   *
+   * ARCHIVED (soft-deleted) rows are excluded from every list unless the caller
+   * passes `includeArchived` — `includeInactive` must not surface them, because
+   * archived means deleted, not retired.
    *
    * `branchVisibility` (Phase 3C): when supplied (a BRANCH-scoped caller), the
    * list shows GLOBAL rows (branch_id null) + that branch's OWN rows only.
@@ -44,6 +50,16 @@ export interface ServiceRepository {
 
   /** Flip ACTIVE <-> INACTIVE (the `is_active` boolean). No physical delete. */
   setStatus(id: number, status: ServiceStatus): Promise<ServiceRecord>;
+
+  /**
+   * How many rows still reference the service, plus the stock still on a shelf.
+   * Read-only, and the only way the usecase can run the stock guard BEFORE the
+   * archive write.
+   */
+  usageOf(id: number): Promise<ServiceUsageCounts>;
+
+  /** Soft delete: set archived_at/archived_by. NEVER removes the row (six FKs point at it). */
+  archive(id: number, actorId: number | null): Promise<ArchiveServiceResult>;
 
   /** Unique-code probe; `exceptId` excludes the row being edited. */
   existsByCode(code: string, exceptId?: number): Promise<boolean>;

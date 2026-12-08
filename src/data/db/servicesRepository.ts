@@ -1,12 +1,17 @@
+import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database';
+import { NotFoundError } from '../../config/errors';
 import { ServiceRepository } from '../../domain/services/repository';
 import {
+  ArchiveServiceResult,
   CreateServiceInput,
   SERVICE_SORT_FIELDS,
   ServiceListOptions,
   ServiceListResult,
   ServiceRecord,
   ServiceStatus,
+  ServiceStatusValue,
+  ServiceUsageCounts,
   UpdateServiceInput,
 } from '../../domain/services/entity';
 import {
@@ -32,6 +37,8 @@ interface ServiceRow {
   durationMin: number;
   sortOrder: number;
   description: string | null;
+  archivedAt: Date | null;
+  archivedBy: number | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -57,9 +64,18 @@ function toRecord(row: ServiceRow): ServiceRecord {
     durationMin: row.durationMin,
     sortOrder: row.sortOrder,
     description: row.description,
+    archivedAt: row.archivedAt,
+    archivedBy: row.archivedBy,
+    status: deriveStatus(row.archivedAt, row.isActive),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
+}
+
+/** ARCHIVED wins over INACTIVE: a deleted row is never merely "retired". */
+function deriveStatus(archivedAt: Date | null, isActive: boolean): ServiceStatusValue {
+  if (archivedAt !== null) return 'ARCHIVED';
+  return isActive ? 'ACTIVE' : 'INACTIVE';
 }
 
 /** `?isActive=` arrives as a string from the query string — normalize it. */
@@ -80,10 +96,19 @@ export class PrismaServiceRepository implements ServiceRepository {
 
     // Active services only by default. `isActive` is whitelisted, so
     // `?isActive=false` merges on top of this base and narrows to retired rows.
-    // `includeInactive` drops the base clause entirely, which is the only way to
-    // get BOTH states in one page — an exact-match filter cannot express "any".
+    // `includeInactive` drops the is_active clause entirely, which is the only
+    // way to get BOTH states in one page — an exact-match filter cannot express
+    // "any".
+    //
+    // ARCHIVED rows are NOT "inactive": they are DELETED, so `includeInactive`
+    // must not surface them. Only `includeArchived` (an audit/trash screen)
+    // drops the `archivedAt: null` clause.
     const includeInactive = options?.includeInactive === true;
-    const where = buildWhereFilter(scoped, includeInactive ? {} : { isActive: true });
+    const includeArchived = options?.includeArchived === true;
+    const where = buildWhereFilter(
+      scoped,
+      includeArchived ? {} : includeInactive ? { archivedAt: null } : { isActive: true, archivedAt: null }
+    );
 
     // Phase 3C branch visibility: a BRANCH-scoped caller sees the GLOBAL
     // catalogue (branch_id null) + its OWN rows — never another branch's.
@@ -196,6 +221,80 @@ export class PrismaServiceRepository implements ServiceRepository {
       data: { isActive: status === 'ACTIVE' },
     });
     return toRecord(row as ServiceRow);
+  }
+
+  /**
+   * Count everything that points at the service. Six foreign keys reference
+   * `services` (all ON DELETE RESTRICT), so these counts are exactly what makes
+   * a physical delete impossible — and exactly what the operator is shown back
+   * after archiving, as proof nothing was destroyed.
+   *
+   * `stockOnHand` is the SUM of `branch_stocks.quantity` across every branch: a
+   * service that still holds goods on a shelf cannot be archived, because those
+   * units would become unmanageable the moment the row stops appearing anywhere.
+   */
+  async usageOf(id: number): Promise<ServiceUsageCounts> {
+    return this.countUsage(prisma, id);
+  }
+
+  /** Shared counter, so `usageOf` and `archive` can never disagree. */
+  private async countUsage(
+    db: Prisma.TransactionClient,
+    id: number
+  ): Promise<ServiceUsageCounts> {
+    const where = { serviceId: id };
+
+    const [notaLines, branchPrices, priceHistories, stockMovements, branchStocks, expenses, stockSum] =
+      await Promise.all([
+        db.orderItem.count({ where }),
+        db.branchServicePrice.count({ where }),
+        db.priceHistory.count({ where }),
+        db.stockMovement.count({ where }),
+        db.branchStock.count({ where }),
+        db.expenseItem.count({ where }),
+        db.branchStock.aggregate({ where, _sum: { quantity: true } }),
+      ]);
+
+    return {
+      notaLines,
+      branchPrices,
+      priceHistories,
+      stockMovements,
+      branchStocks,
+      expenses,
+      stockOnHand: stockSum._sum.quantity ?? 0,
+    };
+  }
+
+  /**
+   * SOFT DELETE. Sets `archived_at`/`archived_by` and returns the row plus its
+   * usage counts. The row is never removed: six foreign keys are ON DELETE
+   * RESTRICT, so a physical delete would fail with MySQL 1451 — and dropping
+   * those constraints would orphan every historical nota line instead.
+   *
+   * Read, count, update and re-read all happen in ONE transaction, so the counts
+   * reported back describe exactly the state the archive was written against.
+   */
+  async archive(id: number, actorId: number | null): Promise<ArchiveServiceResult> {
+    return prisma.$transaction(async (tx) => {
+      // Re-checked here (the usecase already did) so a direct repository caller
+      // gets a clear 404 instead of a Prisma P2025.
+      const existing = await tx.service.findUnique({ where: { id } });
+      if (!existing) throw new NotFoundError('Service');
+
+      const usage = await this.countUsage(tx, id);
+
+      const row = await tx.service.update({
+        where: { id },
+        // `isActive` is flipped too, and not for the record: any reader that
+        // predates this feature only knows `is_active`, and it must refuse the
+        // row as well. `archived_at` is what makes the state terminal; this is
+        // the belt to that braces.
+        data: { archivedAt: new Date(), archivedBy: actorId ?? null, isActive: false },
+      });
+
+      return { service: toRecord(row as ServiceRow), usage };
+    });
   }
 
   async existsByCode(code: string, exceptId?: number): Promise<boolean> {

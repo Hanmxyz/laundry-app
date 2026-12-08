@@ -810,6 +810,61 @@ function screen(url, method, request, response, opts) {
       }
     : custMemberRetire.json;
 
+  // ---- the archive door, REPLAYED ----
+  // `DELETE /api/services/:id` is a SOFT delete: it stamps `archived_at` and
+  // keeps the row, because six foreign keys point at `services` (order_items,
+  // branch_service_prices, price_histories, stock_movements, branch_stocks,
+  // expense_items) — every historical nota line has to keep resolving.
+  //
+  // The sample is a REAL catalogue service WITH nota history, not a throwaway
+  // fixture: a synthetic row with `usage.notaLines: 0` would document the shape
+  // while contradicting the very note that says history survives. Archiving a
+  // live dev service for the duration of one capture is safe because the
+  // cleanup block at the end of this script puts it back — the API exposes no
+  // restore route (archive is terminal for a client), but the column is only a
+  // timestamp and this generator talks to the database directly.
+  let svcArchive = { status: 0, json: { note: 'archive sample could not be archived' } };
+  let svcArchivedList = { status: 0, json: { data: [] } };
+  let svcArchiveId = null;
+  let svcArchiveCode = null;
+  try {
+    const archiveTarget =
+      (servicesAll.json?.data ?? []).find((row) => row.code === 'EXPRESS-CK') ??
+      (servicesAll.json?.data ?? []).find((row) => row.isActive === true) ??
+      null;
+    if (archiveTarget) {
+      svcArchiveId = archiveTarget.id;
+      svcArchiveCode = archiveTarget.code;
+      svcArchive = await api('DELETE', `/api/services/${archiveTarget.id}`, { token });
+      // Captured WHILE the row is archived, otherwise the trash screen would
+      // document an empty list and the client could not tell what an archived
+      // row even looks like.
+      svcArchivedList = await api('GET', '/api/services?includeArchived=true&limit=50', {
+        token,
+      });
+    } else {
+      console.warn('archive sample skipped: no active service to archive');
+    }
+  } catch (err) {
+    console.warn('archive sample skipped:', err.message);
+  }
+  console.log('archive replay:', svcArchive.status, 'serviceId', svcArchiveId, svcArchiveCode);
+
+  /**
+   * The archived-list sample is trimmed to the row this run archived, so the
+   * example never depends on which other rows happen to sit in the trash. The
+   * `archivedAt` instant is pinned by `stabilize` (every `*At` ISO instant is),
+   * so two runs produce byte-identical documents.
+   */
+  const svcArchivedPublished = {
+    ...svcArchivedList.json,
+    data: [
+      (svcArchivedList.json?.data ?? []).find((row) => row.id === svcArchiveId) ?? {
+        note: 'no archived row in this run',
+      },
+    ],
+  };
+
   // ---- the users directory + the `employeeId` door, REPLAYED ----
   // The contract has to document POST /api/users with employeeId, because that
   // is the door the Android "buat akun" screen uses. A hand-written example
@@ -1012,6 +1067,18 @@ function screen(url, method, request, response, opts) {
       if (doorEmployeeId) await db.employee.deleteMany({ where: { id: doorEmployeeId } });
       if (acctEmployeeId) await db.employee.deleteMany({ where: { id: acctEmployeeId } });
       if (empNoAccountId) await db.employee.deleteMany({ where: { id: empNoAccountId } });
+      // Put the archived sample service back FIRST: everything below is other
+      // cleanup, and a failure there must not leave a live catalogue row in the
+      // trash. Two columns were written by the archive route — `archived_at`
+      // (the state) and `is_active` (the belt to its braces) — so both are
+      // restored. `is_active` goes back to 1 because the sample is picked from
+      // the ACTIVE page; nothing else in this script touches this row.
+      if (svcArchiveId) {
+        await db.service.update({
+          where: { id: svcArchiveId },
+          data: { archivedAt: null, archivedBy: null, isActive: true },
+        });
+      }
       // The membership fixture is a CUSTOMER, and this is the one place a
       // customer row may be removed: it was minted by this run, it has no nota,
       // and leaving it behind would put a fake person in the branch's customer
@@ -1326,7 +1393,10 @@ function screen(url, method, request, response, opts) {
         notes: 'body { status: ACTIVE|INACTIVE }. The ONLY retirement path for a unit. Superadmin only.',
       },
 
-      services: screen('/api/services', 'GET', { header: { Authorization: 'Bearer <token>' } }, services.json),
+      services: {
+        ...screen('/api/services', 'GET', { header: { Authorization: 'Bearer <token>' } }, services.json),
+        notes: 'The catalogue, ACTIVE only — this is the kasir sell list, so an archived service is never in it. Every row carries a single `status` field: ACTIVE (sellable), INACTIVE (retired by the central office, can be switched back on with layanan_status) or ARCHIVED (deleted, see layanan_arsip). `status` is derived server-side from `isActive` + `archivedAt` so the client never has to combine two flags and guess which one wins; `isActive` is kept for older builds. An archived row can only be seen through layanan_arsip_list.',
+      },
 
       // Same endpoint, widened. The sample row is a RETIRED service on purpose:
       // a first row from an active-only page would show `isActive: true` and
@@ -1344,7 +1414,7 @@ function screen(url, method, request, response, opts) {
             ].filter(Boolean),
           },
         ),
-        notes: 'Default GET /api/services returns ACTIVE rows only — that is the kasir sell list. includeInactive=true (or 1) widens the SAME endpoint to every status so an owner screen can show the whole catalogue, including retired services that still hold an outlet price. isActive=false is not a substitute: it is an exact-match filter and returns ONLY retired rows. Any value other than true/1 is ignored, and an explicit isActive filter still wins over the widening flag.',
+        notes: 'Default GET /api/services returns ACTIVE rows only — that is the kasir sell list. includeInactive=true (or 1) widens the SAME endpoint to ACTIVE + INACTIVE so an owner screen can show the whole catalogue, including retired services that still hold an outlet price. It does NOT bring back archived (deleted) rows — those are only reachable through includeArchived=true (see layanan_arsip_list), because a deleted service must never appear on a screen that offers to edit it. isActive=false is not a substitute for either flag: it is an exact-match filter and returns ONLY retired rows. Any value other than true/1 is ignored, and an explicit isActive filter still wins over the widening flag.',
       },
 
       layanan_create: {
@@ -1373,7 +1443,7 @@ function screen(url, method, request, response, opts) {
           header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
           body: { name: 'Cuci Sepatu Lokal v2', price: 17000 },
         },
-        notes: 'A BRANCH caller may only update its OWN rows (branch_id = its branch); a global or another branch row is 403 "not owned by your branch". A base-price change is appended to price-histories. Deactivate: PATCH /api/services/:id/status {status: INACTIVE} — same ownership rule. That flag is GLOBAL: it retires the service for every branch, so a branch that merely does not sell it uses PATCH /api/services/prices/:serviceId/status instead (see hargaOutlet_availability).',
+        notes: 'A BRANCH caller may only update its OWN rows (branch_id = its branch); a global or another branch row is 403 "not owned by your branch". A base-price change is appended to price-histories. Deactivate: PATCH /api/services/:id/status {status: INACTIVE} — same ownership rule. That flag is GLOBAL: it retires the service for every branch, so a branch that merely does not sell it uses PATCH /api/services/prices/:serviceId/status instead (see hargaOutlet_availability). An ARCHIVED row answers 409 here: archive is a delete, and editing a deleted service would put a sellable price back on a row no picker can reach.',
       },
 
       layanan_status: {
@@ -1383,12 +1453,27 @@ function screen(url, method, request, response, opts) {
           header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
           body: { status: 'INACTIVE' },
         },
-        notes: 'body { status: ACTIVE|INACTIVE }. This is the CENTRAL retirement flag (services.is_active) and it applies CHAIN-WIDE — it is not the per-outlet switch, which is PATCH /api/services/prices/:serviceId/status (see hargaOutlet_availability). Retiring does not touch branch overrides: an outlet keeps its own price row for a service head office retired. No superadmin gate here, so a branch admin may retire a service it OWNS; a service owned by another branch is 403 "not owned by your branch". No DELETE exists — this is the retirement path, and a retired service drops out of every kasir sell list while old nota keep their line.',
+        notes: 'body { status: ACTIVE|INACTIVE }. This is the CENTRAL retirement flag (services.is_active) and it applies CHAIN-WIDE — it is not the per-outlet switch, which is PATCH /api/services/prices/:serviceId/status (see hargaOutlet_availability). Retiring does not touch branch overrides: an outlet keeps its own price row for a service head office retired. No superadmin gate here, so a branch admin may retire a service it OWNS; a service owned by another branch is 403 "not owned by your branch". RETIRING IS REVERSIBLE and that is what separates it from DELETE: this route flips the service back on, while layanan_arsip removes it for good. A retired service drops out of every kasir sell list while old nota keep their line. On an ARCHIVED row this answers 409 — a deleted service cannot be resurrected by flipping a flag.',
+      },
+
+      layanan_arsip: {
+        ...screen('/api/services/:id', 'DELETE', { header: { Authorization: 'Bearer <token>' } }, svcArchive.json),
+        notes: 'ARCHIVE IS DELETE. The verb is DELETE because, from the client side, the service is gone: it leaves every picker, it is absent from GET /api/services even with ?includeInactive=true, it is absent from the resolved price list, and any nota that tries to sell it is refused with 400 "archived (deleted)". WHAT IS NOT DELETED: the `services` row. Six foreign keys point at it (order_items, branch_service_prices, price_histories, stock_movements, branch_stocks, expense_items), all ON DELETE RESTRICT, so a physical delete would either fail with MySQL 1451 or orphan every historical nota line — and a nota is a legal document. `data.usage` reports exactly what was kept (notaLines, branchPrices, priceHistories, stockMovements, branchStocks, expenses, stockOnHand), so the confirmation dialog can say "17 nota keep this service" instead of guessing. THREE STATES, ONE FIELD: `status` is ACTIVE | INACTIVE | ARCHIVED. INACTIVE (layanan_status) is the reversible retirement; ARCHIVED is TERMINAL — there is no restore route, and PUT /:id or PATCH /:id/status on an archived row answers 409. Archiving twice is 409 "already archived". A service still holding stock (stockOnHand > 0) is refused with 409: write the stock off first, because an archived service with goods on the shelf would leave that stock unmanaged. Ownership matches every other write: a branch admin archives only rows it owns, a global or sibling row is 403 "not owned by your branch". Requires `services.canDelete`.',
+      },
+
+      layanan_arsip_list: {
+        ...screen(
+          '/api/services?includeArchived=true',
+          'GET',
+          { header: { Authorization: 'Bearer <token>' } },
+          svcArchivedPublished,
+        ),
+        notes: 'The trash screen: the ONLY way to see archived rows. `includeArchived=true` (or 1) widens GET /api/services to include them; `includeInactive` does NOT, on purpose — an archived service is not merely inactive, it is deleted, so a screen that asks for "everything non-sellable" still must not offer a deleted service for editing. Rows here carry `status: "ARCHIVED"` and a non-null `archivedAt`, and they are read-only: PUT and PATCH /:id/status both answer 409. Read this list for audit and reporting only; nothing in it can be put back on sale. Any value other than true/1 is ignored, so a typo cannot quietly widen the catalogue.',
       },
 
       hargaOutlet_resolved: {
         ...screen('/api/services/prices/resolved', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, resolved.json),
-        notes: 'The sell list for THIS branch: only rows that are active BOTH centrally and here, so a service the outlet switched off is absent exactly like a retired one. VISIBILITY IS ALSO BRANCH-SCOPED: a central catalogue row (branch_id null) appears in every branch, while a service a branch created for itself appears ONLY in that branch — never in a sibling outlet, and never even with ?includeInactive=true. `branchOwned` tells the two apart on the row itself (false = central catalogue, true = this outlet private line), so the client can label it without guessing from ids. `price` is the override when the branch holds one, else the catalogue `basePrice`. Every row still carries `isActive` (always true here), plus `globallyActive` and `disabledByBranch` so the client never has to infer which side made a row inactive. Need the hidden rows too (Harga Outlet, to review what it turned off)? Add `?includeInactive=true` — see hargaOutlet_resolved_inactive. Only an explicit `true` or `1` widens the list; any other value is ignored so a typo cannot put a disabled service back on a kasir screen.',
+        notes: 'The sell list for THIS branch: only rows that are active BOTH centrally and here, so a service the outlet switched off is absent exactly like a retired one. An ARCHIVED (deleted) service is absent from this list unconditionally — `includeInactive=true` does not bring it back, because a deleted service can never be priced or sold again. VISIBILITY IS ALSO BRANCH-SCOPED: a central catalogue row (branch_id null) appears in every branch, while a service a branch created for itself appears ONLY in that branch — never in a sibling outlet, and never even with ?includeInactive=true. `branchOwned` tells the two apart on the row itself (false = central catalogue, true = this outlet private line), so the client can label it without guessing from ids. `price` is the override when the branch holds one, else the catalogue `basePrice`. Every row still carries `isActive` (always true here), plus `globallyActive` and `disabledByBranch` so the client never has to infer which side made a row inactive. Need the hidden rows too (Harga Outlet, to review what it turned off)? Add `?includeInactive=true` — see hargaOutlet_resolved_inactive. Only an explicit `true` or `1` widens the list; any other value is ignored so a typo cannot put a disabled service back on a kasir screen.',
       },
 
       hargaOutlet_resolved_inactive: {

@@ -1,6 +1,7 @@
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '../../config/errors';
 import { PaginationParams } from '../../utils/pagination';
 import {
+  ArchiveServiceResult,
   CreateServiceInput,
   ServiceListOptions,
   ServiceListResult,
@@ -100,6 +101,14 @@ export class UpdateServiceUsecase {
       );
     }
 
+    // An ARCHIVED row is deleted. Editing it would rewrite history that old nota
+    // lines still resolve against, so the write is refused before it happens.
+    if (existing.archivedAt !== null) {
+      throw new ConflictError(
+        `Service "${existing.name}" is archived (deleted) and can no longer be edited.`
+      );
+    }
+
     const next: UpdateServiceInput = { ...input };
 
     if (next.code !== undefined) {
@@ -130,10 +139,12 @@ export class UpdateServiceUsecase {
 }
 
 /**
- * PATCH /api/services/:id/status — the ONLY retirement path.
+ * PATCH /api/services/:id/status — the REVERSIBLE retirement path.
  *
  * The request body speaks ACTIVE/INACTIVE like every other catalogue family;
- * the repository maps that onto the `is_active` boolean.
+ * the repository maps that onto the `is_active` boolean. A retired row can be
+ * brought back by flipping it the other way — unlike DELETE /:id, which is the
+ * terminal archive.
  */
 export class SetServiceStatusUsecase {
   constructor(private readonly repo: ServiceRepository) {}
@@ -150,6 +161,68 @@ export class SetServiceStatusUsecase {
       );
     }
 
+    // An ARCHIVED row must not be resurrected by flipping is_active: the archive
+    // is terminal, and `archived_at` stays non-NULL whatever is_active says.
+    if (existing.archivedAt !== null) {
+      throw new ConflictError(
+        `Service "${existing.name}" is archived (deleted); its status can no longer be changed.`
+      );
+    }
+
     return this.repo.setStatus(id, status);
+  }
+}
+
+/**
+ * DELETE /api/services/:id — SOFT DELETE (archive).
+ *
+ * No row is removed. Six foreign keys point at `services` (order_items,
+ * branch_service_prices, price_histories, stock_movements, branch_stocks,
+ * expense_items), all ON DELETE RESTRICT: a physical delete would fail with
+ * MySQL 1451, and dropping those constraints to force it would orphan every
+ * historical nota line. Setting `archived_at` instead makes the service vanish
+ * from every picker and every sell path while old nota keep their line, their
+ * name and their price.
+ *
+ * The archive is TERMINAL — there is no un-archive. That is why the stock guard
+ * runs first: archiving a service that still holds goods on a shelf would leave
+ * those units unmanaged, with no screen able to reach them.
+ */
+export class ArchiveServiceUsecase {
+  constructor(private readonly repo: ServiceRepository) {}
+
+  async execute(
+    id: number,
+    actorId: number | null,
+    scope: ServiceWriteScope = { kind: 'GLOBAL' }
+  ): Promise<ArchiveServiceResult> {
+    const existing = await this.repo.findById(id);
+    if (!existing) throw new NotFoundError('Service');
+
+    // Same Phase 3C ownership rule as every other write: a BRANCH-scoped caller
+    // may only archive its OWN rows, never a global or another branch's row.
+    if (scope.kind === 'BRANCH' && existing.branchId !== scope.branchId) {
+      throw new ForbiddenError(
+        'This service is not owned by your branch. Only the central office manages global or other branches\' services.'
+      );
+    }
+
+    if (existing.archivedAt !== null) {
+      throw new ConflictError(`Service "${existing.name}" is already archived.`);
+    }
+
+    // The guard MUST read the stock before the write, because archiving is
+    // terminal: once the row is archived, the units still sitting in
+    // branch_stocks would belong to a service no screen can show any more.
+    const usage = await this.repo.usageOf(id);
+    if (usage.stockOnHand > 0) {
+      throw new ConflictError(
+        `Service "${existing.name}" still holds ${usage.stockOnHand} unit(s) of stock. ` +
+          'Record a stock adjustment to zero it first — archiving a service with goods on ' +
+          'the shelf would leave that stock unmanaged.'
+      );
+    }
+
+    return this.repo.archive(id, actorId);
   }
 }

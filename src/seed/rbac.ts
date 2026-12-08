@@ -119,7 +119,11 @@ export const RBAC_MATRIX: readonly RoleGrantMatrix[] = [
       // service rows (branch_id = its branch). The router enforces the
       // ownership server-side — a GLOBAL row is still central-office-only,
       // so this grant alone never opens the shared catalogue.
-      services: { canCreate: true, canUpdate: true },
+      //
+      // `canDelete` here does NOT remove a row: DELETE /api/services/:id is the
+      // ARCHIVE (soft delete) route, which sets archived_at and keeps every
+      // nota line, price history and stock movement resolvable.
+      services: { canCreate: true, canUpdate: true, canDelete: true },
       // canDelete here does NOT delete a customer: the route is
       // DELETE /api/customers/:id/membership and all it removes is `is_member`.
       // The row, its code and every nota pointing at it survive, which is why

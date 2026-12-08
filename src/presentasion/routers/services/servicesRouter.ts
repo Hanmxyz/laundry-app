@@ -7,6 +7,7 @@ import {
   updateServiceSchema,
 } from '../../../domain/services/validation';
 import {
+  archiveService,
   createService,
   listServices,
   setServiceStatus,
@@ -50,12 +51,31 @@ router.put(
   updateService
 );
 
-/** The ONLY retirement path — there is no DELETE route in this family. */
+/**
+ * PATCH /:id/status — the REVERSIBLE retirement.
+ *
+ * This flips `is_active` and can be undone by flipping it back; the row stays in
+ * the catalogue, still resolvable by old nota. DELETE /:id (below) is the other,
+ * TERMINAL action: it archives the row so it can never be sold again.
+ */
 router.patch(
   '/:id/status',
   ...checkPermission('services', 'canUpdate'),
   validateBody(serviceStatusSchema),
   setServiceStatus
 );
+
+/**
+ * DELETE /api/services/:id — SOFT DELETE.
+ *
+ * No row is removed: six foreign keys point at `services` (order_items,
+ * branch_service_prices, price_histories, stock_movements, branch_stocks,
+ * expense_items), all ON DELETE RESTRICT, so a physical delete would either
+ * fail with MySQL 1451 or, if the constraints were dropped, orphan every
+ * historical nota line. Archiving sets archived_at instead: the service
+ * disappears from every picker and every sell path forever, while old nota
+ * keep their line, their name and their price.
+ */
+router.delete('/:id', ...checkPermission('services', 'canDelete'), archiveService);
 
 export default router;

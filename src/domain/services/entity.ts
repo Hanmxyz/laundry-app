@@ -32,6 +32,21 @@ export interface ServiceRecord {
   /** Row order in the POS picker (Android: urutan). */
   sortOrder: number;
   description: string | null;
+  /**
+   * Soft-delete timestamp. NULL = a live row (ACTIVE or INACTIVE).
+   * Non-NULL = ARCHIVED: the row is deleted from the operator's point of view
+   * but kept in the table so historical nota lines, price history and stock
+   * movements still resolve. An archived row can never be sold again.
+   */
+  archivedAt: Date | null;
+  /** The user who archived the row; NULL when the archiving account was deleted. */
+  archivedBy: number | null;
+  /**
+   * The single status an Android client can switch on, derived from the two
+   * underlying columns: `archived_at` wins over `is_active`. Exposing this
+   * stops every client from re-deriving the three states from two booleans.
+   */
+  status: ServiceStatusValue;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -62,6 +77,13 @@ export const SERVICE_FILTER_FIELDS = [
  */
 export interface ServiceListOptions {
   includeInactive?: boolean;
+  /**
+   * Archived (soft-deleted) rows are excluded from EVERY list by default, even
+   * when `includeInactive` is set, because archived means deleted — not merely
+   * retired. This flag is the only way to see them, and it exists for an
+   * audit/trash screen, never for a sell list.
+   */
+  includeArchived?: boolean;
 }
 
 /** Sort keys accepted on GET /api/services; anything else falls back to `id`. */
@@ -90,6 +112,41 @@ export interface ServiceListResult {
 
 /** Statuses reachable through PATCH /api/services/:id/status (mapped to isActive). */
 export type ServiceStatus = 'ACTIVE' | 'INACTIVE';
+
+/**
+ * The three states a catalogue row can be in, as one value a client can switch
+ * on: ACTIVE (sellable), INACTIVE (retired but reversible through
+ * PATCH /:id/status) and ARCHIVED (soft-deleted, terminal).
+ */
+export type ServiceStatusValue = 'ACTIVE' | 'INACTIVE' | 'ARCHIVED';
+
+/**
+ * How many rows still point at a service — the reason a physical delete is
+ * impossible (six foreign keys are ON DELETE RESTRICT) and the proof, reported
+ * back to the operator, that archiving destroyed nothing.
+ */
+export interface ServiceUsageCounts {
+  /** Lines on past nota that name this service. */
+  notaLines: number;
+  /** Per-branch price overrides pointing at it. */
+  branchPrices: number;
+  /** Price history entries pointing at it. */
+  priceHistories: number;
+  /** Stock ledger movements pointing at it. */
+  stockMovements: number;
+  /** Per-branch stock rows pointing at it. */
+  branchStocks: number;
+  /** Expense lines pointing at it. */
+  expenses: number;
+  /** Sum of branch_stocks.quantity for this service — goods still on a shelf. */
+  stockOnHand: number;
+}
+
+/** The result of archiving: the archived row plus what still references it. */
+export interface ArchiveServiceResult {
+  service: ServiceRecord;
+  usage: ServiceUsageCounts;
+}
 
 export interface CreateServiceInput {
   code: string;

@@ -9,6 +9,7 @@
  */
 import { Request, Response, NextFunction } from 'express';
 import {
+  ArchiveServiceUsecase,
   CreateServiceUsecase,
   ListServicesUsecase,
   ServiceWriteScope,
@@ -31,6 +32,7 @@ const listServicesUsecase = new ListServicesUsecase(servicesRepository);
 const createServiceUsecase = new CreateServiceUsecase(servicesRepository);
 const updateServiceUsecase = new UpdateServiceUsecase(servicesRepository);
 const setServiceStatusUsecase = new SetServiceStatusUsecase(servicesRepository);
+const archiveServiceUsecase = new ArchiveServiceUsecase(servicesRepository);
 
 /**
  * Who is writing. An ALL-scoped (or super) caller writes the GLOBAL catalogue
@@ -70,6 +72,10 @@ function serviceBranchVisibility(req: Request): number | undefined {
  * show the whole catalogue — and a retired service still holding an outlet price
  * simply disappeared. Only an explicit true/1 opts in; a typo must never widen a
  * kasir's sell list.
+ *
+ * `?includeArchived=true` (or `1`) is the ONLY way to see ARCHIVED rows. They are
+ * deleted, not retired, so `includeInactive` never surfaces them; this flag is
+ * for an audit/trash screen.
  */
 export const listServices = async (
   req: Request,
@@ -86,11 +92,15 @@ export const listServices = async (
     );
 
     const flag = String(req.query.includeInactive ?? '').toLowerCase();
+    const archivedFlag = String(req.query.includeArchived ?? '').toLowerCase();
 
     const { items, total } = await listServicesUsecase.execute(
       params,
       serviceBranchVisibility(req),
-      { includeInactive: flag === 'true' || flag === '1' }
+      {
+        includeInactive: flag === 'true' || flag === '1',
+        includeArchived: archivedFlag === 'true' || archivedFlag === '1',
+      }
     );
 
     return void paginatedResponse(res, items, getPaginationMeta(params, total));
@@ -146,6 +156,33 @@ export const setServiceStatus = async (
     const { status } = req.body as ServiceStatusPayload;
     const row = await setServiceStatusUsecase.execute(id, status, serviceWriteScope(req));
     return void successResponse(res, row, `Service is now ${status}`);
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * DELETE /api/services/:id — soft delete. Returns the archived row plus the
+ * usage counts, so the operator can see that its nota lines, price history and
+ * stock movements all survived.
+ */
+export const archiveService = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const id = parseIdParam(req.params.id, 'service id');
+    const result = await archiveServiceUsecase.execute(
+      id,
+      req.user?.id ?? null,
+      serviceWriteScope(req)
+    );
+    return void successResponse(
+      res,
+      result,
+      'Service archived — it can no longer be sold; its nota history is untouched'
+    );
   } catch (err) {
     next(err);
   }

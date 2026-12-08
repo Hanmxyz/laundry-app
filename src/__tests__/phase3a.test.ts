@@ -377,7 +377,7 @@ describe('catalogue authorization', () => {
 });
 
 // ────────────────────────────────────────────────────────────────────────────
-// 4. Status flip hides the row; there is no DELETE route
+// 4. Status flip hides the row; DELETE archives instead of removing
 // ────────────────────────────────────────────────────────────────────────────
 describe('PATCH /api/services/:id/status', () => {
   it('hides an INACTIVE service from the default list and shows it with ?isActive=false', async () => {
@@ -416,15 +416,24 @@ describe('PATCH /api/services/:id/status', () => {
     expect(await prisma.service.count({ where: { id } })).toBe(1);
   }, 30_000);
 
-  it('has no DELETE route at all', async () => {
+  it('archives on DELETE and keeps the row', async () => {
     const token = await loginToken(email('super'), PASSWORD);
+    const id = state.serviceId as number;
 
     const res = await request(app)
-      .delete(`/api/services/${state.itemId}`)
+      .delete(`/api/services/${id}`)
       .set('Authorization', `Bearer ${token}`);
 
-    expect(res.status).toBe(404);
-    expect(await prisma.service.count({ where: { id: state.itemId as number } })).toBe(1);
+    // Archive is the delete path: the client is told the service is gone.
+    expect(res.status).toBe(200);
+    expect(res.body.data.service.status).toBe('ARCHIVED');
+
+    // The row itself survives, because nota lines, price history and stock
+    // movements all point at it through ON DELETE RESTRICT keys.
+    const stored = await prisma.service.findUnique({ where: { id } });
+    expect(stored).not.toBeNull();
+    expect(stored?.archivedAt).not.toBeNull();
+    expect(await prisma.service.count({ where: { id } })).toBe(1);
   }, 30_000);
 });
 
