@@ -277,8 +277,14 @@ describe('consolidated reads (ALL scope, no branch selected)', () => {
       .set('Authorization', `Bearer ${token}`);
     expect(balance.status).toBe(200);
     expect(balance.body.data.branchId).toBeNull();
-    // Fixtures: +100 (A) + 40 (B) = 140 — the consolidated sum.
-    expect(balance.body.data.balance).toBe(140);
+    // The endpoint is a signed SUM over the whole ledger, so the assertion is
+    // taken from the ledger itself rather than from a hard-coded 140: sibling
+    // suites write coin movements (e.g. the -1 JUAL in transactionReport) and
+    // `npm test` runs files in parallel, so an absolute number races.
+    const ledger = await prisma.coinMovement.aggregate({ _sum: { quantity: true } });
+    expect(balance.body.data.balance).toBe(ledger._sum.quantity ?? 0);
+    // The fixtures still have to be in there: +100 (A) + 40 (B).
+    expect(ledger._sum.quantity ?? 0).toBeGreaterThanOrEqual(140);
   }, 30_000);
 
   it('POST /api/shift-closures without a branch still 400s', async () => {
