@@ -8,7 +8,10 @@ const envSchema = z.object({
   DATABASE_URL: z.string().min(1),
   JWT_SECRET: z.string().min(1),
   JWT_REFRESH_SECRET: z.string().min(1),
-  JWT_EXPIRES_IN: z.string().default('1h'),
+  // A cashier holds a phone for a whole shift, so the access token outlives the
+  // shift instead of forcing a refresh every hour. The refresh token still
+  // caps the session at 7 days from login.
+  JWT_EXPIRES_IN: z.string().default('24h'),
   JWT_REFRESH_EXPIRES_IN: z.string().default('7d'),
 
   // ── Seeder only (src/seed.ts) ──────────────────────────────────────────────
