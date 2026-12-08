@@ -912,4 +912,70 @@ describe('docs/apicontractMobile.json', () => {
       expect(item.settledAt).toBeNull();
     }
   });
+
+  /**
+   * Every WRITE route the server exposes must have a screen in the contract.
+   *
+   * This is the defect class that shipped three times: the route existed, the
+   * contract did not, and a client written from this file simply had no way to
+   * call it. Reading the routers (not a hand-kept list) is the point — a new
+   * `router.post` that nobody documented fails here on the next run.
+   */
+  it('documents every write route the routers expose', () => {
+    const SRC = resolve(process.cwd(), 'src');
+    const appSource = readFileSync(resolve(SRC, 'app.ts'), 'utf8');
+
+    // `import authRouter from './presentasion/routers/auth/authRouter'`
+    const importByVar = new Map<string, string>();
+    for (const match of appSource.matchAll(/import\s+(\w+)\s+from\s+'(\.\/[^']+)'/g)) {
+      importByVar.set(match[1], match[2]);
+    }
+
+    // `app.use('/api/auth', authRouter)`
+    const prefixByVar = new Map<string, string>();
+    for (const match of appSource.matchAll(/app\.use\(\s*'([^']+)'\s*,\s*(\w+)\s*\)/g)) {
+      prefixByVar.set(match[2], match[1]);
+    }
+
+    /** `<id>` and `:id` are the same segment; both are a single wildcard. */
+    const normalise = (value: string) =>
+      value.replace(/\/$/, '').replace(/<[^>]+>/g, ':param').replace(/:[A-Za-z_]\w*/g, ':param');
+
+    const documented = new Set<string>();
+    for (const screen of Object.values(contract) as Array<Record<string, unknown>>) {
+      const method = screen.method;
+      const url = screen.url;
+      if (typeof method !== 'string' || typeof url !== 'string') continue;
+      const path = normalise(url.replace(/^https?:\/\/[^/]+/, ''));
+      documented.add(`${method.toUpperCase()} ${path}`);
+    }
+
+    const missing: string[] = [];
+    let checked = 0;
+    for (const [varName, prefix] of prefixByVar) {
+      const relPath = importByVar.get(varName);
+      if (!relPath) continue;
+
+      const routerFile = resolve(SRC, relPath.replace(/^\.\//, '')) + '.ts';
+      const routerSource = readFileSync(routerFile, 'utf8');
+
+      for (const match of routerSource.matchAll(
+        /router\.(get|post|put|patch|delete)\(\s*'([^']*)'/g
+      )) {
+        const method = match[1].toUpperCase();
+        if (method === 'GET') continue;
+
+        const subPath = match[2] === '/' ? '' : match[2];
+        const fullPath = normalise(prefix + subPath);
+        checked += 1;
+        if (!documented.has(`${method} ${fullPath}`)) missing.push(`${method} ${fullPath}`);
+      }
+    }
+
+    // A silent pass is worse than a failure: if the mount table or the import
+    // pattern ever stops matching, this assertion is what tells you the check
+    // went blind instead of green.
+    expect(checked).toBeGreaterThan(40);
+    expect(missing).toEqual([]);
+  });
 });

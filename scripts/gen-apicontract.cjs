@@ -765,7 +765,7 @@ function screen(url, method, request, response, opts) {
        */
       login: {
         ...screen('/api/auth/login', 'POST', { body: { username: '<username>', password: '<password>' } }, login.json),
-        notes: 'Body is { username, password }. `email` is still accepted and means the same thing, for accounts provisioned before usernames existed; when BOTH are sent, `username` wins and `email` is ignored. A wrong username and a wrong password are the same 401 — the server never says which one was wrong. data.token is a 7-day JWT carried as `Authorization: Bearer <token>`; it is in the JSON body, not a cookie. data.user.username is the identity to display; data.user.email may be null for a staff account.',
+        notes: 'Body is { username, password }. `email` is still accepted and means the same thing, for accounts provisioned before usernames existed; when BOTH are sent, `username` wins and `email` is ignored. A wrong username and a wrong password are the same 401 — the server never says which one was wrong. data.token is a 24-HOUR JWT carried in the Authorization header `Authorization: Bearer <token>`; it is in the JSON body, not a cookie. data.user.username is the identity to display; data.user.email may be null for a staff account.',
       },
 
       me: screen('/api/auth/me', 'GET', { header: { Authorization: 'Bearer <token>' } }, me.json),
@@ -784,6 +784,22 @@ function screen(url, method, request, response, opts) {
         },
         response: trim(authChangePassword.json),
         notes: 'Body is { currentPassword, newPassword }. NO MENU PERMISSION IS REQUIRED — any logged-in account may change its OWN password; there is no id in the body, the account is taken from the session. newPassword is 8-72 characters (400 below 8, and 400 when it is IDENTICAL to currentPassword). A wrong currentPassword is 401 "Current password is incorrect" — named, not generic, because the caller already holds a valid session for this account. The response returns a FRESH { token, refreshToken } pair because token_version is bumped in the same write: the token this request arrived on is DEAD immediately (a following GET /api/auth/me with it answers 401) and every other device is signed out, so the client MUST replace its stored token with data.token. The refresh token is rotated too. Use this for the profile screen; use PUT /api/employees/:id/password only when an OPERATOR resets someone else.',
+      },
+
+      auth_refresh: {
+        url: BASE + '/api/auth/refresh',
+        method: 'POST',
+        request: { body: { refreshToken: '<refresh-token>' } },
+        response: { success: true, message: 'Access token refreshed', data: { token: '<token>' } },
+        notes: 'Body is { refreshToken } — the string login handed back. Response data is { token } only: a NEW ACCESS token (24 hours) and nothing else. The refresh token is NOT rotated, so keep the same one until it expires (7 days) — but it IS overwritten on every login, because users.refresh_token holds one value per account: signing in on a second device silently revokes the first device refresh token (401 "Refresh token has been revoked"), so the old device keeps working until its 24-hour access token runs out and then has to log in again. Also 401 when the token is malformed or expired, and when the account is no longer ACTIVE. No Authorization header is needed — the refresh token IS the credential.',
+      },
+
+      auth_logout: {
+        url: BASE + '/api/auth/logout',
+        method: 'POST',
+        request: { header: { Authorization: 'Bearer <token>' } },
+        response: { success: true, message: 'Logout successful', data: null },
+        notes: 'No body — the session identifies itself. Clears the stored refresh token AND bumps token_version, which kills the access token that made this call as well: any request after logout answers 401, including the one the client was about to retry. The httpOnly session cookie is cleared too. Requires a valid session, so a 401 here means the client was already logged out — treat it as success on the logout screen instead of surfacing an error. The app must still drop its local token: nothing about a stored JWT changes server-side, it just stops being accepted.',
       },
 
       roles: screen('/api/roles', 'GET', { header: { Authorization: 'Bearer <token>' } }, roles.json),
@@ -845,7 +861,7 @@ function screen(url, method, request, response, opts) {
           body: { status: 'INACTIVE' },
         }),
         response: trim(empStatus.json),
-        notes: 'body { status: ACTIVE|INACTIVE|PENDING }. Status is NOT just a payroll flag: INACTIVE also flips the linked login to INACTIVE and bumps its token_version, so a JWT minted while the person was employed stops working immediately instead of living out its 7 days. ACTIVE turns the login back on. The employee row is never removed by this route, so history survives. A foreign-branch employee is 404, never 403.',
+        notes: 'body { status: ACTIVE|INACTIVE }. Status is NOT just a payroll flag: INACTIVE also flips the linked login to INACTIVE and bumps its token_version, so a JWT minted while the person was employed stops working immediately instead of living out its 24 hours. ACTIVE turns the login back on. The employee row is never removed by this route, so history survives. A foreign-branch employee is 404, never 403.',
       },
 
       pegawai_reset_password: {
@@ -853,10 +869,10 @@ function screen(url, method, request, response, opts) {
         method: 'PUT',
         request: trim({
           header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
-          body: {},
+          body: { password: '<new-password>' },
         }),
         response: trim(empPasswordReset.json),
-        notes: 'Reset the login password of an employee, addressed by EMPLOYEE id — the owner holds employees.id, not users.id, which is why PUT /api/users/:id/password is the wrong door for this screen. Body is {} (or { password } to choose one). EMPTY BODY: the new password IS THE ACCOUNT USERNAME — the operator can simply tell the cashier "your password is your username", which is why this route no longer mints a random string. It is returned as data.temporaryPassword EXACTLY ONCE (show it on the result screen; it is never retrievable again) and equals the username shown on the employee row as accountUsername. A generated 24-character value is used ONLY for an account with no username (a row predating the username migration). Supplied password: hashed, never echoed, and data.temporaryPassword is absent. Either way token_version is bumped, so every session issued before the reset is dead. 404 when the employee has no login at all — use POST /api/users with employeeId to create one first. The cashier can then change it themselves via auth_change_password, which needs their current password and no menu permission.',
+        notes: 'Reset the login password of an employee, addressed by EMPLOYEE id — the owner holds employees.id, not users.id, which is why PUT /api/users/:id/password is the wrong door for this screen. Body is { password } (8-72 characters) or {} : EMPTY BODY means the new password IS THE ACCOUNT USERNAME — the operator can simply tell the cashier "your password is your username", which is why this route no longer mints a random string. It is returned as data.temporaryPassword EXACTLY ONCE (show it on the result screen; it is never retrievable again) and equals the username shown on the employee row as accountUsername. A generated 24-character value is used ONLY for an account with no username (a row predating the username migration). Supplied password: hashed, never echoed, and data.temporaryPassword is absent. Either way token_version is bumped, so every session issued before the reset is dead. 404 when the employee has no login at all — use POST /api/users with employeeId to create one first. The cashier can then change it themselves via auth_change_password, which needs their current password and no menu permission.',
       },
 
       pegawai_delete: {
@@ -865,6 +881,16 @@ function screen(url, method, request, response, opts) {
         request: trim({ header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }),
         response: trim(empDelete.json),
         notes: 'Removes the employee AND its login in one transaction. HARD delete, and deliberately narrow: if the login has recorded anything (expenses, shift closures, coin movements, void requests, price histories, service prices, loyalty settings) the server answers 409 and deletes nothing — a delete would null the audit trail, and the right action there is PATCH status INACTIVE, not a purge. So a 409 on this screen is expected behaviour, not a failure: show the operator the option to deactivate instead. Deleting an employee with no login is fine. Foreign-branch employee is 404, never 403. Guarded by canDelete on the employees menu, which ADMIN_CABANG holds.',
+      },
+
+      pegawai_update: {
+        url: BASE + '/api/employees/:id',
+        method: 'PUT',
+        request: {
+          header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
+          body: { name: 'Ahmad Fauzi', phone: '<phone>', position: 'Kasir', joinedAt: '2026-11-01' },
+        },
+        notes: 'Partial update: send only what changed, at least one of code/name/phone/address/position/joinedAt, else 400 "At least one field must be supplied". code is unique PER BRANCH (409) and upper-cased. phone is normalised to canonical 08xx or 400. joinedAt must be a real date inside the window 2000-01-01 .. today+180 days (400 outside). This route does NOT touch the login account — renaming the payroll row does not rename users.name, and there is no status field here: use PATCH /:id/status. A foreign-branch employee is 404, never 403.',
       },
 
       users: {
@@ -887,11 +913,128 @@ function screen(url, method, request, response, opts) {
         notes: 'THE EMPLOYEE IS AUTHORITATIVE FOR name AND phone when employeeId is supplied. Omit both and they are INHERITED from the payroll row (this example does exactly that); send the employee exact values and they are accepted; send a DIFFERENT value and the request is a 400 naming both values — a silent override would hide a client bug (a stale list, a wrong row in the picker). Consequence: name is OPTIONAL in the body only because of this door — with NO employeeId a missing name is still a 400 "name is required when employeeId is not supplied". branchId is also inherited from the employee (an explicit disagreeing branchId is 400); an ALL-scope caller may pass branchId: null to create a central-office account instead. username is REQUIRED and unique (409); it is the login identity, 3-32 chars lowercase a-z 0-9 . _ -, and it is what the Android login screen sends. email is OPTIONAL and may be null — a staff account does not need one. password is optional: omitted -> the server generates one and returns it as temporaryPassword EXACTLY ONCE on the 201 (show it to the operator; it is never returned again), supplied -> it is not echoed. employeeId must exist inside the caller effective branch (404, never 403) and must not already own a login (409). Response data is { user, temporaryPassword? }.',
       },
 
+      users_reset_password: {
+        url: BASE + '/api/users/:id/password',
+        method: 'PUT',
+        request: {
+          header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
+          body: { password: '<new-password>' },
+        },
+        notes: 'Addressed by USER id — the account screen knows users.id; the payroll screen uses PUT /api/employees/:id/password instead, which resolves the account for you. Body is { password } (8-72 characters) or {} : an EMPTY body resets the password to the account USERNAME, so the operator can say "your password is your username" out loud; a legacy row with no username gets a generated 24-character value instead. When the SERVER chose the value it comes back as data.temporaryPassword EXACTLY ONCE (show it, it is never retrievable again); a password you supplied is never echoed, and data is {}. token_version is bumped either way, so every session that user holds dies immediately. A branch admin may only reset accounts in its own branch (403).',
+      },
+
+      users_status: {
+        url: BASE + '/api/users/:id/status',
+        method: 'PATCH',
+        request: {
+          header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
+          body: { status: 'INACTIVE' },
+        },
+        notes: 'body { status: ACTIVE|INACTIVE }. Deactivating bumps token_version, so the account is signed out of every device at once; reactivating does not restore old tokens, the user logs in again. An administrator cannot deactivate ITSELF (400 "You cannot deactivate your own account") — that would lock the operator out of the screen it is standing on. A branch admin may only act on accounts in its own branch (403). There is no DELETE for accounts: retirement is this status flip.',
+      },
+
       branches: screen('/api/branches', 'GET', { header: { Authorization: 'Bearer <token>' } }, branches.json),
+
+      branch_create: {
+        url: BASE + '/api/branches',
+        method: 'POST',
+        request: {
+          header: { Authorization: 'Bearer <superadmin token>' },
+          body: {
+            code: 'BR-SIDOARJO',
+            name: 'Cabang Sidoarjo',
+            address: 'Jl. Raya Sidoarjo No. 12',
+            phone: '<phone>',
+            admin: { name: 'Rina Wati', email: '<email>', username: 'rina.sidoarjo', password: '<password>' },
+          },
+        },
+        notes: 'Creates the outlet AND its first ADMIN_CABANG login in ONE transaction — this is the only branch route that takes an `admin` object and the only one that mints an account. code is upper-cased before storage (2-32 chars, letters/digits/dashes, must start with a letter or digit) and unique across the chain: a duplicate is 409. `isCentral` is NOT accepted — the central office is a seeded singleton, so the key is ignored and can never be set through the API. admin.email is required and unique (409); admin.username is optional (derived when omitted) and admin.password is optional: omitted -> a temporary password is generated and returned EXACTLY ONCE as data.temporaryPassword, supplied -> not echoed. Response data is { branch, admin, temporaryPassword? }. Superadmin only (is_super); a branch admin gets 403. There is no POST /api/branches without an admin — that would leave an outlet nobody can sign into.',
+      },
+
+      branch_update: {
+        url: BASE + '/api/branches/:id',
+        method: 'PUT',
+        request: {
+          header: { Authorization: 'Bearer <superadmin token>' },
+          body: { name: 'Cabang Sidoarjo Pusat', address: 'Jl. Raya Sidoarjo No. 14', phone: '<phone>' },
+        },
+        notes: 'Partial update: send only the fields that changed, at least one, else 400 "At least one field must be supplied". code, when sent, is upper-cased and must stay unique across the chain (409). `isCentral` is stripped from the payload, so this route can never promote an outlet to head office. 404 for an unknown id. Superadmin only.',
+      },
+
+      branch_status: {
+        url: BASE + '/api/branches/:id/status',
+        method: 'PATCH',
+        request: {
+          header: { Authorization: 'Bearer <superadmin token>' },
+          body: { status: 'INACTIVE' },
+        },
+        notes: 'body { status: ACTIVE|INACTIVE }. Deactivating is REFUSED with 409 while the branch still has ACTIVE users, and the message names the count — those sessions would otherwise keep pointing at a closed tenant; deactivate or move those accounts first (PATCH /api/users/:id/status). Nothing is deleted, so the outlet can be reactivated later. Superadmin only.',
+      },
 
       // ---- kasir catalogue ----
       categories: screen('/api/categories', 'GET', { header: { Authorization: 'Bearer <token>' } }, cats.json),
+
+      category_create: {
+        url: BASE + '/api/categories',
+        method: 'POST',
+        request: {
+          header: { Authorization: 'Bearer <superadmin token>' },
+          body: { code: 'PARFUM', name: 'Parfum', description: 'Pewangi tambahan' },
+        },
+        notes: 'GLOBAL lookup list: no branch in the body and no X-Branch-Id needed. code is upper-cased and unique GLOBALLY (409 on duplicate), 1-32 chars, letters/digits/dashes, must start with a letter or digit; name is 1-120; description is optional. Superadmin only — a branch must never add to the shared catalogue, so a branch admin gets 403. There is no DELETE: retire with PATCH /:id/status.',
+      },
+
+      category_update: {
+        url: BASE + '/api/categories/:id',
+        method: 'PUT',
+        request: {
+          header: { Authorization: 'Bearer <superadmin token>' },
+          body: { name: 'Parfum & Pewangi' },
+        },
+        notes: 'Partial: at least one of code/name/description, else 400. code is re-validated and upper-cased; the uniqueness probe excludes the row being edited, so saving the form without touching the code is not a false 409. 404 for an unknown id. Superadmin only.',
+      },
+
+      category_status: {
+        url: BASE + '/api/categories/:id/status',
+        method: 'PATCH',
+        request: {
+          header: { Authorization: 'Bearer <superadmin token>' },
+          body: { status: 'INACTIVE' },
+        },
+        notes: 'body { status: ACTIVE|INACTIVE }. The ONLY retirement path — a category named by history is never deleted, and a retired category disappears from the kasir picker while old nota keep their line. Superadmin only.',
+      },
+
       units: screen('/api/units', 'GET', { header: { Authorization: 'Bearer <token>' } }, units.json),
+
+      unit_create: {
+        url: BASE + '/api/units',
+        method: 'POST',
+        request: {
+          header: { Authorization: 'Bearer <superadmin token>' },
+          body: { code: 'SET', name: 'Set' },
+        },
+        notes: 'GLOBAL lookup list, same rules as categories: no branch, no X-Branch-Id. code is upper-cased and unique GLOBALLY (409), 1-32 chars, letters/digits/dashes; name is 1-120. Superadmin only. There is no DELETE — retire with PATCH /:id/status.',
+      },
+
+      unit_update: {
+        url: BASE + '/api/units/:id',
+        method: 'PUT',
+        request: {
+          header: { Authorization: 'Bearer <superadmin token>' },
+          body: { name: 'Set Lengkap' },
+        },
+        notes: 'Partial: at least one of code/name, else 400. The uniqueness probe excludes the row being edited. 404 for an unknown id. Superadmin only.',
+      },
+
+      unit_status: {
+        url: BASE + '/api/units/:id/status',
+        method: 'PATCH',
+        request: {
+          header: { Authorization: 'Bearer <superadmin token>' },
+          body: { status: 'INACTIVE' },
+        },
+        notes: 'body { status: ACTIVE|INACTIVE }. The ONLY retirement path for a unit. Superadmin only.',
+      },
 
       services: screen('/api/services', 'GET', { header: { Authorization: 'Bearer <token>' } }, services.json),
 
@@ -943,6 +1086,16 @@ function screen(url, method, request, response, opts) {
         notes: 'A BRANCH caller may only update its OWN rows (branch_id = its branch); a global or another branch row is 403 "not owned by your branch". A base-price change is appended to price-histories. Deactivate: PATCH /api/services/:id/status {status: INACTIVE} — same ownership rule. That flag is GLOBAL: it retires the service for every branch, so a branch that merely does not sell it uses PATCH /api/services/prices/:serviceId/status instead (see hargaOutlet_availability).',
       },
 
+      layanan_status: {
+        url: BASE + '/api/services/:id/status',
+        method: 'PATCH',
+        request: {
+          header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
+          body: { status: 'INACTIVE' },
+        },
+        notes: 'body { status: ACTIVE|INACTIVE }. This is the CENTRAL retirement flag (services.is_active) and it applies CHAIN-WIDE — it is not the per-outlet switch, which is PATCH /api/services/prices/:serviceId/status (see hargaOutlet_availability). Retiring does not touch branch overrides: an outlet keeps its own price row for a service head office retired. No superadmin gate here, so a branch admin may retire a service it OWNS; a service owned by another branch is 403 "not owned by your branch". No DELETE exists — this is the retirement path, and a retired service drops out of every kasir sell list while old nota keep their line.',
+      },
+
       hargaOutlet_resolved: {
         ...screen('/api/services/prices/resolved', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, resolved.json),
         notes: 'The sell list for THIS branch: only rows that are active BOTH centrally and here, so a service the outlet switched off is absent exactly like a retired one. VISIBILITY IS ALSO BRANCH-SCOPED: a central catalogue row (branch_id null) appears in every branch, while a service a branch created for itself appears ONLY in that branch — never in a sibling outlet, and never even with ?includeInactive=true. `branchOwned` tells the two apart on the row itself (false = central catalogue, true = this outlet private line), so the client can label it without guessing from ids. `price` is the override when the branch holds one, else the catalogue `basePrice`. Every row still carries `isActive` (always true here), plus `globallyActive` and `disabledByBranch` so the client never has to infer which side made a row inactive. Need the hidden rows too (Harga Outlet, to review what it turned off)? Add `?includeInactive=true` — see hargaOutlet_resolved_inactive. Only an explicit `true` or `1` widens the list; any other value is ignored so a typo cannot put a disabled service back on a kasir screen.',
@@ -982,6 +1135,48 @@ function screen(url, method, request, response, opts) {
       priceHistories: screen('/api/price-histories?serviceId=&page=1&limit=20', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, priceHistories.json),
 
       promos: screen('/api/promos', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, promos.json),
+
+      promo_create: {
+        url: BASE + '/api/promos',
+        method: 'POST',
+        request: {
+          header: { Authorization: 'Bearer <superadmin token>' },
+          body: {
+            name: 'Diskon Cuci Kering 20%',
+            type: 'PERSENTASE',
+            value: 20,
+            targetType: 'LAYANAN',
+            targetRef: 'CK-LIPAT',
+            days: ['MON', 'TUE', 'WED', 'THU', 'FRI'],
+            timeStart: '08:00',
+            timeEnd: '17:00',
+            dateStart: '2026-12-01',
+            dateEnd: '2026-12-31',
+            isActive: true,
+          },
+        },
+        notes: 'Promos are CENTRAL: no branch in the body, no X-Branch-Id. type is PERSENTASE|JUMLAH and value must be > 0, with a PERSENTASE capped at 100. targetType decides what targetRef MEANS: LAYANAN is an existing service CODE (upper-cased before the check, e.g. CK-LIPAT) and KATEGORI is an existing category NAME — a ref matching nothing is 400 at write time instead of a promo that silently never fires. name is unique (409). days is a subset of MON|TUE|WED|THU|FRI|SAT|SUN; omitted or [] means EVERY day. timeStart/timeEnd are HH:MM and must differ; dateStart/dateEnd are YYYY-MM-DD with dateEnd >= dateStart. isActive defaults to true. Superadmin only. No DELETE — retire with PATCH /:id/status.',
+      },
+
+      promo_update: {
+        url: BASE + '/api/promos/:id',
+        method: 'PUT',
+        request: {
+          header: { Authorization: 'Bearer <superadmin token>' },
+          body: { value: 25, timeEnd: '20:00' },
+        },
+        notes: 'Partial: at least one field, else 400. Validation runs on the MERGED row, not on the payload alone: the merged (type, value) pair is re-capped at 100 and the merged (targetType, targetRef) pair is re-checked for existence — so flipping type to PERSENTASE while value is 50000 is 400, and switching targetType to KATEGORI while targetRef still holds a service code is 400 too. name stays unique (409). Superadmin only.',
+      },
+
+      promo_status: {
+        url: BASE + '/api/promos/:id/status',
+        method: 'PATCH',
+        request: {
+          header: { Authorization: 'Bearer <superadmin token>' },
+          body: { status: 'INACTIVE' },
+        },
+        notes: 'body { status: ACTIVE|INACTIVE }. The only way to retire a promo — old nota keep the discount they were written with, and a promo that is still ACTIVE but outside its days/time/date window simply does not fire. Superadmin only.',
+      },
 
       // ---- shifts ----
       shiftTemplates: {
@@ -1450,7 +1645,27 @@ function screen(url, method, request, response, opts) {
         url: BASE + '/api/customers',
         method: 'POST',
         request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': customerBranch.id }, body: { name: 'Bu Sari', phone: '<phone>', isMember: true } },
-        notes: 'Branch-owned. code optional: omitted -> server generates next free CUST-NNN per branch; explicit code still validated (letters/digits/dashes, upper-cased, 409 on duplicate per branch). Update: PUT /api/customers/:id; deactivate: PATCH /api/customers/:id/status {isActive:false}.',
+        notes: 'Branch-owned. code optional: omitted -> server generates the next free CUST-NNN for that branch; an explicit code is still validated (letters/digits/dashes, upper-cased, 409 on duplicate within the branch) and must start with a letter or digit — a code like 123456789 is a 400, never silently coerced. name is required, phone optional and normalised to canonical 08xx or 400. isMember defaults to false and is what makes the customer eligible for loyalty slots and the LOAD promo. Update: PUT /api/customers/:id; retire: PATCH /api/customers/:id/status {status: INACTIVE}.',
+      },
+
+      pelanggan_update: {
+        url: BASE + '/api/customers/:id',
+        method: 'PUT',
+        request: {
+          header: { Authorization: 'Bearer <token>', 'X-Branch-Id': customerBranch.id },
+          body: { name: 'Bu Sari Wulandari', phone: '<phone>', address: 'Jl. Melati No. 4', notes: 'langganan bulanan', isMember: true },
+        },
+        notes: 'Partial: at least one of code/name/phone/address/notes/isMember, else 400. code is unique PER BRANCH (409) and upper-cased; the uniqueness probe excludes the row being edited. phone is normalised to canonical 08xx or 400. isMember flips member status, which is what makes the customer eligible for loyalty slots and the LOAD promo — turning it off does not erase the counters already earned. Branch comes from the session or X-Branch-Id; a customer from another branch is 404, never 403. There is no DELETE: history (nota, loyalty, LOAD counters) is never removed.',
+      },
+
+      pelanggan_status: {
+        url: BASE + '/api/customers/:id/status',
+        method: 'PATCH',
+        request: {
+          header: { Authorization: 'Bearer <token>', 'X-Branch-Id': customerBranch.id },
+          body: { status: 'INACTIVE' },
+        },
+        notes: 'body { status: ACTIVE|INACTIVE }. The only retirement path for a customer — nota, loyalty slots and LOAD counters stay intact, and a retired customer drops out of the kasir picker while old nota keep their name. Foreign-branch customer is 404, never 403.',
       },
 
       loyalty_settings: screen('/api/loyalty-settings', 'GET', { header: { Authorization: 'Bearer <token>' } }, loyaltySettings.json),
