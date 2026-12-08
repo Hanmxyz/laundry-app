@@ -4,6 +4,10 @@
  *
  * Run:   npm run db:seed      (tsx src/seed.ts)
  *
+ * BRANCHES: exactly two rows — BR-CENTRAL (the office, `is_central`) and
+ * BR-ISTIQOMAH (the shop). Any other branch is opened through the admin API,
+ * not by this script.
+ *
  * SERVICES ARE NOT SEEDED. The price list is operational data owned by the
  * central office and is created, priced and retired through the admin API
  * (POST /api/services, PUT /api/services/:id, PATCH /api/services/:id/status,
@@ -69,13 +73,11 @@ interface SeedBranch {
 const BRANCHES: SeedBranch[] = [
   { code: 'BR-CENTRAL', name: 'Central Office', address: 'Central office', isCentral: true },
   { code: 'BR-ISTIQOMAH', name: 'Istiqomah', address: 'Istiqomah branch', isCentral: false },
-  { code: 'BR-PAITON', name: 'Paiton', address: 'Paiton branch', isCentral: false },
 ];
 
 /** Branch admins are seeded for the OPERATING branches only — see main(). */
 const BRANCH_ADMIN_LOGINS: { branchCode: string; email: string; name: string }[] = [
   { branchCode: 'BR-ISTIQOMAH', email: 'admin.istiqomah@laundry.local', name: 'Admin Istiqomah' },
-  { branchCode: 'BR-PAITON', email: 'admin.paiton@laundry.local', name: 'Admin Paiton' },
 ];
 
 async function seedRoles(): Promise<Map<string, number>> {
@@ -239,15 +241,18 @@ async function seedCategories(): Promise<number> {
 // ── Phase 3B — branch-owned master data ─────────────────────────────────────
 // Customers and employees BELONG to a branch (`branch_id` NOT NULL), so every
 // row below is seeded PER BRANCH and the unique key is `(branch_id, code)`.
-// Two branches deliberately share the code `CUST-001` and `EMP-001`: that is
-// the whole point of a per-branch namespace, and it also proves the composite
-// unique constraint is what is actually enforcing uniqueness.
 //
 // BR-CENTRAL is skipped on purpose. It is the central office (`is_central`),
 // not an operating shop, so it has no customers and no shift staff.
 
-/** Branch codes that are operating shops — never the central office. */
-const OPERATING_BRANCHES = ['BR-ISTIQOMAH', 'BR-PAITON'] as const;
+/**
+ * Branch codes that are operating shops — never the central office.
+ *
+ * Only Istiqomah. This seeder provisions the two branches the project actually
+ * runs on: BR-CENTRAL (the office, `is_central`) and BR-ISTIQOMAH (the shop).
+ * Any further shop is opened through the admin API, not here.
+ */
+const OPERATING_BRANCHES = ['BR-ISTIQOMAH'] as const;
 
 interface SeedCustomer {
   code: string;
@@ -256,7 +261,7 @@ interface SeedCustomer {
   address: string;
 }
 
-/** Identical codes across branches, different people — per-branch namespace. */
+/** Customers are per-branch: the unique key is `(branch_id, code)`. */
 const CUSTOMERS: SeedCustomer[] = [
   {
     code: 'CUST-001',
@@ -352,7 +357,9 @@ async function seedCustomers(branchIds: Map<string, number>): Promise<number> {
     );
   }
 
-  console.log(`  customers: ${written} rows across ${OPERATING_BRANCHES.length} branches`);
+  console.log(
+    `  customers: ${written} rows across ${OPERATING_BRANCHES.length} branch(es)`
+  );
   return written;
 }
 
@@ -392,20 +399,19 @@ async function seedEmployees(branchIds: Map<string, number>): Promise<number> {
     );
   }
 
-  console.log(`  employees: ${written} rows across ${OPERATING_BRANCHES.length} branches`);
+  console.log(
+    `  employees: ${written} rows across ${OPERATING_BRANCHES.length} branch(es)`
+  );
   return written;
 }
 
 /**
  * Opening shelf counts per branch, keyed by service code.
  *
- * Taken from the handwritten shift sheet's `Stok` column. Istiqomah uses the
- * sheet's real figures; Paiton gets a plausible first count so both branches have
- * a non-empty matrix to exercise.
+ * Taken from the handwritten shift sheet's `Stok` column for Istiqomah.
  */
 const OPENING_STOCK: Record<string, Record<string, number>> = {
   'BR-ISTIQOMAH': { SABUN: 149, DOWNY: 276, KRESEK: 8 },
-  'BR-PAITON': { SABUN: 40, DOWNY: 60, KRESEK: 10 },
 };
 
 /**
