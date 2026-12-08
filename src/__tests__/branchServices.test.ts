@@ -392,6 +392,47 @@ describe('branch services — order flow', () => {
     expect(res.status).toBe(400);
     expect((res.body.error?.message ?? '')).toContain('another branch');
   }, 30_000);
+
+  /**
+   * JERIGEN is a jerry can: the catalogue accepts the new unit, and the order
+   * write path counts it in WHOLE cans — 1.5 cans is a typo, 2 cans is a sale.
+   * Both halves live here because the guard only fires on a real order.
+   */
+  it('a JERIGEN service is created and sells in whole jerry cans only', async () => {
+    const token = await loginToken(email('admina'));
+    const code = svcCode('J1');
+
+    const created = await api(token, 'post', '/api/services', {
+      code,
+      name: `BranchSvc Jerigen ${RUN}`,
+      unitType: 'JERIGEN',
+      category: 'FULL_SERVICE',
+      price: 25000,
+    });
+    expect(created.status).toBe(201);
+    expect(created.body.data.unitType).toBe('JERIGEN');
+    expect(created.body.data.code).toBe(code);
+    expect(created.body.data.branchId).toBe(fx.branchA);
+
+    const serviceId = created.body.data.id as number;
+
+    // A fractional can is refused, and the message names the unit.
+    const fractional = await api(token, 'post', '/api/orders', {
+      customerName: 'BranchSvc Jerigen Half',
+      items: [{ serviceId, qty: '1.5', unitPrice: '25000' }],
+    });
+    expect(fractional.status).toBe(400);
+    expect((fractional.body.error?.message ?? '')).toContain('jerry can');
+
+    // Two whole cans go through.
+    const whole = await api(token, 'post', '/api/orders', {
+      customerName: 'BranchSvc Jerigen Two',
+      items: [{ serviceId, qty: '2', unitPrice: '25000' }],
+    });
+    expect(whole.status).toBe(201);
+    expect(whole.body.data.items[0].serviceId).toBe(serviceId);
+    expect(whole.body.data.items[0].qty).toBe('2');
+  }, 30_000);
 });
 
 // ────────────────────────────────────────────────────────────────────────────

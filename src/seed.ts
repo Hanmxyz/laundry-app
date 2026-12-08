@@ -186,7 +186,7 @@ const CATEGORIES: SeedCategory[] = [
 interface SeedService {
   code: string;
   name: string;
-  unitType: 'KG' | 'ITEM' | 'COIN' | 'SASET' | 'LOAD';
+  unitType: 'KG' | 'ITEM' | 'COIN' | 'SASET' | 'LOAD' | 'JERIGEN';
   category: 'SELF_SERVICE' | 'FULL_SERVICE' | 'EXPRESS';
   price: string;
   description: string;

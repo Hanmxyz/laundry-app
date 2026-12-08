@@ -739,7 +739,7 @@ function screen(url, method, request, response, opts) {
         envelope_success: { success: true, message: 'string', data: 'object|list', meta: 'optional {page,limit,total,totalPages}' },
         envelope_error: { success: false, error: { code: 'VALIDATION_ERROR|UNAUTHORIZED|FORBIDDEN|NOT_FOUND|CONFLICT', message: 'human readable' } },
         money: 'decimal string, e.g. "8000" or "6000.5" — never a JS float',
-        qty: 'KG may be fractional ("2.5"); ITEM/COIN/SASET must be whole numbers',
+        qty: 'KG may be fractional ("2.5"); ITEM/COIN/SASET/LOAD/JERIGEN must be whole numbers',
         status_codes: { 400: 'validation', 401: 'auth', 403: 'permission', 404: 'not found or cross-branch', 409: 'conflict' },
       },
 
@@ -917,7 +917,7 @@ function screen(url, method, request, response, opts) {
             description: 'Cuci sepatu, selesai dalam 45 menit.',
           },
         },
-        notes: 'TWO DIFFERENT ROWS COME OUT OF THIS ONE ROUTE, decided by WHO calls it, never by the body. A CENTRAL (ALL/super) caller writes the GLOBAL catalogue: branch_id is null and the row is automatically offered to EVERY branch, with no per-branch copy and nothing to distribute. A BRANCH caller writes its OWN private line: branch_id is forced from the session, the row appears only in that branch, and no other outlet can see it, price it, toggle it or sell it (403 "belongs to another branch"). `branchId` is NEVER read from the body — sending it is ignored, so there is no way to create a row on behalf of another branch. The example above is a BRANCH call: it becomes that outlet private service. Required: code, name, unitType, category, price. ENUMS ARE CLOSED — unitType is one of KG | ITEM | COIN | SASET | LOAD (there is no PCS), category is one of SELF_SERVICE | FULL_SERVICE | EXPRESS | ITEM; anything else is a 400, so do not invent a unit. `code` is UNIQUE ACROSS THE WHOLE TABLE, not per branch, so two branches cannot both mint the same code — a 409 "Service code is already in use" means pick another one. Optional: tracksStock, minStock, coinOut, durationMin, sortOrder, description; tracksStock is only valid with unitType ITEM (400 otherwise). Same schema for everyone.',
+        notes: 'TWO DIFFERENT ROWS COME OUT OF THIS ONE ROUTE, decided by WHO calls it, never by the body. A CENTRAL (ALL/super) caller writes the GLOBAL catalogue: branch_id is null and the row is automatically offered to EVERY branch, with no per-branch copy and nothing to distribute. A BRANCH caller writes its OWN private line: branch_id is forced from the session, the row appears only in that branch, and no other outlet can see it, price it, toggle it or sell it (403 "belongs to another branch"). `branchId` is NEVER read from the body — sending it is ignored, so there is no way to create a row on behalf of another branch. The example above is a BRANCH call: it becomes that outlet private service. Required: code, name, unitType, category, price. ENUMS ARE CLOSED — unitType is one of KG | ITEM | COIN | SASET | LOAD | JERIGEN (there is no PCS), category is one of SELF_SERVICE | FULL_SERVICE | EXPRESS | ITEM; anything else is a 400, so do not invent a unit. `code` is UNIQUE ACROSS THE WHOLE TABLE, not per branch, so two branches cannot both mint the same code — a 409 "Service code is already in use" means pick another one. Optional: tracksStock, minStock, coinOut, durationMin, sortOrder, description; tracksStock is only valid with unitType ITEM (400 otherwise). Same schema for everyone.',
       },
 
       layanan_update: {
@@ -1276,7 +1276,7 @@ function screen(url, method, request, response, opts) {
         url: BASE + `/api/reports/shift-recap/export?from=${txRange.from}&to=${txRange.to}`,
         method: 'GET',
         request: { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': orderBranch.id } },
-        notes: 'Streams an .xlsx (Content-Disposition attachment) with TWO sheets. Sheet 1 "Rekap" is ONE ROW PER NOTA: No. | TANGGAL | SHIFT | STAFF | CUSTOMER, then one column per service SOLD in the range named "<Service Name> (<unit>)" (unit from services.unit_type: KG->kg, LOAD->load, SASET->saset, ITEM->pcs, COIN->koin), then QRIS | CASH | BB. A CANCELLED nota is still listed but its row is struck through and contributes 0 money. Tambah Koin is fed by the coin ledger (coin_movements type JUAL), NOT by an order_item. Sheet 2 "Shift Recap" is the per-shift aggregate (same service-column rule). A service with no sales in the range gets NO column. JUMLAH row sums only the money columns.',
+        notes: 'Streams an .xlsx (Content-Disposition attachment) with TWO sheets. Sheet 1 "Rekap" is ONE ROW PER NOTA: No. | TANGGAL | SHIFT | STAFF | CUSTOMER, then one column per service SOLD in the range named "<Service Name> (<unit>)" (unit from services.unit_type: KG->kg, LOAD->load, SASET->saset, ITEM->pcs, COIN->koin, JERIGEN->jerigen), then QRIS | CASH | BB. A CANCELLED nota is still listed but its row is struck through and contributes 0 money. Tambah Koin is fed by the coin ledger (coin_movements type JUAL), NOT by an order_item. Sheet 2 "Shift Recap" is the per-shift aggregate (same service-column rule). A service with no sales in the range gets NO column. JUMLAH row sums only the money columns.',
       },
 
       laporanStokItem_all: {

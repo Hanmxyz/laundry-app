@@ -12,7 +12,7 @@ export interface ServiceRecord {
   id: number;
   code: string;
   name: string;
-  /** 'KG' | 'ITEM' | 'COIN' | 'SASET' | 'LOAD' — kept as a string at the boundary. */
+  /** 'KG' | 'ITEM' | 'COIN' | 'SASET' | 'LOAD' | 'JERIGEN' — kept as a string at the boundary. */
   unitType: string;
   /** 'SELF_SERVICE' | 'FULL_SERVICE' | 'EXPRESS' | 'ITEM'. */
   category: string;
@@ -76,7 +76,7 @@ export const SERVICE_SORT_FIELDS = [
 ] as const;
 
 /** The measurement basis of a service — mirrors the `UnitType` Prisma enum. */
-export const SERVICE_UNIT_TYPES = ['KG', 'ITEM', 'COIN', 'SASET', 'LOAD'] as const;
+export const SERVICE_UNIT_TYPES = ['KG', 'ITEM', 'COIN', 'SASET', 'LOAD', 'JERIGEN'] as const;
 export type ServiceUnitType = (typeof SERVICE_UNIT_TYPES)[number];
 
 /** The commercial bucket — mirrors the `ServiceCategory` Prisma enum. */

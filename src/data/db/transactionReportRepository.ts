@@ -48,6 +48,7 @@ const UNIT_LABEL: Record<string, string> = {
   SASET: 'saset',
   ITEM: 'pcs',
   COIN: 'koin',
+  JERIGEN: 'jerigen',
 };
 
 function groupLabelOf(category: string): string {
