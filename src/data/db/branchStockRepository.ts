@@ -4,6 +4,8 @@ import { NotFoundError } from '../../config/errors';
 import {
   BranchStockView,
   deriveStockStatus,
+  RestockLineResult,
+  RestockStockResult,
   SetStockResult,
   StockMovementListResult,
   StockMovementRecord,
@@ -11,8 +13,10 @@ import {
 import {
   BranchStockRepository,
   MovementRange,
+  RestockInput,
   SetQuantityInput,
 } from '../../domain/branchStock/repository';
+import type { RestockableService } from '../../domain/shared/restockable';
 import { PaginationParams } from '../../utils/pagination';
 import { jakartaDayEnd, jakartaDayStart } from '../../utils/jakartaRange';
 
@@ -279,6 +283,123 @@ export class PrismaBranchStockRepository implements BranchStockRepository {
       select: { id: true, isActive: true },
     });
     return row ?? null;
+  }
+
+  /**
+   * Resolve the services this branch may receive — GLOBAL plus its own rows.
+   *
+   * Mirrors `findRestockServices` in the expense repository on purpose: the two
+   * stock-in paths must accept exactly the same catalogue, and a shared helper
+   * (`assertRestockableServices`) applies the same four rules to both results.
+   */
+  async findRestockableServices(
+    branchId: number,
+    serviceIds: readonly number[]
+  ): Promise<RestockableService[]> {
+    if (serviceIds.length === 0) return [];
+
+    return prisma.service.findMany({
+      where: {
+        id: { in: [...serviceIds] },
+        OR: [{ branchId: null }, { branchId }],
+      },
+      select: {
+        id: true,
+        code: true,
+        name: true,
+        unitType: true,
+        tracksStock: true,
+        isActive: true,
+        branchId: true,
+      },
+    });
+  }
+
+  /**
+   * Add every line to the shelf in ONE transaction.
+   *
+   * Why a transaction: a delivery note is one physical event. If line 3 failed
+   * after lines 1-2 committed, the operator would hold stock the ledger only
+   * partly explains, and there is no way to tell from the data which half
+   * arrived. All or nothing is the only honest outcome.
+   *
+   * The counter is ADDED to, never overwritten: two devices restocking at the
+   * same time each send a delta, and `quantity + delta` composed inside the
+   * transaction cannot lose either receipt. An absolute count would.
+   */
+  async restock(input: RestockInput): Promise<RestockStockResult> {
+    return prisma.$transaction(async (tx) => {
+      const lines: RestockLineResult[] = [];
+
+      for (const line of input.items) {
+        const existing = await tx.branchStock.findUnique({
+          where: {
+            branchId_serviceId: { branchId: input.branchId, serviceId: line.serviceId },
+          },
+        });
+
+        const quantityBefore = existing?.quantity ?? 0;
+        const quantityAfter = quantityBefore + line.quantity;
+
+        if (existing) {
+          await tx.branchStock.update({
+            where: { id: existing.id },
+            data: { quantity: quantityAfter },
+          });
+        } else {
+          await tx.branchStock.create({
+            data: {
+              branchId: input.branchId,
+              serviceId: line.serviceId,
+              quantity: quantityAfter,
+            },
+          });
+        }
+
+        const movement = await tx.stockMovement.create({
+          data: {
+            branchId: input.branchId,
+            serviceId: line.serviceId,
+            // TRANSFER_IN, not PURCHASE: no money left the branch, so calling it
+            // a purchase would put a false cost in the ledger's reason column.
+            type: 'TRANSFER_IN',
+            quantity: line.quantity,
+            quantityBefore,
+            quantityAfter,
+            note: input.note ?? null,
+            createdById: input.createdById ?? null,
+          },
+        });
+
+        const service = await tx.service.findUnique({
+          where: { id: line.serviceId },
+          select: { code: true, name: true, unitType: true, minStock: true },
+        });
+        if (!service) throw new NotFoundError('Service');
+
+        lines.push({
+          serviceId: line.serviceId,
+          code: service.code,
+          name: service.name,
+          unitType: service.unitType,
+          quantity: line.quantity,
+          quantityBefore,
+          quantityAfter,
+          minStock: service.minStock,
+          status: deriveStockStatus(quantityAfter, service.minStock),
+          belowMinStock: quantityAfter <= service.minStock,
+          movementId: movement.id,
+          createdAt: movement.createdAt.toISOString(),
+        });
+      }
+
+      return {
+        branchId: input.branchId,
+        totalLines: lines.length,
+        totalQuantity: lines.reduce((sum, line) => sum + line.quantity, 0),
+        items: lines,
+      };
+    });
   }
 }
 

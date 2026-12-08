@@ -135,3 +135,43 @@ export interface SetStockResult {
   stock: BranchStockView;
   movement: StockMovementRecord | null;
 }
+
+/**
+ * One line of a restock receipt, as the server saw it.
+ *
+ * `quantityBefore`/`quantityAfter` are returned because the caller just changed
+ * a number it never read — without the pair the client has to re-fetch the
+ * matrix to show "296 -> 316", and a re-fetch is a second, later snapshot that
+ * may already include someone else's write.
+ */
+export interface RestockLineResult {
+  serviceId: number;
+  code: string;
+  name: string;
+  unitType: string;
+  /** The delta that was added — always positive. */
+  quantity: number;
+  quantityBefore: number;
+  quantityAfter: number;
+  minStock: number;
+  /** Derived from `quantityAfter`, so the client can colour the row immediately. */
+  status: StockStatus;
+  belowMinStock: boolean;
+  /** The ledger row that explains this line. */
+  movementId: number;
+  createdAt: string;
+}
+
+/**
+ * Outcome of a multi-line restock.
+ *
+ * The whole payload commits or nothing does, so `items` is always either the
+ * full set of lines that were sent or an error — never a partial receipt.
+ */
+export interface RestockStockResult {
+  branchId: number;
+  totalLines: number;
+  /** Sum of the deltas, NOT the shelf total: 20 + 5 sachets received is 25. */
+  totalQuantity: number;
+  items: RestockLineResult[];
+}

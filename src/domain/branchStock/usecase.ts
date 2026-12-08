@@ -21,12 +21,14 @@ import { optionalReadBranchId, requireWriteBranchId, WriteScope } from '../share
 import {
   BranchStockView,
   isStockMovementType,
+  RestockStockResult,
   SetStockResult,
   STOCK_MOVEMENT_TYPES,
   StockMovementListResult,
 } from './entity';
 import { BranchStockRepository } from './repository';
-import { SetBranchStockPayload } from './validation';
+import { RestockStockPayload, SetBranchStockPayload } from './validation';
+import { assertNoDuplicateServiceLines, assertRestockableServices } from '../shared/restockable';
 
 /**
  * Resolve the branch a stock read applies to — or null for the CONSOLIDATED
@@ -88,6 +90,57 @@ export class SetBranchStockUsecase {
     });
 
     return result;
+  }
+}
+
+/**
+ * Receive stock into a branch — the shelf-in path with no money attached.
+ *
+ * The difference from `SetBranchStockUsecase` is the whole point of this class:
+ *
+ *   * `SetBranchStockUsecase` writes an ABSOLUTE count. It answers "what is on
+ *     the shelf now", so it can only ever be as accurate as the person holding
+ *     the clipboard, and two people counting at once overwrite each other.
+ *   * This one writes a DELTA. It answers "what arrived", which is a fact about
+ *     a delivery, not an opinion about a shelf. Adding two receipts always
+ *     yields the sum of both, whoever filed them.
+ *
+ * Nothing here touches money. A branch that PAID for the delivery files
+ * `POST /api/expenses` with `kind: "RESTOCK"`, which writes the expense header
+ * and the same shelf movement in one transaction. Keeping the two apart means a
+ * delivery from the central office does not have to be invented as a fake
+ * expense just to raise the counter.
+ *
+ * The whole payload is validated BEFORE anything is written, so a single bad
+ * line rejects the receipt instead of applying half of it.
+ */
+export class RestockStockUsecase {
+  constructor(private readonly repository: BranchStockRepository) {}
+
+  async execute(
+    payload: RestockStockPayload,
+    scope: WriteScope,
+    createdById?: number | null
+  ): Promise<RestockStockResult> {
+    // The branch comes from the session — never from the payload or the URL.
+    const branchId = requireWriteBranchId(scope, 'restocking a branch shelf');
+
+    const items = payload.items;
+    assertNoDuplicateServiceLines(items);
+    await this.assertRestockable(branchId, items.map((item) => item.serviceId));
+
+    return this.repository.restock({
+      branchId,
+      items: items.map((item) => ({ serviceId: item.serviceId, quantity: item.quantity })),
+      note: payload.note ?? null,
+      createdById: createdById ?? null,
+    });
+  }
+
+  /** The catalogue rules are shared with the expense restock path. */
+  private async assertRestockable(branchId: number, serviceIds: readonly number[]): Promise<void> {
+    const services = await this.repository.findRestockableServices(branchId, serviceIds);
+    assertRestockableServices(services, serviceIds, branchId);
   }
 }
 

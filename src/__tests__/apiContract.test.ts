@@ -554,6 +554,51 @@ describe('docs/apicontractMobile.json', () => {
     expect(screen.notes).toContain('400');
   });
 
+  it('documents the money-free restock receipt as a DELTA, not a shelf count', () => {
+    const screen = contract.stok_restock;
+
+    expect(screen.method).toBe('POST');
+    expect(screen.url).toContain('/api/branch-stocks/restock');
+
+    // The request carries deltas and NOTHING about money: no amount, no cost,
+    // and no branchId — the branch is the session, never the payload.
+    const body = screen.request.body as Record<string, unknown>;
+    expect(body).not.toHaveProperty('branchId');
+    expect(body).not.toHaveProperty('amount');
+    const lines = body.items as Array<Record<string, unknown>>;
+    expect(lines.length).toBeGreaterThan(1);
+    for (const line of lines) {
+      expect(typeof line.serviceId).toBe('number');
+      expect(typeof line.quantity).toBe('number');
+      expect(line.quantity as number).toBeGreaterThan(0);
+      expect(line).not.toHaveProperty('unitCost');
+    }
+
+    // Every sample line proves the arithmetic the client must not redo.
+    const data = screen.response.data as Record<string, unknown>;
+    const items = data.items as Array<Record<string, unknown>>;
+    expect(items.length).toBe(lines.length);
+    let deltaSum = 0;
+    for (const item of items) {
+      expect((item.quantityBefore as number) + (item.quantity as number)).toBe(item.quantityAfter);
+      expect(typeof item.movementId).toBe('number');
+      expect(typeof item.belowMinStock).toBe('boolean');
+      deltaSum += item.quantity as number;
+    }
+
+    // totalQuantity is the sum of the DELTAS. If it were the shelf total the
+    // footer would lie about how much arrived.
+    expect(data.totalQuantity).toBe(deltaSum);
+    expect(data.totalLines).toBe(items.length);
+
+    // The three things a client would otherwise have to guess.
+    expect(screen.notes).toContain('TRANSFER_IN');
+    expect(screen.notes).toContain('NO money');
+    expect(screen.notes).toContain('COMMIT TOGETHER');
+    // ...and the pointer to the path that DOES record a payment.
+    expect(screen.notes).toContain('kind=RESTOCK');
+  });
+
   it('documents the retired-service price rows the kasir list hides on purpose', () => {
     const active = contract.hargaOutlet_resolved;
     const retired = contract.hargaOutlet_resolved_inactive;

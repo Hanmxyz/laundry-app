@@ -2118,6 +2118,84 @@ function screen(url, method, request, response, opts) {
         notes: 'Sets the shelf count. Status derived: HABIS/MENIPIS/AMAN. Movements ledger: GET /api/branch-stocks/movements.',
       },
 
+      /**
+       * The stock-in path that moves NO money.
+       *
+       * Kept separate from `stok_opname` because the two mean opposite things:
+       * opname says "this is what is on the shelf" (absolute), restock says
+       * "this many arrived" (delta). And kept separate from
+       * `pengeluaran_restock_create` because that one records a payment; a
+       * delivery from the central office is not a branch expense.
+       */
+      stok_restock: {
+        url: BASE + '/api/branch-stocks/restock',
+        method: 'POST',
+        request: {
+          header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id },
+          body: {
+            note: 'Central warehouse delivery',
+            items: [
+              { serviceId: 1008, quantity: 2 },
+              { serviceId: 1009, quantity: 12 },
+            ],
+          },
+        },
+        response: {
+          success: true,
+          message: 'Restocked 2 items (+14)',
+          data: {
+            branchId: 2,
+            totalLines: 2,
+            totalQuantity: 14,
+            items: [
+              {
+                serviceId: 1008,
+                code: 'SABUN',
+                name: 'Sabun',
+                unitType: 'SASET',
+                quantity: 2,
+                quantityBefore: 296,
+                quantityAfter: 298,
+                minStock: 5,
+                status: 'AMAN',
+                belowMinStock: false,
+                movementId: 4088,
+                createdAt: '2026-01-01T00:00:00.000Z',
+              },
+              {
+                serviceId: 1009,
+                code: 'DOWNY',
+                name: 'Downy',
+                unitType: 'SASET',
+                quantity: 12,
+                quantityBefore: 442,
+                quantityAfter: 454,
+                minStock: 5,
+                status: 'AMAN',
+                belowMinStock: false,
+                movementId: 4089,
+                createdAt: '2026-01-01T00:00:00.000Z',
+              },
+            ],
+          },
+        },
+        notes:
+          'Stock ARRIVING at the branch, with NO money attached. `quantity` per line is a POSITIVE DELTA the ' +
+          'server ADDS to the counter — never an absolute count. That is the whole difference from PUT ' +
+          '/api/branch-stocks/:serviceId (opname), which overwrites: two devices filing a delivery each send a ' +
+          'delta, so neither can erase the other, while two opname counts at once silently lose one. A paid ' +
+          'delivery must use POST /api/expenses with kind=RESTOCK instead — that is the only path that writes an ' +
+          'expense header (this one writes zero expense rows, so do not look for a cost here). Each line appends ' +
+          'one stock_movements row of type TRANSFER_IN carrying the signed delta plus quantityBefore/quantityAfter, ' +
+          'so the response already has everything needed to render "296 -> 298" without re-fetching the matrix. ' +
+          'ALL LINES COMMIT TOGETHER: one bad line rejects the whole receipt with 400 and nothing is applied — a ' +
+          'partial delivery note is never returned. 400s: duplicate serviceId, quantity 0/negative/fractional, ' +
+          'more than 50 lines, a service that is not stock-tracked, an INACTIVE service, an unknown id, another ' +
+          'branch private item, or a body carrying branchId (the branch comes from the session / X-Branch-Id only, ' +
+          'and a BRANCH-scoped user cannot be redirected by the header). Permission is branchStock.canUpdate — ' +
+          'GUDANG and ADMIN_CABANG; KASIR reads the shelf but is 403 here. 201 on success.',
+      },
+
       mutasiKoin: screen('/api/coin-movements', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, coinMovements.json),
 
       saldoKoin: screen('/api/coin-movements/balance', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': branch.id } }, coinBalance.json),

@@ -13,19 +13,21 @@ import { Request, Response, NextFunction } from 'express';
 import {
   ListBranchStocksUsecase,
   ListStockMovementsUsecase,
+  RestockStockUsecase,
   SetBranchStockUsecase,
 } from '../../domain/branchStock/usecase';
 import { branchStockRepository } from '../../data/db/branchStockRepository';
-import type { SetBranchStockPayload } from '../../domain/branchStock/validation';
+import type { RestockStockPayload, SetBranchStockPayload } from '../../domain/branchStock/validation';
 import { toWriteScope, WriteScope } from '../../domain/shared/tenant';
 import { UnauthorizedError } from '../../config/errors';
 import { getPaginationMeta, parsePagination, PaginationQuery } from '../../utils/pagination';
 import { parseIdParam } from '../../utils/params';
-import { paginatedResponse, successResponse } from '../../utils/response';
+import { paginatedResponse, createdResponse, successResponse } from '../../utils/response';
 
 const listBranchStocksUsecase = new ListBranchStocksUsecase(branchStockRepository);
 const setBranchStockUsecase = new SetBranchStockUsecase(branchStockRepository);
 const listStockMovementsUsecase = new ListStockMovementsUsecase(branchStockRepository);
+const restockStockUsecase = new RestockStockUsecase(branchStockRepository);
 
 /** The branch a WRITE may target, taken from the SESSION only. */
 function writeScope(req: Request): WriteScope {
@@ -83,6 +85,40 @@ export const setBranchStock = async (
       : `Stock unchanged: ${result.stock.name} already ${result.stock.quantity}`;
 
     return void successResponse(res, result, message);
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * POST /api/branch-stocks/restock
+ *
+ * Stock ARRIVING at the branch. Every line is a positive DELTA and the server
+ * does the addition, so the client never sends an absolute count it could only
+ * have guessed. Nothing here records money: a paid delivery goes through
+ * `POST /api/expenses` with `kind: "RESTOCK"` instead.
+ *
+ * All lines commit together or none do — the response is never a partial
+ * receipt.
+ */
+export const restockBranchStock = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const result = await restockStockUsecase.execute(
+      req.body as RestockStockPayload,
+      writeScope(req),
+      req.user?.id ?? null
+    );
+
+    const message =
+      result.totalLines === 1
+        ? `Restocked 1 item (+${result.totalQuantity})`
+        : `Restocked ${result.totalLines} items (+${result.totalQuantity})`;
+
+    return void createdResponse(res, result, message);
   } catch (err) {
     next(err);
   }

@@ -15,8 +15,9 @@ import { NotFoundError, ValidationError } from '../../config/errors';
 import { PaginationParams } from '../../utils/pagination';
 import { requireWriteBranchId, WriteScope } from '../shared/tenant';
 import { ExpenseKind, ExpenseListResult, ExpenseView } from './entity';
-import { CreateExpenseInput, ExpenseRepository, RestockServiceInfo } from './repository';
+import { CreateExpenseInput, ExpenseRepository } from './repository';
 import { assertNoDuplicateServices, computeRestockAmount } from './restock';
+import { assertRestockableServices } from '../shared/restockable';
 import { CreateExpensePayload, ExpenseStatusPayload } from './validation';
 
 export class ListExpensesUsecase {
@@ -87,43 +88,15 @@ export class CreateExpenseUsecase {
   }
 
   /**
-   * Every line must name a service this branch may buy: an active,
-   * stock-tracked ITEM that is either GLOBAL (branch_id NULL) or owned by the
-   * write branch. Anything else is a 400 that names the service — a foreign
-   * branch's private item simply does not resolve, which keeps the lookup
-   * branch-filtered rather than trusting the id in the payload.
+   * Every line must name a service this branch may buy.
+   *
+   * The four rules live in `assertRestockableServices` because the shelf-in
+   * endpoint (`POST /api/branch-stocks/restock`) must accept exactly the same
+   * catalogue: only the money differs between the two paths, not the shelf.
    */
   private async assertBuyableServices(branchId: number, serviceIds: readonly number[]): Promise<void> {
     const services = await this.repository.findRestockServices(branchId, serviceIds);
-    const byId = new Map<number, RestockServiceInfo>(services.map((service) => [service.id, service]));
-
-    for (const serviceId of serviceIds) {
-      const service = byId.get(serviceId);
-
-      if (!service) {
-        throw new ValidationError(
-          `serviceId ${serviceId} is not available in this branch: no such service, ` +
-            'or it belongs to another branch.'
-        );
-      }
-      if (!service.tracksStock) {
-        throw new ValidationError(
-          `serviceId ${serviceId} (${service.code} ${service.name}) does not track stock, ` +
-            'so it cannot be bought as a restock line.'
-        );
-      }
-      if (!service.isActive) {
-        throw new ValidationError(
-          `serviceId ${serviceId} (${service.code} ${service.name}) is inactive and cannot be restocked.`
-        );
-      }
-      // Defence in depth: the repository already filters to global + own rows.
-      if (service.branchId !== null && service.branchId !== branchId) {
-        throw new ValidationError(
-          `serviceId ${serviceId} (${service.code} ${service.name}) belongs to another branch.`
-        );
-      }
-    }
+    assertRestockableServices(services, serviceIds, branchId);
   }
 }
 
