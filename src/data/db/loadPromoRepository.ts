@@ -5,7 +5,7 @@
  *
  *   totalLoads  — SUM(order_items.qty) over the customer's LOAD lines in this
  *                 branch, on notas that are not CANCELLED;
- *   rewardsUsed — COUNT(order_items) with discount_amount > 0 on those same
+ *   rewardsUsed — COUNT(order_items) carrying a LOAD reward LABEL on those same
  *                 notas (at most one reward per nota by rule, so counting rows
  *                 equals counting notas).
  *
@@ -56,14 +56,16 @@ export async function loadPromoCounters(
       },
       _sum: { qty: true },
     }),
-    // Deliberately NOT filtered on unit_type: the rule is "one reward per
-    // nota", and the row that carries the discount is the LOAD line. Counting
-    // any discounted line keeps the arithmetic honest even if a future writer
-    // attaches the label to a sibling line.
+    // Counted by the LABEL, not by `discount_amount > 0`: since Phase 2 a line
+    // can carry a catalogue promo discount without being a reward, and counting
+    // those would silently consume the member's balance. `discount_label` is
+    // written ONLY when a LOAD reward lands on the line, so it is the exact
+    // marker of "this nota spent a reward". Not filtered on unit_type either:
+    // the rule is "one reward per nota", and the label follows the reward.
     client.orderItem.count({
       where: {
         order: orderScope,
-        discountAmount: { gt: 0 },
+        discountLabel: { not: null },
       },
     }),
   ]);

@@ -858,4 +858,29 @@ describe('docs/apicontractMobile.json', () => {
       expect(member.response.data, key).toHaveProperty(key);
     }
   });
+
+  it('exposes the per-line money split on a nota, so the client can print a discount', () => {
+    // Phase 2 moved the discount basis to GROSS and started writing the split on
+    // every line. A client that only knows `subtotal` cannot render
+    // "7.000 -> 0" on the receipt, and cannot show WHICH load was the free one,
+    // so the three fields are part of the contract now.
+    const item = contract.notaDetail.response.data.items[0];
+
+    for (const key of ['grossAmount', 'discountAmount', 'discountLabel']) {
+      expect(item, key).toHaveProperty(key);
+    }
+
+    // `grossAmount` is the pre-discount price of the line and `subtotal` is what
+    // the customer actually pays for it — the difference is the discount, which
+    // keeps `sum(subtotal) = orders.total` true on a nota with no manual
+    // nota-level discount.
+    expect(
+      Math.round(Number(item.grossAmount) * 100) - Math.round(Number(item.discountAmount) * 100)
+    ).toBe(Math.round(Number(item.subtotal) * 100));
+
+    // `discountLabel` is null unless a LOAD reward landed on that exact line; the
+    // captured example runs with the shipped policy (`is_active = 0`), so null is
+    // the honest value here. A client must treat it as optional, not as a string.
+    expect(item.discountLabel === null || typeof item.discountLabel === 'string').toBe(true);
+  });
 });

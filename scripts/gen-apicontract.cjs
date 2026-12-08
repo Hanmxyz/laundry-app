@@ -1075,6 +1075,8 @@ function screen(url, method, request, response, opts) {
           'becomeMember=true (kasir checkbox "mau jadi member"): walk-in auto-creates a member customer row (CUST-NNN, is_member=1) linked to the nota in the same transaction; an existing customerId is flipped to member',
           'instant-DONE: a nota whose lines have no FULL_SERVICE and no EXPRESS service is born status DONE with finishedAt (self-service wash — skips the production queue); mixed nota follows RECEIVED->PROCESSING->DONE->PICKED_UP as usual',
           'statusBayar: LUNAS | BAYAR_BELAKANG; statusProduksi chain: RECEIVED->PROCESSING->DONE->PICKED_UP',
+          'each returned item carries grossAmount (pre-discount price), discountAmount (catalogue promo + LOAD reward on that line) and discountLabel (POTONGAN LOAD KE-<n>, null unless a member LOAD reward landed on it); item.subtotal is the NET for that line, so sum(items.subtotal) = orders.total whenever no manual nota-level discount was sent',
+          'the member LOAD reward is applied server-side at create time: at most ONE line per nota (the most expensive LOAD line), capped at what that line still owes with the residue forfeited, and it only fires when the settings policy is active, the customer is a member and a reward is available — never compute it on the device',
         ].join('; '),
       },
 

@@ -597,27 +597,46 @@ describe('order create under override + promos', () => {
     expect(res.status).toBe(201);
     state.orderPromo = res.body.data.id as number;
 
-    const items = res.body.data.items as { serviceId: number; unitPrice: string; subtotal: string }[];
+    const items = res.body.data.items as {
+      serviceId: number;
+      unitPrice: string;
+      subtotal: string;
+      grossAmount: string;
+      discountAmount: string;
+    }[];
 
     // svcKg: override 8000, PERSENTASE 10% -> gross 8000, discount 800.
     const kg = items.find((i) => i.serviceId === fx.svcKg);
     expect(Number(kg?.unitPrice)).toBe(8000);
+    expect(Number(kg?.grossAmount)).toBe(8000);
+    expect(Number(kg?.discountAmount)).toBe(800);
     expect(Number(kg?.subtotal)).toBe(7200);
 
     // svcItem: override 6000 x 2, JUMLAH 1000 -> gross 12000, discount 1000.
     const item = items.find((i) => i.serviceId === fx.svcItem);
     expect(Number(item?.unitPrice)).toBe(6000);
+    expect(Number(item?.grossAmount)).toBe(12000);
+    expect(Number(item?.discountAmount)).toBe(1000);
     expect(Number(item?.subtotal)).toBe(11000);
 
     // svcPlain: no override, the stale-window promo must NOT fire.
     const plain = items.find((i) => i.serviceId === fx.svcPlain);
     expect(Number(plain?.unitPrice)).toBe(7000);
+    expect(Number(plain?.grossAmount)).toBe(7000);
+    expect(Number(plain?.discountAmount)).toBe(0);
     expect(Number(plain?.subtotal)).toBe(7000);
 
-    // Order-level totals: subtotal = post-promo lines, discount = promos only.
-    expect(Number(res.body.data.subtotal)).toBe(25200);
+    // Order-level totals: subtotal is the GROSS sum, discount is what came off
+    // once. The line subtotals are already net, so summing them here (the old
+    // basis) took the promo off twice and wrote 25200 / 1800 / 23400.
+    expect(Number(res.body.data.subtotal)).toBe(27000);
     expect(Number(res.body.data.discount)).toBe(1800);
-    expect(Number(res.body.data.total)).toBe(23400);
+    expect(Number(res.body.data.total)).toBe(25200);
+
+    // The invariant the per-item settlement screen relies on.
+    expect(items.reduce((sum, line) => sum + Number(line.subtotal), 0)).toBe(
+      Number(res.body.data.total)
+    );
   }, 30_000);
 
   it('a client-supplied price that disagrees with the override is a 400', async () => {
@@ -680,9 +699,11 @@ describe('promo deactivation is never retroactive', () => {
     expect(Number(kg?.subtotal)).toBe(8000); // no PERSENTASE discount anymore
 
     // The JUMLAH promo is still ACTIVE, so the order discount is 1000 only.
-    expect(Number(res.body.data.subtotal)).toBe(19000);
+    // Subtotal is the GROSS sum (8000 + 12000) since the basis fix; the line
+    // subtotals below it are already net, and total is gross minus discount.
+    expect(Number(res.body.data.subtotal)).toBe(20000);
     expect(Number(res.body.data.discount)).toBe(1000);
-    expect(Number(res.body.data.total)).toBe(18000);
+    expect(Number(res.body.data.total)).toBe(19000);
   }, 30_000);
 });
 

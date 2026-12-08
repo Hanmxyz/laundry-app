@@ -23,7 +23,28 @@ export interface OrderItemView {
   name: string;
   qty: string;
   unitPrice: string;
+  /**
+   * The NET the customer pays for THIS line: `grossAmount - discountAmount`.
+   * Summed over the lines it equals `orders.total` on every nota the POS writes,
+   * which is the invariant a per-item settlement screen is built on. The one
+   * exception is a MANUAL nota-level discount (`POST /api/orders` `discount`):
+   * it is not allocated to any line, so the line sum then exceeds `total` by
+   * exactly that amount.
+   */
   subtotal: string;
+  /** The line price BEFORE any discount (qty x unitPrice). */
+  grossAmount: string;
+  /**
+   * Everything taken off this line: the catalogue promo that won it plus the
+   * member LOAD reward, when one landed here.
+   */
+  discountAmount: string;
+  /**
+   * The LOAD reward's label (`POTONGAN LOAD KE-<n>`), or null when this line
+   * carries no reward. A receipt prints it as the reason for the cut; the
+   * catalogue promo has no per-line label.
+   */
+  discountLabel: string | null;
   notes: string | null;
 }
 

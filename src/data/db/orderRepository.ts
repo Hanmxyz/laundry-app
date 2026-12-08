@@ -18,6 +18,9 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database';
 import { ConflictError, NotFoundError, ValidationError } from '../../config/errors';
 import { loyaltyCounters } from './loyaltyRepository';
+import { loadPromoCounters } from './loadPromoRepository';
+import { rewardsAvailableOf } from '../../domain/loadPromo/usecase';
+import { planLoadReward } from '../../domain/orders/loadPromoReward';
 import {
   OrderItemView,
   OrderListResult,
@@ -56,6 +59,11 @@ interface ResolvedLine {
   name: string;
   qty: string;
   unitPrice: string;
+  /**
+   * The NET the customer pays for this line: `grossSubtotal - discountAmount`.
+   * This is what is persisted on `order_items.subtotal`, so
+   * `SUM(order_items.subtotal) = orders.total` holds by construction.
+   */
   subtotal: string;
   notes: string | null;
   /** tracksStock services move the shelf; coinOut > 0 moves the coin drawer. */
@@ -65,8 +73,20 @@ interface ResolvedLine {
   category: string;
   /** The resolved-line subtotal BEFORE the promo discount (snapshot of gross). */
   grossSubtotal: string;
-  /** The winning promo's discount for this line; "0.00" when none matched. */
+  /** The winning CATALOGUE promo's discount for this line; "0.00" when none matched. */
   promoDiscount: string;
+  /**
+   * The service's unit type (LOAD / KG / ITEM / COIN / SASET / JERIGEN). Only a
+   * LOAD line can take the member reward, so the decision needs it on the line
+   * rather than a second catalogue lookup at write time.
+   */
+  unitType: string;
+  /** The member LOAD reward taken off this line; "0.00" when this line has none. */
+  loadReward: string;
+  /** The label printed beside the reward, or null when this line carries none. */
+  discountLabel: string | null;
+  /** EVERYTHING taken off this line: catalogue promo + LOAD reward. */
+  discountAmount: string;
 }
 
 /**
@@ -107,6 +127,15 @@ function userIdsOf(row: OrderWithRelations): Array<number | null> {
   return [row.createdById, ...row.payments.map((payment) => payment.receivedById)];
 }
 
+/**
+ * One order line on the wire.
+ *
+ * `subtotal` is the NET the customer pays for the line (gross minus every
+ * discount bound to it) and `grossAmount` is the price BEFORE any discount, so
+ * a receipt can print "7.000 -> 0" for a free load instead of a bare zero.
+ * `discountAmount` is what came off this line (catalogue promo + LOAD reward)
+ * and `discountLabel` names the reward when one landed here — null otherwise.
+ */
 function toItemView(row: Prisma.OrderItemGetPayload<object>): OrderItemView {
   return {
     id: row.id,
@@ -115,6 +144,9 @@ function toItemView(row: Prisma.OrderItemGetPayload<object>): OrderItemView {
     qty: String(row.qty),
     unitPrice: String(row.unitPrice),
     subtotal: String(row.subtotal),
+    grossAmount: String(row.grossAmount),
+    discountAmount: String(row.discountAmount),
+    discountLabel: row.discountLabel,
     notes: row.notes,
   };
 }
@@ -535,18 +567,30 @@ export class PrismaOrderRepository implements OrderRepository {
         paidAmount = '0.00';
         bbAmount = '0.00';
       } else {
-        // ── The paid path, untouched ───────────────────────────────────────
+        // ── The paid path ─────────────────────────────────────────────────
         lines = await this.resolveLines(tx, input);
 
-        // The nota's subtotal is summed over the POST-promo line subtotals, so it
-        // already excludes what the promos took off. The order-level `discount`
-        // column therefore carries the MANUAL amount PLUS the accumulated promo
-        // discounts — the DB CHECK `total = subtotal - discount` stays true on
-        // exactly the values written, and `discount` remains the one number a
-        // receipt prints as "what came off".
-        subtotal = sumMoney(lines.map((line) => line.subtotal));
+        // ── Wave 13 Phase 2: the member LOAD reward ───────────────────────
+        // Computed and written INSIDE this transaction, after the lines are
+        // priced and before any total is summed, so the reward is part of the
+        // nota it discounts rather than a second write that can disagree.
+        await this.applyLoadReward(tx, input, customerId, lines);
 
-        const promoTotal = sumMoney(lines.map((line) => line.promoDiscount));
+        // The nota's subtotal is the GROSS sum. The promos are NOT taken off it
+        // here — they live in `discount`, once. Summing the POST-promo line
+        // subtotals instead subtracted every promo twice and under-billed the
+        // customer by exactly the promo amount (8.000-800 + 12.000-1.000 +
+        // 7.000 wrote 25.200 / 1.800 / 23.400 when the customer owed 25.200).
+        //
+        // Invariant kept: SUM(order_items.subtotal) = orders.total whenever the
+        // nota carries no manual nota-level discount, because each line's
+        // subtotal is its net (gross - its own discounts) and
+        // total = gross sum - every line's discount. A manual discount is NOT
+        // allocated to a line, so with one present the line sum exceeds total by
+        // exactly that amount.
+        subtotal = sumMoney(lines.map((line) => line.grossSubtotal));
+
+        const promoTotal = sumMoney(lines.map((line) => line.discountAmount));
         discount = sumMoney([input.discount, promoTotal]);
 
         if (compareMoney(discount, subtotal) > 0) {
@@ -632,7 +676,14 @@ export class PrismaOrderRepository implements OrderRepository {
               name: line.name,
               qty: line.qty,
               unitPrice: line.unitPrice,
+              // `subtotal` is the NET the customer pays for this line and
+              // `grossAmount` the price before any discount, so
+              // SUM(order_items.subtotal) = orders.total stays true and the
+              // receipt can still show what the line cost before the cut.
               subtotal: line.subtotal,
+              grossAmount: line.grossSubtotal,
+              discountAmount: line.discountAmount,
+              discountLabel: line.discountLabel,
               notes: line.notes,
             })),
           },
@@ -668,6 +719,73 @@ export class PrismaOrderRepository implements OrderRepository {
 
       return toOrderView(stored, await resolveUserNames(userIdsOf(stored)));
     });
+  }
+
+  /**
+   * Apply the member LOAD reward to the MOST EXPENSIVE LOAD line of this nota.
+   *
+   * Everything here is read inside the caller's transaction, because the
+   * balance this spends is DERIVED from the ledger: `loadPromoCounters` counts
+   * the loads already served and the rewards already marked. Reading it outside
+   * the write it protects would let two tills spend the same last reward, so the
+   * customer row is locked FOR UPDATE (the same serialisation the loyalty free
+   * path uses) before the counters are read.
+   *
+   * The gates, in order — each one is a reason to write nothing at all:
+   *
+   *   1. the settings singleton exists and `is_active` is true. A MISSING row
+   *      skips silently: a half-applied migration must never block a sale, and
+   *      the read side is where a missing singleton is worth shouting about;
+   *   2. the nota points at a customer (`customer_id` is not null) and that
+   *      customer is a MEMBER. A walk-in accrues nothing and earns nothing;
+   *   3. a reward is actually available (`rewardsAvailableOf` > 0);
+   *   4. at least one LOAD line still owes something after its own promo.
+   *
+   * The reward is a fixed nominal, capped at what the chosen line owes. The
+   * residue is FORFEITED — it is never spread over the sibling lines, and a
+   * second LOAD line in the same nota stays at full price (it still counts
+   * toward the next reward, because the counter counts loads served).
+   */
+  private async applyLoadReward(
+    tx: Prisma.TransactionClient,
+    input: CreateOrderInput,
+    customerId: number | null,
+    lines: ResolvedLine[]
+  ): Promise<void> {
+    if (customerId === null) return;
+
+    const settings = await tx.loadPromoSettings.findUnique({ where: { id: 1 } });
+    if (!settings || !settings.isActive) return;
+
+    const customer = await tx.customer.findFirst({
+      where: { id: customerId, branchId: input.branchId },
+      select: { id: true, isMember: true },
+    });
+    if (!customer || !customer.isMember) return;
+
+    // Serialise the two-tills race on this customer's balance. Cheap, and only
+    // taken when the promo is actually on — the shipped default (is_active = 0)
+    // returns above without touching a lock.
+    await tx.$queryRaw`SELECT id FROM customers WHERE id = ${customerId} FOR UPDATE`;
+
+    const { totalLoads, rewardsUsed } = await loadPromoCounters(tx, customerId, input.branchId);
+    const available = rewardsAvailableOf(totalLoads, rewardsUsed, settings.paidLoadsBefore);
+    if (available <= 0) return;
+
+    const plan = planLoadReward(lines, settings.rewardAmount.toFixed(2));
+    if (plan === null) return;
+
+    const line = lines[plan.index];
+
+    // The ordinal is the position of the load being made free, counted BEFORE
+    // this nota is written: with B = 5 and 5 loads already served, this is
+    // "POTONGAN LOAD KE-6". It is a label, not a number any logic reads back.
+    line.loadReward = plan.applied;
+    line.discountLabel = `POTONGAN LOAD KE-${totalLoads + 1}`;
+    // Keep the catalogue promo and the reward as separate numbers on the line,
+    // so a receipt can print both and `discount_amount` stays the total.
+    line.discountAmount = sumMoney([line.promoDiscount, line.loadReward]);
+    line.subtotal = subtractMoney(line.grossSubtotal, line.discountAmount);
   }
 
   /**
@@ -755,6 +873,12 @@ export class PrismaOrderRepository implements OrderRepository {
         category: service.category,
         grossSubtotal: '0.00',
         promoDiscount: '0.00',
+        // Filled even on the free path: the field is part of the line's shape,
+        // and a resolver that leaves it undefined would only fail later.
+        unitType: service.unitType,
+        loadReward: '0.00',
+        discountLabel: null,
+        discountAmount: '0.00',
       });
     }
 
@@ -924,6 +1048,12 @@ export class PrismaOrderRepository implements OrderRepository {
         category: service.category,
         grossSubtotal: resolved.grossSubtotal,
         promoDiscount: resolved.discount,
+        unitType: service.unitType,
+        // The LOAD reward is decided at NOTA level (one per nota, most expensive
+        // LOAD line) after every line is priced, so it starts empty here.
+        loadReward: '0.00',
+        discountLabel: null,
+        discountAmount: resolved.discount,
       });
     }
 
