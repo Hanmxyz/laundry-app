@@ -16,7 +16,7 @@ import { compareMoney, sumMoney, subtractMoney } from '../shared/money';
 import { normalizeIndonesianPhone } from '../shared/phone';
 import { requireWriteBranchId, WriteScope } from '../shared/tenant';
 import { shiftTemplateRepository } from '../../data/db/shiftTemplateRepository';
-import { OrderListResult, OrderStatus, OrderView, ReceiptView } from './entity';
+import { NotaPreviewView, OrderListResult, OrderStatus, OrderView, ReceiptView } from './entity';
 import {
   ApplyPaymentInput,
   CreateOrderInput,
@@ -70,6 +70,99 @@ export class GetOrderUsecase {
   }
 }
 
+/**
+ * Turn a validated payload into the repository's input — the ONE mapping shared
+ * by `create` and `preview`.
+ *
+ * WHY IT IS SHARED: the shift template and the business date are resolved here,
+ * from the wall clock and the branch scope. Two copies of this mapping would
+ * eventually disagree — a shift boundary crossed between the two calls, or a
+ * branch resolved from a different scope — and the preview would then quote a
+ * total belonging to a nota filed under another day, in another drawer's recap.
+ * A preview that prices a different nota than the create writes is worse than no
+ * preview at all, so both usecases call this and nothing else builds the input.
+ *
+ * `subject` only shapes the "wrong branch" error message: a preview is not a
+ * write, and telling a cashier they cannot WRITE an order when they were merely
+ * pricing one would send them to the wrong help desk.
+ */
+async function resolveInput(
+  payload: CreateOrderPayload,
+  scope: WriteScope,
+  actorId: number | null,
+  now: Date,
+  subject = 'writing an order'
+): Promise<CreateOrderInput> {
+  const branchId = requireWriteBranchId(scope, subject);
+
+  // A nota always prints a name. Either the customer row supplies it, or the
+  // cashier types it for a walk-in; an order with no name is an order nobody
+  // can hand the laundry back to.
+  // `== null` on purpose: the form sends `customerId: null` for a walk-in, so
+  // a strict `=== undefined` would let a nameless null-customerId nota through
+  // this guard and only fail later, inside the transaction.
+  if (payload.customerId == null && !payload.customerName) {
+    throw new ValidationError(
+      'Send customerId for a registered customer, or customerName for a walk-in. ' +
+        'Every nota carries a name.'
+    );
+  }
+
+  // Resolve the shift template server-side: the ACTIVE template whose
+  // [start_time, end_time) window contains the current Jakarta wall-clock
+  // time. Overlap between ACTIVE templates is forbidden by the CRUD layer,
+  // so at most one row matches.
+  const minutes = jakartaMinutesOfDay(now);
+  const covering = await shiftTemplateRepository.findActiveCovering(branchId, minutes);
+  if (covering.length === 0) {
+    // The same 409 for a preview as for a create, deliberately: a branch with no
+    // covering shift cannot sell at all right now, and the till should learn that
+    // while the cart is still on screen rather than after the customer pays.
+    throw new ConflictError(
+      'No shift covers the current time in this branch. Define a shift template whose window ' +
+        'includes now, or activate an existing one.'
+    );
+  }
+  const shift = covering[0];
+  const shiftId = shift.id;
+
+  return {
+    branchId,
+    customerId: payload.customerId ?? null,
+    customerName: payload.customerName ?? null,
+    // Zod has already refused an implausible number, so this is a pure
+    // normalisation; an absent/empty value simply means "no phone known".
+    customerPhone: payload.customerPhone ? normalizeIndonesianPhone(payload.customerPhone) : null,
+    promisedAt: payload.promisedAt ? new Date(payload.promisedAt) : null,
+    discount: payload.discount ?? '0',
+    notes: payload.notes ?? null,
+    items: payload.items.map((item) => ({
+      serviceId: item.serviceId,
+      qty: item.qty,
+      unitPrice: item.unitPrice,
+      notes: item.notes,
+      // Whether the cashier ticked "bayar sekarang" for this line. Default
+      // false, so a client that never sends it keeps the old behaviour.
+      settle: item.settle,
+    })),
+    payments: (payload.payments ?? []).map((payment) => ({
+      method: payment.method,
+      amount: payment.amount,
+      tenderedAmount: payment.tenderedAmount,
+      reference: payment.reference,
+    })),
+    // The business date is the date the SHIFT opened, not today's calendar
+    // date: a 22:00-08:00 shift sells across midnight, and stamping the
+    // post-midnight half with the next date would file those notas outside
+    // the drawer recap of the shift that earned them.
+    businessDate: shiftBusinessDate(now, hhmmToMinutes(shift.startTime), hhmmToMinutes(shift.endTime)),
+    shiftId,
+    createdById: actorId,
+    useFree: payload.useFree === true,
+    becomeMember: payload.becomeMember === true,
+  };
+}
+
 export class CreateOrderUsecase {
   constructor(private readonly repository: OrderRepository) {}
 
@@ -79,73 +172,31 @@ export class CreateOrderUsecase {
     actorId: number | null,
     now: Date = new Date()
   ): Promise<OrderView> {
-    const branchId = requireWriteBranchId(scope, 'writing an order');
+    return this.repository.create(await resolveInput(payload, scope, actorId, now));
+  }
+}
 
-    // A nota always prints a name. Either the customer row supplies it, or the
-    // cashier types it for a walk-in; an order with no name is an order nobody
-    // can hand the laundry back to.
-    // `== null` on purpose: the form sends `customerId: null` for a walk-in, so
-    // a strict `=== undefined` would let a nameless null-customerId nota through
-    // this guard and only fail later, inside the transaction.
-    if (payload.customerId == null && !payload.customerName) {
-      throw new ValidationError(
-        'Send customerId for a registered customer, or customerName for a walk-in. ' +
-          'Every nota carries a name.'
-      );
-    }
+/**
+ * Price a cart for the till WITHOUT writing anything.
+ *
+ * Same payload, same shift resolution, same business date, same money path as
+ * `CreateOrderUsecase` — only the repository entry point differs (`preview`
+ * instead of `create`), and that entry point calls the same `computeNota`. That
+ * is the whole design: the number the cashier shows the customer before taking
+ * cash is produced by the code that will charge them.
+ */
+export class PreviewOrderUsecase {
+  constructor(private readonly repository: OrderRepository) {}
 
-    // Resolve the shift template server-side: the ACTIVE template whose
-    // [start_time, end_time) window contains the current Jakarta wall-clock
-    // time. Overlap between ACTIVE templates is forbidden by the CRUD layer,
-    // so at most one row matches.
-    const minutes = jakartaMinutesOfDay(now);
-    const covering = await shiftTemplateRepository.findActiveCovering(branchId, minutes);
-    if (covering.length === 0) {
-      throw new ConflictError(
-        'No shift covers the current time in this branch. Define a shift template whose window ' +
-          'includes now, or activate an existing one.'
-      );
-    }
-    const shift = covering[0];
-    const shiftId = shift.id;
-
-    const input: CreateOrderInput = {
-      branchId,
-      customerId: payload.customerId ?? null,
-      customerName: payload.customerName ?? null,
-      // Zod has already refused an implausible number, so this is a pure
-      // normalisation; an absent/empty value simply means "no phone known".
-      customerPhone: payload.customerPhone ? normalizeIndonesianPhone(payload.customerPhone) : null,
-      promisedAt: payload.promisedAt ? new Date(payload.promisedAt) : null,
-      discount: payload.discount ?? '0',
-      notes: payload.notes ?? null,
-      items: payload.items.map((item) => ({
-        serviceId: item.serviceId,
-        qty: item.qty,
-        unitPrice: item.unitPrice,
-        notes: item.notes,
-        // Whether the cashier ticked "bayar sekarang" for this line. Default
-        // false, so a client that never sends it keeps the old behaviour.
-        settle: item.settle,
-      })),
-      payments: (payload.payments ?? []).map((payment) => ({
-        method: payment.method,
-        amount: payment.amount,
-        tenderedAmount: payment.tenderedAmount,
-        reference: payment.reference,
-      })),
-      // The business date is the date the SHIFT opened, not today's calendar
-      // date: a 22:00-08:00 shift sells across midnight, and stamping the
-      // post-midnight half with the next date would file those notas outside
-      // the drawer recap of the shift that earned them.
-      businessDate: shiftBusinessDate(now, hhmmToMinutes(shift.startTime), hhmmToMinutes(shift.endTime)),
-      shiftId,
-      createdById: actorId,
-      useFree: payload.useFree === true,
-      becomeMember: payload.becomeMember === true,
-    };
-
-    return this.repository.create(input);
+  async execute(
+    payload: CreateOrderPayload,
+    scope: WriteScope,
+    actorId: number | null,
+    now: Date = new Date()
+  ): Promise<NotaPreviewView> {
+    return this.repository.preview(
+      await resolveInput(payload, scope, actorId, now, 'previewing an order')
+    );
   }
 }
 

@@ -14,6 +14,7 @@ import {
   getOrder,
   getOrderReceipt,
   listOrders,
+  previewOrder,
   updateOrderStatus,
 } from '../../http/orderHandler';
 import { createVoidRequest } from '../../http/voidRequestHandler';
@@ -39,6 +40,26 @@ router.post(
   ...resolveScope,
   validateBody(createOrderSchema),
   createOrder
+);
+
+/**
+ * POST /api/orders/preview — the SAME body as POST /api/orders, priced and
+ * validated, writing nothing.
+ *
+ * Read-only, and it reuses `createOrderSchema` verbatim rather than owning a
+ * second schema: two schemas would eventually accept different bodies, and the
+ * till would then preview a cart it cannot create (or worse, create one it never
+ * previewed). One schema, one body, one money path.
+ *
+ * Declared right after `POST /` so the two sit together and nobody adds a body
+ * field to one without seeing the other.
+ */
+router.post(
+  '/preview',
+  ...checkPermission('orders', 'canCreate'),
+  ...resolveScope,
+  validateBody(createOrderSchema),
+  previewOrder
 );
 
 /** GET /api/orders/:id/receipt — MUST stay above `/:id`. */

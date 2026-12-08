@@ -71,6 +71,147 @@ export interface OrderItemView {
   notes: string | null;
 }
 
+/**
+ * One line of a PRICED CART (`POST /api/orders/preview`), before any nota exists.
+ *
+ * Deliberately mirrors `OrderItemView` minus the persisted ids, and with the
+ * same field NAMES, so the Android till renders a cart line and a nota line with
+ * ONE renderer: the preview is not a different document from the receipt, it is
+ * the receipt before it was written. A second vocabulary here would mean the
+ * cashier's cart and the customer's paper could disagree about what a field
+ * means while both look right.
+ *
+ * The two money fields that matter at the counter:
+ *
+ *   - `subtotal` / `netAmount` are the NET for this line (gross minus every
+ *     discount on it), which is what the customer actually pays;
+ *   - `discountLabel` names the member LOAD reward when one landed here
+ *     (`POTONGAN LOAD KE-<n>`), null otherwise. It is the ONLY way the till can
+ *     explain to the customer why a load came out cheaper than the price list.
+ */
+export interface NotaPreviewLine {
+  serviceId: number;
+  name: string;
+  /** `KG`, `LOAD`, `COIN`, `JERIGEN`, `PIECE` — joined from the service, as on a nota line. */
+  unitType: string | null;
+  qty: string;
+  unitPrice: string;
+  /** The NET the customer pays for this line: `grossAmount - discountAmount`. */
+  subtotal: string;
+  /** The line price BEFORE any discount (qty x unitPrice). */
+  grossAmount: string;
+  /** Everything taken off this line: catalogue promo + the member LOAD reward. */
+  discountAmount: string;
+  /** The LOAD reward's label, or null when this line carries no reward. */
+  discountLabel: string | null;
+  /** Gross minus every discount on the line — the amount a payment must name. */
+  netAmount: string;
+  /** Position the line would take on the printed nota (the request array order). */
+  sortOrder: number;
+  notes: string | null;
+  /**
+   * Echo of what the cashier ticked ("bayar sekarang") for this line. A preview
+   * must not invent or drop it: the till draws the checkbox from the same state
+   * it sent, and a silently-flipped flag would make the screen disagree with
+   * the request that produced the numbers beside it.
+   */
+  settle: boolean;
+}
+
+/**
+ * A cart, priced and validated exactly as `POST /api/orders` would price and
+ * validate it — but with nothing written.
+ *
+ * WHY THIS EXISTS: the member LOAD reward is decided SERVER-SIDE from the
+ * ledger (how many loads this customer has paid for, how many rewards they have
+ * already spent) and lands on ONE cart line the server picks. A till cannot
+ * compute it, and until this route existed it did not try: it quoted the full
+ * price, took the cash, and then `POST /api/orders` answered 400 "the payments
+ * add up to X but the nota totals Y" — with the customer already holding out
+ * the money. This payload is the answer the cashier shows BEFORE any cash moves.
+ *
+ * It is NOT a reservation. The counters are re-derived and the customer row
+ * locked inside the create transaction, so another till can spend the reward
+ * between a preview and a create; a 400 there means "preview again", never
+ * "retry the same body".
+ */
+export interface NotaPreviewView {
+  /** The shop the nota would belong to, for the header the till prints. */
+  branch: {
+    id: number;
+    code: string;
+    name: string;
+    address: string | null;
+    phone: string | null;
+  } | null;
+  shiftId: number;
+  /** Display name of the covering shift (`PAGI`, `SORE`, ...). */
+  shiftName: string;
+  businessDate: string;
+  customer: {
+    /**
+     * Null for a walk-in. Also null when the cashier ticked "daftar sebagai
+     * member" for a walk-in: the row is minted by the create, so at cart time
+     * there is no id to report yet — `becomesMember` says it is coming.
+     */
+    id: number | null;
+    name: string;
+    code: string | null;
+    phone: string | null;
+    /**
+     * EFFECTIVE membership for this nota: true when the customer already is a
+     * member, or when the cashier ticked `becomeMember` (which unlocks the LOAD
+     * reward in this same nota). Not the stored flag — see `becomesMember` for
+     * that distinction.
+     */
+    isMember: boolean;
+    /** True when this nota would promote/create the member row. */
+    becomesMember: boolean;
+  };
+  items: NotaPreviewLine[];
+  subtotal: string;
+  discount: string;
+  total: string;
+  /** The money the request carried, already checked against `total`. */
+  paidAmount: string;
+  /** Still owed: `total - paidAmount`. */
+  bbAmount: string;
+  /**
+   * The member LOAD promo, as it would apply to THIS cart. Null when the promo
+   * is off, the settings row is missing, or the nota points at no customer —
+   * the same three reasons the create path writes no reward.
+   */
+  loadPromo: {
+    isActive: boolean;
+    /** The operator threshold B: `paidLoadsBefore` paid loads unlock the next one. */
+    paidLoadsBefore: number;
+    /** The fixed nominal from the settings row. */
+    rewardAmount: string;
+    /** SUM(qty) over this customer's LOAD lines on non-cancelled notas, before this cart. */
+    totalLoads: number;
+    /** Rewards already spent, counted before this cart. */
+    rewardsUsed: number;
+    /** Rewards this customer can still spend, counted BEFORE this cart. */
+    rewardsAvailable: number;
+    /**
+     * The reward landing on THIS cart, `"0.00"` when none does. Capped at the
+     * chosen line's balance, with the residue forfeited — exactly what the
+     * create will write.
+     */
+    applied: string;
+    /** The label the chosen line will print (`POTONGAN LOAD KE-<n>`), null when none. */
+    discountLabel: string | null;
+    /** SUM(qty) over LOAD lines in THIS cart — 0 means no line can take a reward. */
+    loadsInCart: number;
+  } | null;
+  /**
+   * Things the cashier should know before taking the money, in plain language.
+   * Kept to the cases where the answer is correct but surprising: a reward that
+   * cannot land, and a reward that will not be there next time.
+   */
+  warnings: string[];
+}
+
 /** Money received against a nota. */
 export interface PaymentView {
   id: number;

@@ -23,6 +23,8 @@ import { loadPromoCounters } from './loadPromoRepository';
 import { rewardsAvailableOf } from '../../domain/loadPromo/usecase';
 import { planLoadReward } from '../../domain/orders/loadPromoReward';
 import {
+  NotaPreviewLine,
+  NotaPreviewView,
   OrderItemView,
   OrderListResult,
   OrderStatus,
@@ -44,6 +46,7 @@ import {
   subtractMoney,
   sumMoney,
   toCents,
+  toThousandths,
 } from '../../domain/shared/money';
 import { resolveLinePrice, ResolvablePromo } from '../../domain/orders/priceResolver';
 import { PaginationParams } from '../../utils/pagination';
@@ -80,6 +83,35 @@ const WITH_RELATIONS = {
 
 type OrderWithRelations = Prisma.OrderGetPayload<{ include: typeof WITH_RELATIONS }>;
 type OrderItemWithService = OrderWithRelations['items'][number];
+
+/**
+ * What `computeNota` decided about a request: the priced lines, the customer the
+ * nota would be filed against, and every total derived from them.
+ *
+ * One shape for both callers on purpose. The write path persists exactly these
+ * numbers; the preview path publishes exactly these numbers. If the two ever
+ * needed different fields, the preview would have to compute something the
+ * create does not — and that is the divergence this whole extraction exists to
+ * prevent.
+ */
+interface ComputedNota {
+  /** Null for a walk-in, and for a `becomeMember` walk-in in a preview (no row is written). */
+  customerId: number | null;
+  customerName: string;
+  customerPhone: string | null;
+  /**
+   * EFFECTIVE membership for this nota: the stored flag, OR true because the
+   * cashier ticked `becomeMember` — which unlocks the LOAD reward in this same
+   * nota, whether or not the row has been written yet.
+   */
+  customerIsMember: boolean;
+  lines: ResolvedLine[];
+  subtotal: string;
+  discount: string;
+  total: string;
+  paidAmount: string;
+  bbAmount: string;
+}
 
 /** A line the repository resolved against the catalogue, ready to persist. */
 interface ResolvedLine {
@@ -493,224 +525,13 @@ export class PrismaOrderRepository implements OrderRepository {
     const dateOnly = new Date(`${input.businessDate}T00:00:00.000Z`);
 
     return prisma.$transaction(async (tx) => {
-      // The covering shift template was resolved by the usecase (input.shiftId);
-      // the repository writes it verbatim.
-      let customerName = input.customerName;
-      // A phone typed at the counter wins; otherwise a registered customer
-      // supplies its own number. Both are a SNAPSHOT: a later edit to the
-      // customer row must never rewrite what this nota recorded.
-      let customerPhone = input.customerPhone;
-
-      // ── Wave 11: the membership checkbox ────────────────────────────────
-      // Walk-in + becomeMember: a member row is created HERE, in the same
-      // transaction as the nota, and the nota is linked to it — there is no
-      // window where the member exists without its first nota. The code comes
-      // from the shared allocator in `customerCode.ts`, the same one the
-      // customer register uses, so the two minting flows cannot disagree. It is
-      // not a reservation: two devices may read the same MAX, hence the retry.
-      let customerId = input.customerId;
-
-      if (input.becomeMember && customerId === null) {
-        // A nota always carries a name (the usecase refuses one without it),
-        // and the phone is already normalised by the validation layer.
-        if (!customerName) {
-          throw new ValidationError('Registering a walk-in as a member needs a customer name.');
-        }
-
-        for (let memberAttempt = 0; memberAttempt < CUSTOMER_CODE_ATTEMPTS; memberAttempt += 1) {
-          const code = await nextCustomerCode(tx, input.branchId);
-
-          try {
-            const member = await tx.customer.create({
-              data: {
-                branchId: input.branchId,
-                code,
-                name: customerName,
-                phone: customerPhone,
-                status: 'ACTIVE',
-                isMember: true,
-              },
-              select: { id: true },
-            });
-            customerId = member.id;
-            break;
-          } catch (error) {
-            // Another device minted the same CUST code between our read and
-            // the write — re-read the MAX and try the next number.
-            const isDuplicate =
-              error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
-            if (!isDuplicate || memberAttempt === CUSTOMER_CODE_ATTEMPTS - 1) {
-              if (isDuplicate) {
-                throw new ConflictError(
-                  'Could not allocate the next member code: another device kept taking it. Try again.'
-                );
-              }
-              throw error;
-            }
-          }
-        }
-      }
-
-      if (customerId !== null) {
-        const customer = await tx.customer.findFirst({
-          where: { id: customerId, branchId: input.branchId },
-          select: { id: true, name: true, phone: true },
-        });
-
-        if (!customer) throw new NotFoundError('Customer');
-        customerName = customerName ?? customer.name;
-        customerPhone = customerPhone ?? customer.phone;
-
-        // becomeMember + an EXISTING customer: promote the row, in the same
-        // transaction as the nota that promoted it.
-        if (input.becomeMember) {
-          await tx.customer.update({
-            where: { id: customer.id },
-            data: { isMember: true },
-            select: { id: true },
-          });
-        }
-      }
-
-      if (!customerName) {
-        throw new ValidationError('Every nota carries a customer name.');
-      }
-
-      // ── Wave 7: the loyalty free path ────────────────────────────────────
-      // The slot balance is computed INSIDE this transaction (same rule as the
-      // stock availability read below: a count checked outside the write it
-      // protects is not a check). The customer row is locked FOR UPDATE so two
-      // kasir devices cannot redeem the same last slot.
-      let lines: ResolvedLine[];
-      let subtotal: string;
-      let discount: string;
-      let total: string;
-      let paidAmount: string;
-      let bbAmount: string;
-
-      if (input.useFree) {
-        if (customerId === null) {
-          throw new ValidationError(
-            'A loyalty free nota must point at a registered customer (customerId). ' +
-              'There is no slot to redeem without a customer.'
-          );
-        }
-        if (input.payments.length > 0) {
-          throw new ValidationError(
-            'A loyalty free nota carries no money: total = 0 and it is LUNAS at creation. ' +
-              'Remove the payments array.'
-          );
-        }
-        // Per-item settlement has nothing to settle on a free nota: every line is
-        // already 0.00, so a `settle` flag would only be a way to send money the
-        // nota does not owe.
-        if (input.items.some((item) => item.settle === true)) {
-          throw new ValidationError(
-            'A loyalty free nota is settled by construction: every line is 0.00 and it carries no ' +
-              'money. Remove the settle flag from its items.'
-          );
-        }
-
-        await tx.$queryRaw`SELECT id FROM customers WHERE id = ${customerId} FOR UPDATE`;
-
-        const settings = await tx.loyaltySettings.findUnique({ where: { id: 1 } });
-        const freeEvery = settings?.freeEvery ?? 10;
-        const counters = await loyaltyCounters(tx, customerId, input.branchId);
-        const slots = Math.max(0, Math.floor(counters.qualifiedCount / freeEvery) - counters.freeUsedCount);
-
-        if (slots <= 0) {
-          throw new ValidationError('No free slot available for this customer.');
-        }
-
-        // Zero prices: the nota is free, so no catalogue/promo resolution runs
-        // at all — a promo must never "discount" a nota that already costs
-        // nothing. Stock and coins still move (the items physically leave).
-        lines = await this.resolveFreeLines(tx, input);
-        subtotal = '0.00';
-        discount = '0.00';
-        total = '0.00';
-        paidAmount = '0.00';
-        bbAmount = '0.00';
-      } else {
-        // ── The paid path ─────────────────────────────────────────────────
-        lines = await this.resolveLines(tx, input);
-
-        // ── Wave 13 Phase 2: the member LOAD reward ───────────────────────
-        // Computed and written INSIDE this transaction, after the lines are
-        // priced and before any total is summed, so the reward is part of the
-        // nota it discounts rather than a second write that can disagree.
-        await this.applyLoadReward(tx, input, customerId, lines);
-
-        // The nota's subtotal is the GROSS sum. The promos are NOT taken off it
-        // here — they live in `discount`, once. Summing the POST-promo line
-        // subtotals instead subtracted every promo twice and under-billed the
-        // customer by exactly the promo amount (8.000-800 + 12.000-1.000 +
-        // 7.000 wrote 25.200 / 1.800 / 23.400 when the customer owed 25.200).
-        //
-        // Invariant kept: SUM(order_items.subtotal) = orders.total whenever the
-        // nota carries no manual nota-level discount, because each line's
-        // subtotal is its net (gross - its own discounts) and
-        // total = gross sum - every line's discount. A manual discount is NOT
-        // allocated to a line, so with one present the line sum exceeds total by
-        // exactly that amount.
-        subtotal = sumMoney(lines.map((line) => line.grossSubtotal));
-
-        const promoTotal = sumMoney(lines.map((line) => line.discountAmount));
-        discount = sumMoney([input.discount, promoTotal]);
-
-        if (compareMoney(discount, subtotal) > 0) {
-          throw new ValidationError(
-            `The discount (${discount}) cannot exceed the subtotal (${subtotal}).`
-          );
-        }
-
-        total = subtractMoney(subtotal, discount);
-
-        const paidCents = input.payments.reduce((sum, payment) => {
-          const cents = toCents(payment.amount);
-          if (cents <= 0) {
-            throw new ValidationError('Every payment must be greater than zero.');
-          }
-          return sum + cents;
-        }, 0);
-
-        if (paidCents > toCents(total)) {
-          throw new ValidationError(
-            `The payments add up to ${fromCents(paidCents)} but the nota totals ${total}. ` +
-              'Only the nota total is applied — send the extra cash as tenderedAmount so the change ' +
-              'comes back to the customer.'
-          );
-        }
-
-        paidAmount = fromCents(paidCents);
-        bbAmount = fromCents(toCents(total) - paidCents);
-
-        // ── Per-item settlement at creation ────────────────────────────────
-        // A line flagged `settle: true` is bought by THIS request, so the money
-        // sent has to be exactly the sum of those lines' net amounts. One rupiah
-        // off is refused instead of rounded: the allocation that will be written
-        // records what the line cost, and a tolerance is how the two end up
-        // disagreeing later.
-        const settledLines = lines.filter((line) => line.settle);
-
-        if (settledLines.length > 0) {
-          if (input.payments.length === 0) {
-            throw new ValidationError(
-              'A line flagged settle: true must be paid for: send the payment that covers it, or ' +
-                'drop the flag and let it be paid at pickup.'
-            );
-          }
-
-          const settledSum = sumMoney(settledLines.map((line) => line.netAmount));
-
-          if (compareMoney(settledSum, paidAmount) !== 0) {
-            throw new ValidationError(
-              `The lines flagged settle: true add up to ${settledSum} but the payments add up to ` +
-                `${paidAmount}. A settled line is paid in full, so the two figures must match exactly.`
-            );
-          }
-        }
-      }
+      // EVERYTHING that turns the request into priced, validated numbers lives in
+      // `computeNota`, shared verbatim with the read-only preview. This half only
+      // WRITES what that computation decided, which is what makes a preview
+      // trustworthy: the till cannot be quoted a total the create will not charge.
+      const nota = await this.computeNota(tx, input, { write: true, assumeMember: false });
+      const { lines, subtotal, discount, total, paidAmount, bbAmount } = nota;
+      const { customerId, customerName, customerPhone } = nota;
 
       const last = await tx.order.findFirst({
         where: { branchId: input.branchId, businessDate: dateOnly },
@@ -898,6 +719,462 @@ export class PrismaOrderRepository implements OrderRepository {
   }
 
   /**
+   * Turn a `CreateOrderInput` into priced, validated numbers: the ONE money path
+   * shared by `create` and `preview`.
+   *
+   * WHY IT IS ITS OWN METHOD: the till has to show the customer the amount it is
+   * about to charge, INCLUDING the member LOAD reward, before any cash moves.
+   * That reward is decided from the ledger (how many loads this customer has paid
+   * for, how many rewards they have already spent) and lands on one line the
+   * server picks, so no client can reproduce it. Writing a second pricing routine
+   * for the preview would be worse than the bug it fixes: the two numbers would
+   * drift, and a preview that is merely CLOSE is a preview that lies exactly when
+   * the difference matters. So the preview calls THIS with `write: false`, and the
+   * two can only disagree if this method disagrees with itself.
+   *
+   * `write: false` is a hard promise: no customer row is created or promoted, no
+   * order, no order item, no payment, no allocation, no stock movement, no coin
+   * movement, and no daily sequence read (that lives in `createOnce`, after this
+   * returns, precisely so a preview cannot burn a receipt number). What still runs
+   * is every RULE — the service exists, is active, belongs to this branch, the qty
+   * is whole where the unit demands it, the declared price matches the effective
+   * one, the discount fits the subtotal, and the LOAD reward is planned and
+   * applied. A cart that would be refused must be refused here too, otherwise the
+   * till quotes a nota that the create will reject.
+   *
+   * The two PAYMENT-dependent guards (overpay, and "a settle:true line needs
+   * money") run only when the request actually carries payments. At cart time the
+   * cashier has not typed the cash yet: refusing a preview over money that does
+   * not exist yet would make the route unusable at the exact moment it is needed.
+   * When payments ARE sent they are checked identically, so the till learns about
+   * an overpay BEFORE the customer hands anything over — which is the whole point
+   * of previewing a nota the cashier already filled in.
+   *
+   * `assumeMember` answers the one question the stored flag cannot: the cashier
+   * ticked "daftar sebagai member" for an EXISTING customer. The create promotes
+   * that row and the reward applies within the same nota, so a preview that read
+   * only `customers.is_member` would quote a price the create never charges.
+   */
+  private async computeNota(
+    tx: Prisma.TransactionClient,
+    input: CreateOrderInput,
+    options: { write: boolean; assumeMember: boolean }
+  ): Promise<ComputedNota> {
+    // The covering shift template was resolved by the usecase (input.shiftId);
+    // the repository writes it verbatim.
+    let customerName = input.customerName;
+    // A phone typed at the counter wins; otherwise a registered customer
+    // supplies its own number. Both are a SNAPSHOT: a later edit to the
+    // customer row must never rewrite what this nota recorded.
+    let customerPhone = input.customerPhone;
+
+    // ── Wave 11: the membership checkbox ────────────────────────────────
+    // Walk-in + becomeMember: a member row is created HERE, in the same
+    // transaction as the nota, and the nota is linked to it — there is no
+    // window where the member exists without its first nota. The code comes
+    // from the shared allocator in `customerCode.ts`, the same one the
+    // customer register uses, so the two minting flows cannot disagree. It is
+    // not a reservation: two devices may read the same MAX, hence the retry.
+    let customerId = input.customerId;
+    // EFFECTIVE membership for this nota, not merely the stored column: see
+    // `assumeMember` above.
+    let customerIsMember = false;
+
+    if (input.becomeMember && customerId === null) {
+      // A PREVIEW writes no member row: it has no id to link, and a cart the
+      // cashier abandons must not leave a customer behind. `becomesMember` in
+      // the response is what tells the till the row is still to come.
+      //
+      // This cannot move the price either way. A brand-new member has no LOAD
+      // history, so `loadPromoCounters` would count 0 loads and 0 rewards spent
+      // for it — the counters `applyLoadReward` uses when there is no customer id
+      // at all. That is why the preview does not have to invent a customer row to
+      // stay exact.
+      if (options.write) {
+        // A nota always carries a name (the usecase refuses one without it),
+        // and the phone is already normalised by the validation layer.
+        if (!customerName) {
+          throw new ValidationError('Registering a walk-in as a member needs a customer name.');
+        }
+
+        for (let memberAttempt = 0; memberAttempt < CUSTOMER_CODE_ATTEMPTS; memberAttempt += 1) {
+          const code = await nextCustomerCode(tx, input.branchId);
+
+          try {
+            const member = await tx.customer.create({
+              data: {
+                branchId: input.branchId,
+                code,
+                name: customerName,
+                phone: customerPhone,
+                status: 'ACTIVE',
+                isMember: true,
+              },
+              select: { id: true },
+            });
+            customerId = member.id;
+            break;
+          } catch (error) {
+            // Another device minted the same CUST code between our read and
+            // the write — re-read the MAX and try the next number.
+            const isDuplicate =
+              error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+            if (!isDuplicate || memberAttempt === CUSTOMER_CODE_ATTEMPTS - 1) {
+              if (isDuplicate) {
+                throw new ConflictError(
+                  'Could not allocate the next member code: another device kept taking it. Try again.'
+                );
+              }
+              throw error;
+            }
+          }
+        }
+      }
+
+      customerIsMember = true;
+    }
+
+    if (customerId !== null) {
+      const customer = await tx.customer.findFirst({
+        where: { id: customerId, branchId: input.branchId },
+        select: { id: true, name: true, phone: true, isMember: true },
+      });
+
+      if (!customer) throw new NotFoundError('Customer');
+      customerName = customerName ?? customer.name;
+      customerPhone = customerPhone ?? customer.phone;
+      customerIsMember = customer.isMember;
+
+      // becomeMember + an EXISTING customer: promote the row, in the same
+      // transaction as the nota that promoted it. A preview must NOT promote —
+      // the cart may still be abandoned — but it must price the nota the create
+      // WOULD write, so it reports the effective membership instead.
+      if (input.becomeMember) {
+        if (options.write) {
+          await tx.customer.update({
+            where: { id: customer.id },
+            data: { isMember: true },
+            select: { id: true },
+          });
+        }
+        customerIsMember = true;
+      }
+    }
+
+    if (!customerName) {
+      throw new ValidationError('Every nota carries a customer name.');
+    }
+
+    // ── Wave 7: the loyalty free path ────────────────────────────────────
+    // The slot balance is computed INSIDE this transaction (same rule as the
+    // stock availability read below: a count checked outside the write it
+    // protects is not a check). The customer row is locked FOR UPDATE so two
+    // kasir devices cannot redeem the same last slot.
+    let lines: ResolvedLine[];
+    let subtotal: string;
+    let discount: string;
+    let total: string;
+    let paidAmount: string;
+    let bbAmount: string;
+
+    if (input.useFree) {
+      if (customerId === null) {
+        throw new ValidationError(
+          'A loyalty free nota must point at a registered customer (customerId). ' +
+            'There is no slot to redeem without a customer.'
+        );
+      }
+      if (input.payments.length > 0) {
+        throw new ValidationError(
+          'A loyalty free nota carries no money: total = 0 and it is LUNAS at creation. ' +
+            'Remove the payments array.'
+        );
+      }
+      // Per-item settlement has nothing to settle on a free nota: every line is
+      // already 0.00, so a `settle` flag would only be a way to send money the
+      // nota does not owe.
+      if (input.items.some((item) => item.settle === true)) {
+        throw new ValidationError(
+          'A loyalty free nota is settled by construction: every line is 0.00 and it carries no ' +
+            'money. Remove the settle flag from its items.'
+        );
+      }
+
+      // Harmless in a preview: a transaction that writes nothing releases the
+      // row the moment it commits, so the lock costs one statement and blocks
+      // nobody.
+      await tx.$queryRaw`SELECT id FROM customers WHERE id = ${customerId} FOR UPDATE`;
+
+      const settings = await tx.loyaltySettings.findUnique({ where: { id: 1 } });
+      const freeEvery = settings?.freeEvery ?? 10;
+      const counters = await loyaltyCounters(tx, customerId, input.branchId);
+      const slots = Math.max(0, Math.floor(counters.qualifiedCount / freeEvery) - counters.freeUsedCount);
+
+      if (slots <= 0) {
+        throw new ValidationError('No free slot available for this customer.');
+      }
+
+      // Zero prices: the nota is free, so no catalogue/promo resolution runs
+      // at all — a promo must never "discount" a nota that already costs
+      // nothing. Stock and coins still move (the items physically leave).
+      lines = await this.resolveFreeLines(tx, input);
+      subtotal = '0.00';
+      discount = '0.00';
+      total = '0.00';
+      paidAmount = '0.00';
+      bbAmount = '0.00';
+    } else {
+      // ── The paid path ─────────────────────────────────────────────────
+      lines = await this.resolveLines(tx, input);
+
+      // ── Wave 13 Phase 2: the member LOAD reward ───────────────────────
+      // Computed and written INSIDE this transaction, after the lines are
+      // priced and before any total is summed, so the reward is part of the
+      // nota it discounts rather than a second write that can disagree.
+      await this.applyLoadReward(tx, input, customerId, lines, options.assumeMember);
+
+      // The nota's subtotal is the GROSS sum. The promos are NOT taken off it
+      // here — they live in `discount`, once. Summing the POST-promo line
+      // subtotals instead subtracted every promo twice and under-billed the
+      // customer by exactly the promo amount (8.000-800 + 12.000-1.000 +
+      // 7.000 wrote 25.200 / 1.800 / 23.400 when the customer owed 25.200).
+      //
+      // Invariant kept: SUM(order_items.subtotal) = orders.total whenever the
+      // nota carries no manual nota-level discount, because each line's
+      // subtotal is its net (gross - its own discounts) and
+      // total = gross sum - every line's discount. A manual discount is NOT
+      // allocated to a line, so with one present the line sum exceeds total by
+      // exactly that amount.
+      subtotal = sumMoney(lines.map((line) => line.grossSubtotal));
+
+      const promoTotal = sumMoney(lines.map((line) => line.discountAmount));
+      discount = sumMoney([input.discount, promoTotal]);
+
+      if (compareMoney(discount, subtotal) > 0) {
+        throw new ValidationError(
+          `The discount (${discount}) cannot exceed the subtotal (${subtotal}).`
+        );
+      }
+
+      total = subtractMoney(subtotal, discount);
+
+      const paidCents = input.payments.reduce((sum, payment) => {
+        const cents = toCents(payment.amount);
+        if (cents <= 0) {
+          throw new ValidationError('Every payment must be greater than zero.');
+        }
+        return sum + cents;
+      }, 0);
+
+      // Payment-dependent: see the docblock. With no payments this is 0 against
+      // a non-negative total, so skipping it changes nothing the till can see —
+      // but the guard stays exactly where it was for a body that DOES carry cash.
+      if (input.payments.length > 0 && paidCents > toCents(total)) {
+        throw new ValidationError(
+          `The payments add up to ${fromCents(paidCents)} but the nota totals ${total}. ` +
+            'Only the nota total is applied — send the extra cash as tenderedAmount so the change ' +
+            'comes back to the customer.'
+        );
+      }
+
+      paidAmount = fromCents(paidCents);
+      bbAmount = fromCents(toCents(total) - paidCents);
+
+      // ── Per-item settlement at creation ────────────────────────────────
+      // A line flagged `settle: true` is bought by THIS request, so the money
+      // sent has to be exactly the sum of those lines' net amounts. One rupiah
+      // off is refused instead of rounded: the allocation that will be written
+      // records what the line cost, and a tolerance is how the two end up
+      // disagreeing later.
+      //
+      // Both halves of this rule are payment-dependent. A preview with no
+      // payments is a cart the cashier is still building — the tick is an
+      // intention, not a payment — so it must not be refused; the create that
+      // follows the cash being typed still refuses it.
+      const settledLines = lines.filter((line) => line.settle);
+
+      if (settledLines.length > 0 && input.payments.length > 0) {
+        const settledSum = sumMoney(settledLines.map((line) => line.netAmount));
+
+        if (compareMoney(settledSum, paidAmount) !== 0) {
+          throw new ValidationError(
+            `The lines flagged settle: true add up to ${settledSum} but the payments add up to ` +
+              `${paidAmount}. A settled line is paid in full, so the two figures must match exactly.`
+          );
+        }
+      } else if (settledLines.length > 0 && options.write) {
+        throw new ValidationError(
+          'A line flagged settle: true must be paid for: send the payment that covers it, or ' +
+            'drop the flag and let it be paid at pickup.'
+        );
+      }
+    }
+
+    return {
+      customerId,
+      customerName,
+      customerPhone,
+      customerIsMember,
+      lines,
+      subtotal,
+      discount,
+      total,
+      paidAmount,
+      bbAmount,
+    };
+  }
+
+  /**
+   * Price a cart exactly as `create` would, and write nothing.
+   *
+   * The body is the create body, verbatim — the router validates it with the same
+   * schema — so the till has one payload to build, not two that can drift apart.
+   * Everything money-related comes from `computeNota`; this method only adds the
+   * display context the till needs (shop header, shift name, customer identity)
+   * and the two warnings a cashier can act on.
+   *
+   * This is NOT a reservation. The reward counters are re-derived and the
+   * customer row locked inside the create transaction, so another till can spend
+   * the same reward between a preview and a create. A 400 on the create therefore
+   * means "preview again", never "retry the same body".
+   */
+  async preview(input: CreateOrderInput): Promise<NotaPreviewView> {
+    return prisma.$transaction(async (tx) => {
+      // A transaction that writes nothing, on purpose: every read below then sees
+      // ONE snapshot of the catalogue, the counters and the settings, instead of
+      // several reads that could straddle another till's nota.
+      const nota = await this.computeNota(tx, input, {
+        write: false,
+        assumeMember: input.becomeMember === true,
+      });
+
+      const branch = await tx.branch.findUnique({
+        where: { id: input.branchId },
+        select: { id: true, code: true, name: true, address: true, phone: true },
+      });
+
+      const shift = await tx.shiftTemplate.findUnique({
+        where: { id: input.shiftId },
+        select: { name: true },
+      });
+
+      const customer =
+        nota.customerId === null
+          ? null
+          : await tx.customer.findFirst({
+              where: { id: nota.customerId, branchId: input.branchId },
+              select: { id: true, code: true },
+            });
+
+      // Same field names as a nota line, so one renderer draws both. `subtotal`
+      // is the NET, as on `order_items.subtotal`.
+      const items: NotaPreviewLine[] = nota.lines.map((line, index) => ({
+        serviceId: line.serviceId,
+        name: line.name,
+        unitType: line.unitType,
+        qty: line.qty,
+        unitPrice: line.unitPrice,
+        subtotal: line.subtotal,
+        grossAmount: line.grossSubtotal,
+        discountAmount: line.discountAmount,
+        discountLabel: line.discountLabel,
+        netAmount: line.netAmount,
+        sortOrder: index,
+        notes: line.notes,
+        settle: line.settle,
+      }));
+
+      // SUM(qty) over the LOAD lines in the cart. Integer thousandths, because
+      // qty is a decimal string and 0.1 + 0.2 in floating point is how a cart
+      // starts disagreeing with itself. LOAD lines are whole units anyway.
+      const loadsInCart =
+        nota.lines
+          .filter((line) => line.unitType === 'LOAD')
+          .reduce((sum, line) => sum + toThousandths(line.qty), 0) / 1000;
+
+      const settings = await tx.loadPromoSettings.findUnique({ where: { id: 1 } });
+
+      let loadPromo: NotaPreviewView['loadPromo'] = null;
+
+      // Null in exactly the cases the create writes no reward: promo off, the
+      // singleton missing, or no customer to accrue for. Reporting a block of
+      // zeroes instead would read like "the promo is on and this cart earned
+      // nothing", which is a different (and wrong) story.
+      if (settings && settings.isActive && nota.customerId !== null) {
+        const { totalLoads, rewardsUsed } = await loadPromoCounters(
+          tx,
+          nota.customerId,
+          input.branchId
+        );
+        const rewardsAvailable = rewardsAvailableOf(
+          totalLoads,
+          rewardsUsed,
+          settings.paidLoadsBefore
+        );
+
+        // `applied` is whatever actually landed on the lines — read back off them
+        // rather than recomputed, so the figure can never disagree with the
+        // per-line discounts beside it.
+        const applied = sumMoney(nota.lines.map((line) => line.loadReward));
+        const rewardedLine = nota.lines.find((line) => line.discountLabel !== null);
+
+        loadPromo = {
+          isActive: true,
+          paidLoadsBefore: settings.paidLoadsBefore,
+          rewardAmount: settings.rewardAmount.toFixed(2),
+          totalLoads,
+          rewardsUsed,
+          rewardsAvailable,
+          applied,
+          discountLabel: rewardedLine?.discountLabel ?? null,
+          loadsInCart,
+        };
+      }
+
+      const warnings: string[] = [];
+
+      // A reward the customer owns but this cart cannot spend. The cashier can
+      // still fix it by adding a LOAD line, so it is worth saying out loud
+      // instead of letting the customer discover it at the next visit.
+      if (loadPromo && loadPromo.rewardsAvailable > 0 && loadsInCart === 0) {
+        warnings.push(
+          `This member has ${loadPromo.rewardsAvailable} reward(s) available but the cart has no ` +
+            'LOAD line, so nothing is applied.'
+        );
+      }
+
+      // The last reward is being spent right now. Worth flagging because it is
+      // the kind of thing a cashier promises to the NEXT customer by mistake.
+      if (loadPromo && loadPromo.rewardsAvailable === 1 && compareMoney(loadPromo.applied, '0.00') > 0) {
+        warnings.push("This nota uses the member's last available reward.");
+      }
+
+      return {
+        branch: branch ?? null,
+        shiftId: input.shiftId,
+        shiftName: shift?.name ?? '',
+        businessDate: input.businessDate,
+        customer: {
+          id: nota.customerId,
+          name: nota.customerName,
+          code: customer?.code ?? null,
+          phone: nota.customerPhone,
+          isMember: nota.customerIsMember,
+          becomesMember: input.becomeMember === true,
+        },
+        items,
+        subtotal: nota.subtotal,
+        discount: nota.discount,
+        total: nota.total,
+        paidAmount: nota.paidAmount,
+        bbAmount: nota.bbAmount,
+        loadPromo,
+        warnings,
+      };
+    });
+  }
+
+  /**
    * Apply the member LOAD reward to the MOST EXPENSIVE LOAD line of this nota.
    *
    * Everything here is read inside the caller's transaction, because the
@@ -913,7 +1190,9 @@ export class PrismaOrderRepository implements OrderRepository {
    *      skips silently: a half-applied migration must never block a sale, and
    *      the read side is where a missing singleton is worth shouting about;
    *   2. the nota points at a customer (`customer_id` is not null) and that
-   *      customer is a MEMBER. A walk-in accrues nothing and earns nothing;
+   *      customer is a MEMBER — or the cashier ticked `becomeMember`, which the
+   *      create promotes before it gets here and a preview must price as if it
+   *      had. A walk-in accrues nothing and earns nothing;
    *   3. a reward is actually available (`rewardsAvailableOf` > 0);
    *   4. at least one LOAD line still owes something after its own promo.
    *
@@ -926,25 +1205,50 @@ export class PrismaOrderRepository implements OrderRepository {
     tx: Prisma.TransactionClient,
     input: CreateOrderInput,
     customerId: number | null,
-    lines: ResolvedLine[]
+    lines: ResolvedLine[],
+    assumeMember: boolean
   ): Promise<void> {
-    if (customerId === null) return;
+    // No customer and no membership tick: a walk-in accrues nothing and earns
+    // nothing, so there is no counter to read and no reward to place.
+    if (customerId === null && !assumeMember) return;
 
     const settings = await tx.loadPromoSettings.findUnique({ where: { id: 1 } });
     if (!settings || !settings.isActive) return;
 
-    const customer = await tx.customer.findFirst({
-      where: { id: customerId, branchId: input.branchId },
-      select: { id: true, isMember: true },
-    });
-    if (!customer || !customer.isMember) return;
+    let totalLoads: number;
+    let rewardsUsed: number;
 
-    // Serialise the two-tills race on this customer's balance. Cheap, and only
-    // taken when the promo is actually on — the shipped default (is_active = 0)
-    // returns above without touching a lock.
-    await tx.$queryRaw`SELECT id FROM customers WHERE id = ${customerId} FOR UPDATE`;
+    if (customerId === null) {
+      // A `becomeMember` walk-in in a PREVIEW: the create mints the member row
+      // first, so by the time the create reaches this point it has a real
+      // customer whose counters are 0 loads / 0 rewards spent — a brand-new row
+      // owns no history. Counting the same zeros here keeps the two paths exact
+      // WITHOUT inventing a customer row the cashier may never commit. It also
+      // matters when `paidLoadsBefore` is 0, where a zero-load ledger already
+      // earns a reward: the create would grant it, so the preview must too.
+      totalLoads = 0;
+      rewardsUsed = 0;
+    } else {
+      const customer = await tx.customer.findFirst({
+        where: { id: customerId, branchId: input.branchId },
+        select: { id: true, isMember: true },
+      });
 
-    const { totalLoads, rewardsUsed } = await loadPromoCounters(tx, customerId, input.branchId);
+      // `assumeMember` covers the cashier ticking "daftar sebagai member" for an
+      // EXISTING customer: the create promotes that row inside this transaction
+      // and the reward applies in the SAME nota, so a preview that trusted only
+      // the stored flag would quote a price the create never charges. The flag is
+      // never persisted here — promotion is the create's job, not the preview's.
+      if (!customer || (!customer.isMember && !assumeMember)) return;
+
+      // Serialise the two-tills race on this customer's balance. Cheap, and only
+      // taken when the promo is actually on — the shipped default (is_active = 0)
+      // returns above without touching a lock.
+      await tx.$queryRaw`SELECT id FROM customers WHERE id = ${customerId} FOR UPDATE`;
+
+      ({ totalLoads, rewardsUsed } = await loadPromoCounters(tx, customerId, input.branchId));
+    }
+
     const available = rewardsAvailableOf(totalLoads, rewardsUsed, settings.paidLoadsBefore);
     if (available <= 0) return;
 

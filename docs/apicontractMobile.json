@@ -1325,6 +1325,93 @@
       },
       "notes": "body { isActive: boolean } — the ONLY activation path for a shift template; isActive=false stops the template from being resolved for NEW work: order create and payment stamping both look up the ACTIVE template whose [startTime, endTime) contains the current Jakarta time, so a branch whose every window is retired answers 409 \"No shift covers the current time\" on POST /api/orders and on POST /api/orders/:id/payments; deactivating does NOT free the hours: the overlap guard still counts the retired window, so a replacement with the same hours is a 409 until the retired one is edited away; it is not a delete: orders already stamped with this shiftId keep it, GET /api/shift-templates still returns the row with isActive:false, the auto-close route still resolves it (its lookup is by branch, not by status), and the shift recap/dashboard keep naming it; reactivating restores resolution immediately — no re-creation, no new id"
     },
+    "notaPreview": {
+      "url": "http://localhost:3100/api/orders/preview",
+      "method": "POST",
+      "request": {
+        "header": {
+          "Authorization": "Bearer <token>",
+          "X-Branch-Id": 2
+        },
+        "body": {
+          "customerId": 1,
+          "customerName": "Auto 2",
+          "items": [
+            {
+              "serviceId": 8,
+              "qty": "1"
+            },
+            {
+              "serviceId": 7081,
+              "qty": "1"
+            }
+          ]
+        }
+      },
+      "response": {
+        "success": true,
+        "data": {
+          "branch": {
+            "id": 2,
+            "code": "BR-ISTIQOMAH",
+            "name": "Istiqomah",
+            "address": "Istiqomah branch",
+            "phone": null
+          },
+          "shiftId": 1,
+          "shiftName": "SORE",
+          "businessDate": "2026-12-08",
+          "customer": {
+            "id": 1313,
+            "name": "Auto 2",
+            "code": "CUST-007",
+            "phone": "<phone>",
+            "isMember": false,
+            "becomesMember": false
+          },
+          "items": [
+            {
+              "serviceId": 8,
+              "name": "Cuci Kering Lipat",
+              "unitType": "LOAD",
+              "qty": "1",
+              "unitPrice": "30000",
+              "subtotal": "30000.00",
+              "grossAmount": "30000.00",
+              "discountAmount": "0.00",
+              "discountLabel": null,
+              "netAmount": "30000.00",
+              "sortOrder": 0,
+              "notes": null,
+              "settle": false
+            },
+            {
+              "serviceId": 7081,
+              "name": "Cuci kering setrka",
+              "unitType": "LOAD",
+              "qty": "1",
+              "unitPrice": "45000",
+              "subtotal": "45000.00",
+              "grossAmount": "45000.00",
+              "discountAmount": "0.00",
+              "discountLabel": null,
+              "netAmount": "45000.00",
+              "sortOrder": 1,
+              "notes": null,
+              "settle": false
+            }
+          ],
+          "subtotal": "75000.00",
+          "discount": "0.00",
+          "total": "75000.00",
+          "paidAmount": "0.00",
+          "bbAmount": "75000.00",
+          "loadPromo": null,
+          "warnings": []
+        }
+      },
+      "notes": "READ-ONLY: this route prices a cart and writes NOTHING — no order, no daily_seq consumption (calling it on every keystroke does not punch holes in the nota numbering), no customer row for becomeMember, no payment. POST /api/orders remains the only route that creates a nota; the body is the SAME payload POST /api/orders accepts: same validation, same service and price rules, same error codes. Send what you would send to create, minus the parts the cashier has not typed yet; the response is a CART, not a nota: there is no id, no code and no dailySeq, because none exists until the create. Never print this object as a receipt; the totals come from the SAME code path as the create, so preview.total is the figure the create will write for that same body. If the two ever disagree, trust the create; NOT A RESERVATION: between preview and create another till can spend the member last LOAD reward, or a catalogue promo window can close. When the create answers 400 (overpay, reward already gone), preview again and re-render — never retry the same body blindly; money guards fire only when money is sent: with payments present an overpay is refused HERE with exactly the message the create gives; with payments omitted the cart still prices a settle:true line that has no money behind it yet, while the create keeps refusing that; customer.becomesMember is the EFFECTIVE state: with becomeMember:true on a non-member row the cart already prices the LOAD reward, while customers.is_member stays 0 until the create commits. Quote from this response, never from an is_member you read earlier; loadPromo is null when the policy is inactive, or the customer is neither a member nor becoming one. When present it is { isActive, paidLoadsBefore, rewardAmount, totalLoads, rewardsUsed, rewardsAvailable, applied, discountLabel, loadsInCart } — applied is the rupiah already taken off THIS cart and discountLabel is the exact string the printed nota must show (POTONGAN LOAD KE-<n>); items[] mirrors the create response line for line: unitType, qty, unitPrice, grossAmount, discountAmount, discountLabel, netAmount, sortOrder, settle. Render the cut from discountLabel and discountAmount — the reward is derived from the member ledger and cannot be predicted on the device; warnings[] is advisory text for the cashier (the cart spends the member last available reward; the member has a reward but no LOAD line in the cart). It is not an error: show it, do not block the sale on it"
+    },
     "createNota": {
       "url": "http://localhost:3100/api/orders",
       "method": "POST",

@@ -807,6 +807,51 @@ describe('docs/apicontractMobile.json', () => {
     expect(String(create.notes)).toContain('THE RESPONSE IS THE PRINTABLE NOTA');
   });
 
+  it('prices a cart on the same money path as the create, and says it is not a nota', () => {
+    const cart = contract.notaPreview as Record<string, any>;
+    expect(cart).toBeTruthy();
+    expect(cart.method).toBe('POST');
+    expect(String(cart.url)).toContain('/api/orders/preview');
+
+    // The body is the create payload, so a client can build one object and use
+    // it for both routes. A cart that needed a different shape would be a second
+    // money path in the app, which is exactly what this endpoint exists to avoid.
+    expect(Array.isArray(cart.request?.body?.items)).toBe(true);
+    expect(cart.request.body.items.length).toBeGreaterThan(0);
+
+    const data = cart.response?.data;
+    expect(data).toBeTruthy();
+
+    // The per-line cut is the entire reason the till calls this: without
+    // discountLabel/discountAmount on the line the cashier cannot see WHY the
+    // total dropped, and the reward is not derivable on the device.
+    const line = data.items?.[0];
+    expect(line).toBeTruthy();
+    expect(line).toHaveProperty('unitType');
+    expect(line).toHaveProperty('grossAmount');
+    expect(line).toHaveProperty('discountAmount');
+    expect(line).toHaveProperty('discountLabel');
+    expect(line).toHaveProperty('netAmount');
+    expect(line).toHaveProperty('sortOrder');
+    expect(line).toHaveProperty('settle');
+
+    // Effective membership + the promo block are what make the quote honest for
+    // a becomeMember tick; warnings carry the cashier-facing caveats.
+    expect(data.customer).toHaveProperty('becomesMember');
+    expect(data).toHaveProperty('loadPromo');
+    expect(Array.isArray(data.warnings)).toBe(true);
+
+    // A cart is NOT a nota: no id and no code exist until the create, and a
+    // client that prints this object would hand the customer a blank header.
+    expect(data).not.toHaveProperty('id');
+    expect(data).not.toHaveProperty('code');
+
+    const notes = String(cart.notes);
+    expect(notes).toContain('READ-ONLY');
+    expect(notes).toContain('NOT A RESERVATION');
+    expect(notes).toContain('no daily_seq consumption');
+  });
+
   it('documents the receipt LINES instead of collapsing them to ["..."]', () => {
     const receipt = contract.notaReceipt as Record<string, any>;
 

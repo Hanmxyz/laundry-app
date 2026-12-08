@@ -14,6 +14,7 @@ import {
   GetReceiptUsecase,
   ListOrdersUsecase,
   ListReceivablesUsecase,
+  PreviewOrderUsecase,
   SetOrderStatusUsecase,
 } from '../../domain/orders/usecase';
 import type {
@@ -31,6 +32,7 @@ import { createdResponse, paginatedResponse, successResponse } from '../../utils
 const listOrdersUsecase = new ListOrdersUsecase(orderRepository);
 const getOrderUsecase = new GetOrderUsecase(orderRepository);
 const createOrderUsecase = new CreateOrderUsecase(orderRepository);
+const previewOrderUsecase = new PreviewOrderUsecase(orderRepository);
 const applyPaymentUsecase = new ApplyPaymentUsecase(orderRepository);
 const setOrderStatusUsecase = new SetOrderStatusUsecase(orderRepository);
 const listReceivablesUsecase = new ListReceivablesUsecase(orderRepository);
@@ -143,6 +145,33 @@ export const createOrder = async (
       actorId(req)
     );
     return void createdResponse(res, order);
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/orders/preview — price the cart, write nothing.
+ *
+ * Same body as `POST /api/orders`, and answered with 200 rather than 201 because
+ * nothing was created: a 201 here would invite a client to treat the preview as
+ * the nota. The `useFree` guard is repeated for the same reason it exists on the
+ * create — a kasir who cannot spend a loyalty slot must not be quoted a 0.00 nota
+ * either, or the screen would promise a price the create refuses.
+ */
+export const previewOrder = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (req.body?.useFree === true) await assertCanUseFree(req);
+    const preview = await previewOrderUsecase.execute(
+      req.body as CreateOrderPayload,
+      writeScope(req),
+      actorId(req)
+    );
+    return void successResponse(res, preview);
   } catch (error) {
     next(error);
   }

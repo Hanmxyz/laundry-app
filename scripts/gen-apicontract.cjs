@@ -442,6 +442,24 @@ function screen(url, method, request, response, opts) {
   const receipt = orders.json?.data?.[0]
     ? await api('GET', `/api/orders/${orders.json.data[0].id}/receipt`, { token, branchId: orderBranch.id })
     : null;
+
+  // The cart screen. Unlike POST /api/orders this route is READ-ONLY, so the
+  // generator may call it: it prices a real nota's lines without writing one.
+  // Building the body from a seeded nota means the services are ones this
+  // branch actually sells, instead of hand-written ids that may be retired.
+  const previewBody = order.json?.data?.items?.length
+    ? {
+        customerId: order.json.data.customerId ?? null,
+        customerName: order.json.data.customerName,
+        items: order.json.data.items.map((i) => ({ serviceId: i.serviceId, qty: i.qty })),
+      }
+    : null;
+  const notaPreview = previewBody
+    ? await api('POST', '/api/orders/preview', { token, branchId: orderBranch.id, body: previewBody })
+    : null;
+  if (previewBody && notaPreview?.status !== 200) {
+    console.error('PREVIEW CAPTURE FAILED:', notaPreview?.status, JSON.stringify(notaPreview?.json).slice(0, 300));
+  }
   const receivables = await api('GET', '/api/receivables', { token, branchId: branch.id });
   const voidReqs = await api('GET', '/api/void-requests', { token, branchId: branch.id });
   // The expense screen has to show BOTH kinds a client must render, so it is
@@ -1300,6 +1318,40 @@ function screen(url, method, request, response, opts) {
       },
 
       // ---- orders (nota) ----
+      // The cart screen comes BEFORE the create on purpose: a till calls it on
+      // every keystroke and only then posts the nota.
+      notaPreview:
+        previewBody && notaPreview?.status === 200
+          ? {
+              // Built by hand instead of screen() so the REQUEST keeps as many
+              // lines as the RESPONSE: screen() trims the request at the default
+              // listLimit of 1, which would show a one-line cart answered by a
+              // two-line one.
+              url: BASE + '/api/orders/preview',
+              method: 'POST',
+              request: {
+                header: { Authorization: 'Bearer <token>', 'X-Branch-Id': orderBranch.id },
+                body: trim(previewBody, 0, 3, 5),
+              },
+              // maxDepth 5 so items[] survives the cut: at the default depth the
+              // lines collapse to ["..."] and the per-line discount — the whole
+              // reason this endpoint exists — would not be documented at all.
+              response: trim(notaPreview.json, 0, 3, 5),
+              notes: [
+                'READ-ONLY: this route prices a cart and writes NOTHING — no order, no daily_seq consumption (calling it on every keystroke does not punch holes in the nota numbering), no customer row for becomeMember, no payment. POST /api/orders remains the only route that creates a nota',
+                'the body is the SAME payload POST /api/orders accepts: same validation, same service and price rules, same error codes. Send what you would send to create, minus the parts the cashier has not typed yet',
+                'the response is a CART, not a nota: there is no id, no code and no dailySeq, because none exists until the create. Never print this object as a receipt',
+                'the totals come from the SAME code path as the create, so preview.total is the figure the create will write for that same body. If the two ever disagree, trust the create',
+                'NOT A RESERVATION: between preview and create another till can spend the member last LOAD reward, or a catalogue promo window can close. When the create answers 400 (overpay, reward already gone), preview again and re-render — never retry the same body blindly',
+                'money guards fire only when money is sent: with payments present an overpay is refused HERE with exactly the message the create gives; with payments omitted the cart still prices a settle:true line that has no money behind it yet, while the create keeps refusing that',
+                'customer.becomesMember is the EFFECTIVE state: with becomeMember:true on a non-member row the cart already prices the LOAD reward, while customers.is_member stays 0 until the create commits. Quote from this response, never from an is_member you read earlier',
+                'loadPromo is null when the policy is inactive, or the customer is neither a member nor becoming one. When present it is { isActive, paidLoadsBefore, rewardAmount, totalLoads, rewardsUsed, rewardsAvailable, applied, discountLabel, loadsInCart } — applied is the rupiah already taken off THIS cart and discountLabel is the exact string the printed nota must show (POTONGAN LOAD KE-<n>)',
+                'items[] mirrors the create response line for line: unitType, qty, unitPrice, grossAmount, discountAmount, discountLabel, netAmount, sortOrder, settle. Render the cut from discountLabel and discountAmount — the reward is derived from the member ledger and cannot be predicted on the device',
+                'warnings[] is advisory text for the cashier (the cart spends the member last available reward; the member has a reward but no LOAD line in the cart). It is not an error: show it, do not block the sale on it',
+              ].join('; '),
+            }
+          : undefined,
+
       createNota: {
         url: BASE + '/api/orders',
         method: 'POST',

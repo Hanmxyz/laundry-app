@@ -11,7 +11,14 @@
  * a cross-tenant id comes back as `null` (-> 404) instead of leaking a row.
  */
 import { PaginationParams } from '../../utils/pagination';
-import { OrderListResult, OrderStatus, OrderView, PaymentMethod, ReceiptView } from './entity';
+import {
+  NotaPreviewView,
+  OrderListResult,
+  OrderStatus,
+  OrderView,
+  PaymentMethod,
+  ReceiptView,
+} from './entity';
 
 export interface CreateOrderItemInput {
   serviceId: number;
@@ -120,6 +127,21 @@ export interface OrderRepository {
    * that was legitimately sold.
    */
   create(input: CreateOrderInput): Promise<OrderView>;
+
+  /**
+   * Price the same input WITHOUT writing anything, for the till's cart screen.
+   *
+   * Read-only by contract: no order, no customer, no payment, no stock or coin
+   * movement, and no daily sequence consumed. It runs the full validation and the
+   * full money path of `create`, so a cart that would be refused is refused here
+   * too — and the totals it returns are the totals the following create will
+   * charge, including the member LOAD reward the client cannot compute.
+   *
+   * Not a reservation: the reward counters are re-read (and the customer row
+   * locked) inside the create transaction, so another till can spend the reward in
+   * between. A 400 on the create after a successful preview means "preview again".
+   */
+  preview(input: CreateOrderInput): Promise<NotaPreviewView>;
 
   /**
    * Apply money to an existing nota.
