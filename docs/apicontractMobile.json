@@ -601,7 +601,7 @@
         "meta": {
           "page": 1,
           "limit": 10,
-          "total": 17,
+          "total": 19,
           "totalPages": 2
         }
       }
@@ -639,7 +639,7 @@
         "meta": {
           "page": 1,
           "limit": 50,
-          "total": 20,
+          "total": 22,
           "totalPages": 1
         }
       },
@@ -1089,43 +1089,41 @@
         "success": true,
         "data": [
           {
-            "id": 9037,
+            "id": 9392,
             "branchId": 2,
-            "code": "IST-20261208-008",
+            "code": "IST-20261208-011",
             "businessDate": "2026-12-08",
             "shiftId": 424,
-            "customerId": 3240,
-            "customerName": "Yd",
-            "customerPhone": "0817879787978",
-            "status": "PICKED_UP",
+            "customerId": 1313,
+            "customerName": "Auto 2",
+            "customerPhone": "<phone>",
+            "status": "DONE",
             "isFree": false,
             "receivedAt": "2026-01-01T00:00:00.000Z",
             "promisedAt": null,
             "finishedAt": "2026-01-01T00:00:00.000Z",
-            "pickedUpAt": "2026-01-01T00:00:00.000Z",
-            "subtotal": "31000",
+            "pickedUpAt": null,
+            "subtotal": "75000",
             "discount": "0",
-            "total": "31000",
-            "paidAmount": "31000",
-            "bbAmount": "0",
-            "tenderedAmount": "31000.00",
-            "changeAmount": "0.00",
-            "notes": "Ddon",
-            "createdById": 7468,
-            "cashierName": "farhan",
+            "total": "75000",
+            "paidAmount": "0",
+            "bbAmount": "75000",
+            "tenderedAmount": null,
+            "changeAmount": null,
+            "notes": null,
+            "createdById": 12159,
+            "cashierName": "arif",
             "items": [
               "..."
             ],
-            "payments": [
-              "..."
-            ]
+            "payments": []
           }
         ],
         "meta": {
           "page": 1,
           "limit": 1,
-          "total": 34,
-          "totalPages": 34
+          "total": 37,
+          "totalPages": 37
         }
       }
     },
@@ -1141,55 +1139,42 @@
       "response": {
         "success": true,
         "data": {
-          "id": 9037,
+          "id": 9392,
           "branchId": 2,
-          "code": "IST-20261208-008",
+          "code": "IST-20261208-011",
           "businessDate": "2026-12-08",
           "shiftId": 424,
-          "customerId": 3240,
-          "customerName": "Yd",
-          "customerPhone": "0817879787978",
-          "status": "PICKED_UP",
+          "customerId": 1313,
+          "customerName": "Auto 2",
+          "customerPhone": "<phone>",
+          "status": "DONE",
           "isFree": false,
           "receivedAt": "2026-01-01T00:00:00.000Z",
           "promisedAt": null,
           "finishedAt": "2026-01-01T00:00:00.000Z",
-          "pickedUpAt": "2026-01-01T00:00:00.000Z",
-          "subtotal": "31000",
+          "pickedUpAt": null,
+          "subtotal": "75000",
           "discount": "0",
-          "total": "31000",
-          "paidAmount": "31000",
-          "bbAmount": "0",
-          "tenderedAmount": "31000.00",
-          "changeAmount": "0.00",
-          "notes": "Ddon",
-          "createdById": 7468,
-          "cashierName": "farhan",
+          "total": "75000",
+          "paidAmount": "0",
+          "bbAmount": "75000",
+          "tenderedAmount": null,
+          "changeAmount": null,
+          "notes": null,
+          "createdById": 12159,
+          "cashierName": "arif",
           "items": [
             {
               "id": 1,
-              "serviceId": 5,
-              "name": "Bed Cover",
+              "serviceId": 8,
+              "name": "Cuci Kering Lipat",
               "qty": "1",
               "unitPrice": "30000",
               "subtotal": "30000",
               "notes": null
             }
           ],
-          "payments": [
-            {
-              "id": 1,
-              "method": "CASH",
-              "amount": "31000",
-              "tenderedAmount": "31000",
-              "changeAmount": "0",
-              "reference": null,
-              "shiftId": 1,
-              "receivedById": 1,
-              "receivedByName": "farhan",
-              "paidAt": "2026-01-01T00:00:00.000Z"
-            }
-          ]
+          "payments": []
         }
       }
     },
@@ -1213,48 +1198,46 @@
             "phone": null
           },
           "customer": {
-            "id": 3240,
-            "code": "CUST-008",
-            "name": "Yd",
-            "phone": "0817879787978"
+            "id": 1313,
+            "code": "CUST-007",
+            "name": "Auto 2",
+            "phone": "<phone>"
           },
           "order": {
-            "id": 9037,
+            "id": 9392,
             "branchId": 2,
-            "code": "IST-20261208-008",
+            "code": "IST-20261208-011",
             "businessDate": "2026-12-08",
             "shiftId": 424,
-            "customerId": 3240,
-            "customerName": "Yd",
-            "customerPhone": "0817879787978",
-            "status": "PICKED_UP",
+            "customerId": 1313,
+            "customerName": "Auto 2",
+            "customerPhone": "<phone>",
+            "status": "DONE",
             "isFree": false,
             "receivedAt": "2026-01-01T00:00:00.000Z",
             "promisedAt": null,
             "finishedAt": "2026-01-01T00:00:00.000Z",
-            "pickedUpAt": "2026-01-01T00:00:00.000Z",
-            "subtotal": "31000",
+            "pickedUpAt": null,
+            "subtotal": "75000",
             "discount": "0",
-            "total": "31000",
-            "paidAmount": "31000",
-            "bbAmount": "0",
-            "tenderedAmount": "31000.00",
-            "changeAmount": "0.00",
-            "notes": "Ddon",
-            "createdById": 7468,
-            "cashierName": "farhan",
+            "total": "75000",
+            "paidAmount": "0",
+            "bbAmount": "75000",
+            "tenderedAmount": null,
+            "changeAmount": null,
+            "notes": null,
+            "createdById": 12159,
+            "cashierName": "arif",
             "items": [
               "..."
             ],
-            "payments": [
-              "..."
-            ]
+            "payments": []
           },
           "balance": {
-            "total": "31000.00",
-            "paid": "31000.00",
-            "remaining": "0.00",
-            "fullyPaid": true
+            "total": "75000.00",
+            "paid": "0.00",
+            "remaining": "75000.00",
+            "fullyPaid": false
           },
           "printedAt": "2026-01-01T00:00:00.000Z"
         }
@@ -1648,68 +1631,69 @@
             "from": "2026-12-02",
             "to": "2026-12-15",
             "days": 14,
-            "bucketDays": 7
+            "bucketDays": 7,
+            "includeVoided": false
           },
           "summary": {
-            "cash": "1318000.00",
+            "cash": "1363000.00",
             "qris": "136500.00",
             "expenses": "350000.00",
-            "netProfit": "1104500.00",
-            "billed": "1513500.00",
-            "orderCount": 31,
+            "netProfit": "1149500.00",
+            "billed": "1633500.00",
+            "orderCount": 33,
             "receivable": {
-              "amount": "59000.00",
-              "orderCount": 1
+              "amount": "134000.00",
+              "orderCount": 2
             }
           },
           "shifts": [
             {
               "id": 1,
-              "name": "MALAM",
-              "startTime": "00:30",
-              "endTime": "08:30",
-              "total": "536500.00"
-            },
-            {
-              "id": 1,
               "name": "PAGI",
-              "startTime": "08:30",
-              "endTime": "12:00",
-              "total": "826000.00"
+              "startTime": "07:30",
+              "endTime": "16:30",
+              "total": "946000.00"
             },
             {
               "id": 1,
               "name": "SORE",
               "startTime": "16:30",
-              "endTime": "00:30",
+              "endTime": "23:30",
               "total": "151000.00"
+            },
+            {
+              "id": 1,
+              "name": "MALAM",
+              "startTime": "23:30",
+              "endTime": "07:30",
+              "total": "536500.00"
             }
           ],
           "chart": {
             "bucketDays": 7,
-            "maxTotal": "1513500.00",
+            "maxTotal": "1633500.00",
             "buckets": [
               {
                 "index": 0,
                 "start": "2026-12-02",
                 "end": "2026-12-08",
                 "label": "2-8 Des",
-                "total": "1513500.00",
+                "total": "1633500.00",
                 "segments": [
                   {
                     "shiftId": 1,
-                    "name": "MALAM",
-                    "total": "536500.00"
-                  },
-                  {
-                    "shiftId": 1,
                     "name": "PAGI",
-                    "total": "826000.00"
+                    "total": "946000.00"
                   },
                   {
                     "shiftId": 1,
                     "name": "SORE",
                     "total": "151000.00"
+                  },
+                  {
+                    "shiftId": 1,
+                    "name": "MALAM",
+                    "total": "536500.00"
                   }
                 ]
               },
@@ -1722,11 +1706,6 @@
                 "segments": [
                   {
                     "shiftId": 1,
-                    "name": "MALAM",
-                    "total": "0.00"
-                  },
-                  {
-                    "shiftId": 1,
                     "name": "PAGI",
                     "total": "0.00"
                   },
@@ -1734,15 +1713,49 @@
                     "shiftId": 1,
                     "name": "SORE",
                     "total": "0.00"
+                  },
+                  {
+                    "shiftId": 1,
+                    "name": "MALAM",
+                    "total": "0.00"
                   }
                 ]
               }
             ]
           },
           "orders": {
-            "total": 31,
-            "returned": 31,
+            "total": 33,
+            "returned": 33,
+            "voided": 0,
             "items": [
+              {
+                "id": 9392,
+                "code": "IST-20261208-011",
+                "businessDate": "2026-12-08",
+                "shiftName": "PAGI",
+                "customerName": "Auto 2",
+                "total": "75000.00",
+                "paidAmount": "0.00",
+                "balance": "75000.00",
+                "status": "DONE",
+                "voided": false,
+                "paymentMethods": []
+              },
+              {
+                "id": 9390,
+                "code": "IST-20261208-009",
+                "businessDate": "2026-12-08",
+                "shiftName": "PAGI",
+                "customerName": "Edo",
+                "total": "45000.00",
+                "paidAmount": "45000.00",
+                "balance": "0.00",
+                "status": "DONE",
+                "voided": false,
+                "paymentMethods": [
+                  "CASH"
+                ]
+              },
               {
                 "id": 9037,
                 "code": "IST-20261208-008",
@@ -1753,34 +1766,7 @@
                 "paidAmount": "31000.00",
                 "balance": "0.00",
                 "status": "PICKED_UP",
-                "paymentMethods": [
-                  "CASH"
-                ]
-              },
-              {
-                "id": 9036,
-                "code": "IST-20261208-007",
-                "businessDate": "2026-12-08",
-                "shiftName": "PAGI",
-                "customerName": "Yd",
-                "total": "31000.00",
-                "paidAmount": "31000.00",
-                "balance": "0.00",
-                "status": "PICKED_UP",
-                "paymentMethods": [
-                  "CASH"
-                ]
-              },
-              {
-                "id": 8957,
-                "code": "IST-20261208-006",
-                "businessDate": "2026-12-08",
-                "shiftName": "PAGI",
-                "customerName": "Yd",
-                "total": "58000.00",
-                "paidAmount": "58000.00",
-                "balance": "0.00",
-                "status": "PICKED_UP",
+                "voided": false,
                 "paymentMethods": [
                   "CASH"
                 ]
@@ -1789,7 +1775,7 @@
           }
         }
       },
-      "notes": "Everything the \"Data Transaksi\" screen draws, in one call: summary card, shift legend, bucketed chart series and the nota list. Every id in this document is a placeholder (all 1) — at runtime `segments[].shiftId` is distinct per shift template, but key the chart series on `segments[].name`, because `segments` must stay in the same order as `shifts[]` and always carries EVERY shift including the zero rows. `bucket.total` equals the sum of its segments. Buckets are chunked from `period.from` in `bucketDays` slices, so the last one can be shorter; `label` is display text (\"2-8 Des\", \"29 Nov-5 Des\"). `orders.returned` can be smaller than `orders.total` when `limit` truncates the list — `total` is the real nota count for the period."
+      "notes": "Everything the \"Data Transaksi\" screen draws, in one call: summary card, shift legend, bucketed chart series and the nota list. Every id in this document is a placeholder (all 1) — at runtime `segments[].shiftId` is distinct per shift template, but key the chart series on `segments[].name`, because `segments` must stay in the same order as `shifts[]` and always carries EVERY shift including the zero rows. `bucket.total` equals the sum of its segments. Buckets are chunked from `period.from` in `bucketDays` slices, so the last one can be shorter; `label` is display text (\"2-8 Des\", \"29 Nov-5 Des\"). `orders.returned` can be smaller than `orders.total` when `limit` truncates the list — `total` is the real nota count for the period. `includeVoided=true` lists voided (cancelled) notas too — they are always excluded from cash/qris/billed/chart/shift totals, `orders.voided` counts them for the whole period, and each nota carries `voided`."
     },
     "transaksi_dashboard_preset": {
       "url": "http://localhost:3100/api/reports/transaction-dashboard?preset=month",

@@ -291,6 +291,23 @@ describe('docs/apicontractMobile.json', () => {
     }
     expect(typeof data.summary.receivable.amount).toBe('string');
     expect(typeof data.summary.orderCount).toBe('number');
+
+    // The nota list reports three counts: `total` follows the rows the list is
+    // allowed to show (so it honours includeVoided), `returned` is the real
+    // length before this document truncates the sample, and `voided` is the
+    // cancelled-nota count for the period.
+    expect(typeof data.orders.total).toBe('number');
+    expect(typeof data.orders.returned).toBe('number');
+    expect(typeof data.orders.voided).toBe('number');
+    // The sample is truncated (`listLimit: 3`), so `returned` is the LARGER one.
+    expect(data.orders.returned).toBeGreaterThanOrEqual(data.orders.items.length);
+
+    // Every row says whether it was voided, so the client can grey out a
+    // cancelled nota instead of inferring it from `status`.
+    expect(data.orders.items.length).toBeGreaterThan(0);
+    for (const item of data.orders.items) {
+      expect(typeof item.voided).toBe('boolean');
+    }
   });
 
   it('documents the chart as a stable stacked series with zero-filled shifts', () => {

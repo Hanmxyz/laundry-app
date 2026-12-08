@@ -10,10 +10,15 @@
  * writes a nota), so every number below is derived from the SAME read.
  *
  * SEMANTICS, fixed by the product and not negotiable here:
- *   - A nota is VOIDED when orders.voided_at is set. A voided nota contributes
- *     to nothing: not to a money column, not to a chart bar, not to the list.
- *     The money left the drawer when the void was approved, so counting it
- *     would overstate the day.
+ *   - A nota is VOIDED when orders.voided_at is set or its status is CANCELLED.
+ *     A voided nota contributes to NOTHING: not to a money column, not to a
+ *     chart bar, not to a shift legend total. The money left the drawer when
+ *     the void was approved, so counting it would overstate the day.
+ *   - The ONE exception is the nota list: a caller that asks for it with
+ *     `includeVoided` gets the voided rows listed (flagged `voided: true`) so
+ *     the screen can show a cancelled nota. The flag never moves a figure —
+ *     every money column, chart bar and legend total stays byte-identical to
+ *     the same request with the flag off.
  *   - cash / qris = payments actually RECEIVED, by method. This is cash flow.
  *   - billed = orders.total, the revenue INVOICED, including what has not been
  *     paid yet. `billed = cash + qris + receivable` is an invariant of the data
@@ -91,6 +96,11 @@ export interface TransactionDashboardPeriod {
   bucketDays: number;
   /** Caps `orders.items` only — the summary always covers the whole range. */
   limit: number;
+  /**
+   * When true, the nota LIST also carries voided notas (flagged `voided: true`).
+   * It never changes a money figure, a chart bar or a legend total.
+   */
+  includeVoided: boolean;
 }
 
 export interface TransactionDashboardSummary {
@@ -146,6 +156,8 @@ export interface TransactionDashboardNota {
   paidAmount: string;
   balance: string;
   status: string;
+  /** True when `orders.voided_at` is set or the status is CANCELLED. */
+  voided: boolean;
   /** Distinct payment methods of this nota, alphabetical. */
   paymentMethods: string[];
 }
@@ -153,11 +165,16 @@ export interface TransactionDashboardNota {
 export interface TransactionDashboard {
   /** `null` = consolidated view across every branch. */
   branch: { id: number; name: string } | null;
-  period: { from: string; to: string; days: number; bucketDays: number };
+  period: { from: string; to: string; days: number; bucketDays: number; includeVoided: boolean };
   summary: TransactionDashboardSummary;
   shifts: TransactionDashboardShiftLegend[];
   chart: { bucketDays: number; maxTotal: string; buckets: TransactionDashboardChartBucket[] };
-  orders: { total: number; returned: number; items: TransactionDashboardNota[] };
+  /**
+   * `total` = rows the list is ALLOWED to show (so it respects `includeVoided`),
+   * `voided` = voided notas in the range regardless of the flag, `returned` =
+   * `items.length` after `limit` truncation.
+   */
+  orders: { total: number; returned: number; voided: number; items: TransactionDashboardNota[] };
 }
 
 /** Everything the builder needs; already scoped and already in range. */
@@ -286,10 +303,15 @@ export function buildTransactionDashboard(input: TransactionDashboardInput): Tra
     throw new Error(`invalid period ${period.from}..${period.to}`);
   }
 
+  // EVERY row inside the window, voided included: `orders.voided` has to be
+  // countable whether or not the caller asked to see the rows.
   const inRange = input.orders.filter(
-    (order) =>
-      !order.voided && order.businessDate >= period.from && order.businessDate <= period.to
+    (order) => order.businessDate >= period.from && order.businessDate <= period.to
   );
+  // The money pass NEVER sees a voided row. This is the collection every column,
+  // every legend total and every chart segment below is built from, so the flag
+  // cannot move a figure even by accident.
+  const billable = inRange.filter((order) => !order.voided);
 
   // ── money columns ────────────────────────────────────────────────────────
   let cashCents = 0;
@@ -311,7 +333,7 @@ export function buildTransactionDashboard(input: TransactionDashboardInput): Tra
     return Math.min(bucketCount - 1, Math.max(0, Math.floor(diffDays(fromDate, date) / period.bucketDays)));
   };
 
-  for (const order of inRange) {
+  for (const order of billable) {
     const totalCents = toCents(order.total);
     billedCents += totalCents;
     shiftTotalCents.set(order.shiftId, (shiftTotalCents.get(order.shiftId) ?? 0) + totalCents);
@@ -343,7 +365,7 @@ export function buildTransactionDashboard(input: TransactionDashboardInput): Tra
     expenses: fromCents(expensesCents),
     netProfit: fromCents(cashCents + qrisCents - expensesCents),
     billed: fromCents(billedCents),
-    orderCount: inRange.length,
+    orderCount: billable.length,
     receivable: { amount: fromCents(receivableCents), orderCount: receivableCount },
   };
 
@@ -410,8 +432,13 @@ export function buildTransactionDashboard(input: TransactionDashboardInput): Tra
   // Newest first: business date, then the daily sequence. `limit` truncates the
   // LIST only, which is why `returned` and `total` are both reported — a client
   // that shows "menampilkan 50 dari 214 nota" needs the real count.
+  //
+  // `listScope` is the ONLY place `includeVoided` is allowed to act: with the
+  // flag off it is the same non-voided collection the money pass used, with it
+  // on the cancelled rows join the list (and nothing else).
+  const listScope = period.includeVoided ? inRange : billable;
   const shiftNameById = new Map(input.shifts.map((shift) => [shift.id, shift.name]));
-  const items: TransactionDashboardNota[] = [...inRange]
+  const items: TransactionDashboardNota[] = [...listScope]
     .sort((a, b) => b.businessDate.localeCompare(a.businessDate) || b.dailySeq - a.dailySeq)
     .slice(0, period.limit)
     .map((order) => ({
@@ -424,6 +451,7 @@ export function buildTransactionDashboard(input: TransactionDashboardInput): Tra
       paidAmount: money(order.paidAmount),
       balance: money(order.balance),
       status: order.status,
+      voided: order.voided,
       paymentMethods: [...new Set(order.payments.map((payment) => payment.method))].sort(),
     }));
 
@@ -434,11 +462,19 @@ export function buildTransactionDashboard(input: TransactionDashboardInput): Tra
       to: period.to,
       days: countDaysInclusive(period.from, period.to),
       bucketDays: period.bucketDays,
+      includeVoided: period.includeVoided,
     },
     summary,
     shifts,
     chart: { bucketDays: period.bucketDays, maxTotal: fromCents(maxTotalCents), buckets },
-    orders: { total: inRange.length, returned: items.length, items },
+    orders: {
+      total: listScope.length,
+      returned: items.length,
+      // Independent of the flag: a client that lists with the flag off still
+      // needs to know how many cancelled notas sit in the period.
+      voided: inRange.length - billable.length,
+      items,
+    },
   };
 }
 

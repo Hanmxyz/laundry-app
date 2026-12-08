@@ -91,15 +91,18 @@ function order(
 
 function input(
   orders: TransactionDashboardOrderInput[],
-  overrides: Partial<TransactionDashboardInput> = {}
+  overrides: Partial<Omit<TransactionDashboardInput, 'period'>> & {
+    period?: Partial<TransactionDashboardInput['period']>;
+  } = {}
 ): TransactionDashboardInput {
+  const { period, ...rest } = overrides;
   return {
     branch: { id: 2, name: 'Istiqomah' },
-    period: { from: '2026-11-01', to: '2026-11-30', bucketDays: 7, limit: 50 },
+    period: { from: '2026-11-01', to: '2026-11-30', bucketDays: 7, limit: 50, includeVoided: false, ...period },
     orders,
     shifts: [PAGI, SORE, MALAM],
     expenses: [],
-    ...overrides,
+    ...rest,
   };
 }
 
@@ -201,6 +204,49 @@ describe('transaction dashboard — money columns', () => {
     // The voided 25.000 CASH would have made cash 173.000.
     expect(dashboard.summary.cash).not.toBe('173000.00');
     expect(dashboard.shifts.find((shift) => shift.id === PAGI.id)?.total).toBe('98000.00');
+  });
+
+  it('hides a voided nota by default while still reporting it in orders.voided', () => {
+    const dashboard = buildTransactionDashboard(input(moneyFixture()));
+
+    expect(dashboard.period.includeVoided).toBe(false);
+    expect(dashboard.orders.items.map((item) => item.id)).not.toContain(5);
+    // Nothing on the list is flagged: the default read is the clean one.
+    expect(dashboard.orders.items.every((item) => item.voided === false)).toBe(true);
+    // `total` follows the list, `voided` is the period count either way.
+    expect(dashboard.orders.total).toBe(4);
+    expect(dashboard.orders.voided).toBe(1);
+    expect(dashboard.summary.orderCount).toBe(4);
+    // The voided 25.000 is not in any column.
+    expect(dashboard.summary.cash).toBe('148000.00');
+    expect(dashboard.summary.billed).toBe('306000.00');
+  });
+
+  it('lists voided notas when includeVoided is true without moving a single figure', () => {
+    const without = buildTransactionDashboard(input(moneyFixture()));
+    const withVoided = buildTransactionDashboard(
+      input(moneyFixture(), { period: { includeVoided: true } })
+    );
+
+    expect(withVoided.period.includeVoided).toBe(true);
+
+    // The cancelled nota is now visible, flagged, and part of the list count.
+    const voidedItem = withVoided.orders.items.find((item) => item.id === 5);
+    expect(voidedItem).toBeDefined();
+    expect(voidedItem?.voided).toBe(true);
+    expect(voidedItem?.total).toBe('25000.00');
+    expect(withVoided.orders.items).toHaveLength(5);
+    expect(withVoided.orders.total).toBe(5);
+    expect(withVoided.orders.voided).toBe(1);
+
+    // The invariant: the flag widens the LIST and nothing else. Asserting against
+    // the flag-off answer keeps the promise explicit instead of hardcoded.
+    expect(withVoided.summary).toEqual(without.summary);
+    expect(withVoided.chart).toEqual(without.chart);
+    expect(withVoided.shifts).toEqual(without.shifts);
+    expect(withVoided.orders.voided).toBe(without.orders.voided);
+    // The non-voided rows are unchanged too, only the extra one joined.
+    expect(withVoided.orders.items.filter((item) => !item.voided)).toEqual(without.orders.items);
   });
 });
 
@@ -426,6 +472,7 @@ describe('transaction dashboard — nota list', () => {
       paidAmount: '98000.00',
       balance: '0.00',
       status: 'PICKED_UP',
+      voided: false,
       // Distinct, alphabetical, and a duplicate CASH row collapses.
       paymentMethods: ['CASH', 'QRIS'],
     });
@@ -439,7 +486,27 @@ describe('transaction dashboard — query validation', () => {
       to: '2026-12-31',
       bucketDays: 7,
       limit: 50,
+      includeVoided: false,
     });
+  });
+
+  it('accepts includeVoided as true/1/false/0 and refuses anything else', () => {
+    // Default: the clean read, exactly what the screen showed before the flag.
+    expect(parseTransactionDashboardQuery({}, '2026-12-07').includeVoided).toBe(false);
+
+    for (const value of ['true', '1', 'TRUE', ' true ']) {
+      expect(parseTransactionDashboardQuery({ includeVoided: value }, '2026-12-07').includeVoided).toBe(true);
+    }
+    for (const value of ['false', '0', 'False']) {
+      expect(parseTransactionDashboardQuery({ includeVoided: value }, '2026-12-07').includeVoided).toBe(false);
+    }
+
+    // A spelled-out "yes" is refused rather than coerced to false, which would
+    // silently hide the cancelled notas the caller asked for.
+    expect(() => parseTransactionDashboardQuery({ includeVoided: 'yes' }, '2026-12-07')).toThrow(
+      /includeVoided must be true, 1, false or 0/
+    );
+    expect(() => parseTransactionDashboardQuery({ includeVoided: '2' }, '2026-12-07')).toThrow(ValidationError);
   });
 
   it('resolves presets inclusively and in Jakarta terms', () => {

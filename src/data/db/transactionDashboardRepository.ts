@@ -8,10 +8,12 @@
  * into a float to use, and the builder's integer-cent arithmetic is the thing
  * the unit tests pin down.
  *
- * Scope mirrors the shift recap report: `businessDate` inside [from, to] and
- * `voided_at` NULL, in the caller's branch — or in EVERY branch when
- * `branchId` is null (the consolidated view of an ALL-scoped caller who selected
- * no branch).
+ * Scope mirrors the shift recap report: `businessDate` inside [from, to] in the
+ * caller's branch — or in EVERY branch when `branchId` is null (the consolidated
+ * view of an ALL-scoped caller who selected no branch). `voided_at` NULL is
+ * applied ONLY when the caller did not ask for the cancelled rows: the list
+ * variant needs them loaded, and the pure builder is what keeps them out of
+ * every money figure.
  */
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database';
@@ -78,7 +80,14 @@ export class PrismaTransactionDashboardRepository implements TransactionDashboar
 
     const [orders, templates, expenses] = await Promise.all([
       prisma.order.findMany({
-        where: { ...branchFilter, businessDate: { gte: fromDate, lte: toDate }, voidedAt: null },
+        where: {
+          ...branchFilter,
+          businessDate: { gte: fromDate, lte: toDate },
+          // A cancelled nota is only READ when the caller asked to list it. The
+          // builder excludes it from every figure either way, so loading it can
+          // never move a number.
+          ...(period.includeVoided ? {} : { voidedAt: null }),
+        },
         select: {
           id: true,
           code: true,
@@ -90,6 +99,7 @@ export class PrismaTransactionDashboardRepository implements TransactionDashboar
           paidAmount: true,
           bbAmount: true,
           status: true,
+          voidedAt: true,
           payments: { select: { method: true, amount: true } },
         },
         // Newest first in the database too: the builder sorts, but a truncated
@@ -133,7 +143,9 @@ export class PrismaTransactionDashboardRepository implements TransactionDashboar
       paidAmount: decimalString(order.paidAmount),
       balance: decimalString(order.bbAmount),
       status: order.status,
-      voided: false, // the query already excluded voided notas
+      // Either signal is enough: a voided nota carries `voided_at`, and a
+      // cancelled one is refused by status even if nobody stamped the column.
+      voided: order.voidedAt != null || order.status === 'CANCELLED',
       payments: order.payments.map((payment) => ({
         method: payment.method,
         amount: decimalString(payment.amount),

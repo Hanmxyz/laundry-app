@@ -405,7 +405,7 @@ export const getShiftRecapRows = async (
 };
 
 /**
- * GET /api/reports/transaction-dashboard?from=&to=|preset=&bucketDays=&limit=
+ * GET /api/reports/transaction-dashboard?from=&to=|preset=&bucketDays=&limit=&includeVoided=
  *
  * ONE response for the whole Android "Data Transaksi" screen: the summary card,
  * the per-shift legend, the stacked 7-day chart series and the newest notas. The
@@ -418,6 +418,12 @@ export const getShiftRecapRows = async (
  *                  exclusive with from/to, and the default when neither is sent
  *   bucketDays     chart slice width, 1..31 (default 7)
  *   limit          caps `orders.items` only, 1..500 (default 50)
+ *   includeVoided  true|1|false|0 (default false). With it set, voided
+ *                  (cancelled) notas are also LISTED in `orders.items`, flagged
+ *                  `voided: true`. They are excluded from every money figure
+ *                  (cash/qris/billed/receivable/netProfit), from the chart and
+ *                  from the shift legend no matter what this flag says — it only
+ *                  widens the nota list, never a total.
  *
  * Scope matches the shift recap report: a BRANCH caller is pinned to its branch,
  * an ALL caller may pick one with X-Branch-Id or read consolidated (`branch: null`).

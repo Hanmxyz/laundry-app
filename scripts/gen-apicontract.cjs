@@ -1246,7 +1246,9 @@ function screen(url, method, request, response, opts) {
           'the sum of its segments. Buckets are chunked from `period.from` in `bucketDays` slices, ' +
           'so the last one can be shorter; `label` is display text ("2-8 Des", "29 Nov-5 Des"). ' +
           '`orders.returned` can be smaller than `orders.total` when `limit` truncates the list — ' +
-          '`total` is the real nota count for the period.',
+          '`total` is the real nota count for the period. `includeVoided=true` lists voided ' +
+          '(cancelled) notas too — they are always excluded from cash/qris/billed/chart/shift ' +
+          'totals, `orders.voided` counts them for the whole period, and each nota carries `voided`.',
       },
 
       transaksi_dashboard_preset: {

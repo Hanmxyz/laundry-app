@@ -49,6 +49,21 @@ function intParam(name: string, min: number, max: number) {
     .refine((value) => value >= min && value <= max, { message });
 }
 
+/**
+ * A boolean query parameter spelled the way a client actually sends it:
+ * `true`/`1`/`false`/`0`, case-insensitive. Anything else is refused instead of
+ * being coerced — `?includeVoided=yes` silently reading as false would hide the
+ * cancelled notas the caller asked to see.
+ */
+function boolParam(name: string) {
+  const message = `${name} must be true, 1, false or 0`;
+  return z
+    .string()
+    .refine((value) => /^(true|1|false|0)$/i.test(value.trim()), { message })
+    .transform((value) => /^(true|1)$/i.test(value.trim()))
+    .optional();
+}
+
 const querySchema = z.object({
   from: dateOnly.optional(),
   to: dateOnly.optional(),
@@ -57,6 +72,7 @@ const querySchema = z.object({
   }).optional(),
   bucketDays: intParam('bucketDays', 1, 31).optional(),
   limit: intParam('limit', 1, 500).optional(),
+  includeVoided: boolParam('includeVoided'),
 });
 
 /**
@@ -108,7 +124,7 @@ export function parseTransactionDashboardQuery(
     throw new ValidationError(message);
   }
 
-  const { from, to, preset, bucketDays, limit } = parsed.data;
+  const { from, to, preset, bucketDays, limit, includeVoided } = parsed.data;
 
   // A preset IS a range, so sending both is two answers to one question. Refuse
   // instead of silently preferring one: a client that keeps sending `from` after
@@ -143,5 +159,6 @@ export function parseTransactionDashboardQuery(
     to: range.to,
     bucketDays: bucketDays ?? 7,
     limit: limit ?? 50,
+    includeVoided: includeVoided ?? false,
   };
 }
