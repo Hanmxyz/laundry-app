@@ -1321,6 +1321,13 @@ function screen(url, method, request, response, opts) {
             code: null,
           },
         },
+        // POST /api/orders answers with the SAME OrderView that notaDetail and
+        // notaReceipt return, so the example is a real nota read back rather
+        // than a hand-written stub. The generator never POSTs here on purpose:
+        // a contract run must not write a nota into the database.
+        response: order.json?.data
+          ? trim({ success: true, data: order.json.data }, 0, 3, 5)
+          : undefined,
         notes: [
           'totals (subtotal/total/paidAmount/bbAmount) are NEVER sent — server computes them',
           'unitPrice is validated against the effective price (override+promo); stale device price = 400',
@@ -1334,6 +1341,9 @@ function screen(url, method, request, response, opts) {
           'instant-DONE: a nota whose lines have no FULL_SERVICE and no EXPRESS service is born status DONE with finishedAt (self-service wash — skips the production queue); mixed nota follows RECEIVED->PROCESSING->DONE->PICKED_UP as usual',
           'statusBayar: LUNAS | BAYAR_BELAKANG; statusProduksi chain: RECEIVED->PROCESSING->DONE->PICKED_UP',
           'each returned item carries grossAmount (pre-discount price), discountAmount (catalogue promo + LOAD reward on that line), discountLabel (POTONGAN LOAD KE-<n>, null unless a member LOAD reward landed on it), netAmount (what that line still has to be paid: grossAmount - discountAmount, the settlement basis) and settled/settledAt (false/null until the line is paid in full)',
+          'THE RESPONSE IS THE PRINTABLE NOTA: it carries everything the paper needs in one payload — branch {code,name,address,phone} for the header, shiftName, customerCode, items[] with unitType and sortOrder, payments[], and the CASH tendered/change figures. The till does NOT need a follow-up GET /:id/receipt to print; that route returns the same OrderView wrapped with a balance block and printedAt, for reprints from history',
+          'items[].unitType is the catalogue unit (KG / LOAD / COIN / JERIGEN / PIECE) joined from the service row, because qty alone cannot tell "2.5 kg" from "2.5 loads"; it is null when the service row is gone, so print the bare number instead of failing',
+          'items[] are returned in sortOrder, which is the position of the line in the items array you sent — a reprint lists the lines the way the cashier entered them, not in id order',
           'item.subtotal is the NET for that line, so sum(items.subtotal) = orders.total whenever no manual nota-level discount was sent',
           'settle:true on an item means "this line is paid in full by the payments of THIS request" — the sum of the flagged lines netAmount must equal the sum of payments EXACTLY (one rupiah off = 400 naming both figures, no nota created); a flagged line is stamped settled at creation and one payment_allocations row per settled line records which payment bought it',
           'a line whose netAmount is 0.00 (fully discounted, e.g. a LOAD reward that covers the whole line) is settled with NO allocation row — the table only accepts a positive amount, so there is no money to attribute',
@@ -1348,9 +1358,15 @@ function screen(url, method, request, response, opts) {
 
       notaReceipt: receipt
         ? {
-            ...screen('/api/orders/:id/receipt', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': orderBranch.id } }, receipt.json),
-            notes:
+            // maxDepth 5 so the LINES actually appear: at the default depth the
+            // receipt's items array sat at the cut-off and documented itself as
+            // ["..."], hiding every field a printer reads.
+            ...screen('/api/orders/:id/receipt', 'GET', { header: { Authorization: 'Bearer <token>', 'X-Branch-Id': orderBranch.id } }, receipt.json, { maxDepth: 5, listLimit: 3 }),
+            notes: [
               'customer is null for a walk-in (no customer row) — order.customerPhone still carries the number snapshotted on the nota, so the WhatsApp button works either way',
+              'order is the SAME object POST /api/orders and GET /api/orders/:id return: printing needs no extra fields from this route, only the balance block and printedAt added here for a reprint from history',
+              'balance.remaining is total - paid and fullyPaid is remaining === "0.00"; both are server-computed so a reprint never re-derives money on the device',
+            ].join('; '),
           }
         : undefined,
 

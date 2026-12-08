@@ -781,6 +781,45 @@ describe('docs/apicontractMobile.json', () => {
     expect(api.tutupKasir_auto.notes).toContain('files the row under the previous date');
   });
 
+  it('answers POST /api/orders with a nota the till can print without a second call', () => {
+    const create = contract.createNota as Record<string, any>;
+
+    // A printed nota is not a separate document from the row the list shows: the
+    // shop header, the shift label and the member code ride on the order itself.
+    // Without them the app has to spend a second round-trip on GET /:id/receipt
+    // AFTER the cash is already in the drawer — the one moment a failed request
+    // strands the cashier with money he cannot receipt.
+    const data = create.response?.data;
+    expect(data).toBeTruthy();
+    expect(data.branch).toEqual(
+      expect.objectContaining({ code: expect.any(String), name: expect.any(String) })
+    );
+    expect(data).toHaveProperty('shiftName');
+    expect(data).toHaveProperty('customerCode');
+
+    // qty on its own cannot tell "2.5 kg" from "2.5 loads", and the paper has to
+    // say which; sortOrder is what keeps a reprint in the cashier's order.
+    const line = data.items?.[0];
+    expect(line).toBeTruthy();
+    expect(line).toHaveProperty('unitType');
+    expect(line).toHaveProperty('sortOrder');
+
+    expect(String(create.notes)).toContain('THE RESPONSE IS THE PRINTABLE NOTA');
+  });
+
+  it('documents the receipt LINES instead of collapsing them to ["..."]', () => {
+    const receipt = contract.notaReceipt as Record<string, any>;
+
+    // At the generator's default depth the items array sat exactly on the cut-off
+    // and documented itself as ["..."], so the one route whose whole job is to
+    // feed a printer never showed a single line field.
+    const line = receipt.response?.data?.order?.items?.[0];
+    expect(line).toBeTruthy();
+    expect(typeof line).toBe('object');
+    expect(line).toHaveProperty('unitType');
+    expect(line).toHaveProperty('netAmount');
+  });
+
   it('ships a create-service example the server would actually accept', () => {
     // The example is the only input a client copies verbatim, so a body the API
     // rejects is worse than no example: the client blames its own code. Parse it

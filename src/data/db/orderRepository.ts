@@ -48,11 +48,38 @@ import {
 import { resolveLinePrice, ResolvablePromo } from '../../domain/orders/priceResolver';
 import { PaginationParams } from '../../utils/pagination';
 
-type OrderWithRelations = Prisma.OrderGetPayload<{
-  include: { items: true; payments: true };
-}>;
+/**
+ * Everything one nota is rendered from, loaded in a single shot.
+ *
+ * `branch`, `shift` and `customer` are included on EVERY read, not only on the
+ * receipt route. A printed nota is not a separate document from the row the
+ * list shows: the header (shop name, address, phone), the shift label and the
+ * member code are the same data. Carrying them here is what lets
+ * `POST /api/orders` answer with something the till can print immediately,
+ * instead of taking the customer's cash and then spending a second round-trip
+ * on `GET /:id/receipt` just to learn the shop's own name — a round-trip that
+ * is most likely to fail at the exact moment the money has already changed
+ * hands.
+ *
+ * `items.service.unitType` is joined rather than snapshotted because it is only
+ * ever a LABEL on paper: `qty` alone cannot tell "2.5 kg" from "2.5 loads".
+ */
+const WITH_RELATIONS = {
+  items: {
+    include: { service: { select: { unitType: true } } },
+    // The nota prints the lines in the order the cashier typed them. Sorting
+    // here, not in the client, keeps the paper and the API in the same order.
+    // `sortOrder` is written on every new line, so no secondary key is needed.
+    orderBy: { sortOrder: 'asc' },
+  },
+  payments: { orderBy: { id: 'asc' } },
+  branch: { select: { id: true, code: true, name: true, address: true, phone: true } },
+  shift: { select: { name: true } },
+  customer: { select: { code: true } },
+} as const;
 
-const WITH_RELATIONS = { items: true, payments: true } as const;
+type OrderWithRelations = Prisma.OrderGetPayload<{ include: typeof WITH_RELATIONS }>;
+type OrderItemWithService = OrderWithRelations['items'][number];
 
 /** A line the repository resolved against the catalogue, ready to persist. */
 interface ResolvedLine {
@@ -164,11 +191,12 @@ function userIdsOf(row: OrderWithRelations): Array<number | null> {
  * `discountAmount` is what came off this line (catalogue promo + LOAD reward)
  * and `discountLabel` names the reward when one landed here — null otherwise.
  */
-function toItemView(row: Prisma.OrderItemGetPayload<object>): OrderItemView {
+function toItemView(row: OrderItemWithService): OrderItemView {
   return {
     id: row.id,
     serviceId: row.serviceId,
     name: row.name,
+    unitType: row.service?.unitType ?? null,
     qty: String(row.qty),
     unitPrice: String(row.unitPrice),
     subtotal: String(row.subtotal),
@@ -178,6 +206,7 @@ function toItemView(row: Prisma.OrderItemGetPayload<object>): OrderItemView {
     netAmount: String(row.netAmount),
     settled: row.settledAt !== null,
     settledAt: row.settledAt?.toISOString() ?? null,
+    sortOrder: row.sortOrder,
     notes: row.notes,
   };
 }
@@ -235,11 +264,14 @@ function toOrderView(row: OrderWithRelations, names: UserNames): OrderView {
   return {
     id: row.id,
     branchId: row.branchId,
+    branch: row.branch,
     code: row.code,
     businessDate: toDateString(row.businessDate),
     shiftId: row.shiftId,
+    shiftName: row.shift.name,
     customerId: row.customerId,
     customerName: row.customerName,
+    customerCode: row.customer?.code ?? null,
     customerPhone: row.customerPhone,
     status: row.status as OrderStatus,
     isFree: row.isFree,
@@ -397,12 +429,7 @@ export class PrismaOrderRepository implements OrderRepository {
 
     const row = await prisma.order.findFirst({
       where,
-      include: {
-        items: true,
-        payments: true,
-        branch: { select: { id: true, code: true, name: true, address: true, phone: true } },
-        customer: { select: { id: true, code: true, name: true, phone: true } },
-      },
+      include: WITH_RELATIONS,
     });
 
     if (!row) return null;
@@ -412,7 +439,18 @@ export class PrismaOrderRepository implements OrderRepository {
 
     return {
       branch: row.branch,
-      customer: row.customer,
+      // Rebuilt from the nota's own snapshot rather than re-reading the customer
+      // row: a walk-in has no customer at all, and a renamed member must not
+      // retroactively change what an already-printed slip says.
+      customer:
+        row.customerId === null
+          ? null
+          : {
+              id: row.customerId,
+              code: order.customerCode ?? '',
+              name: order.customerName,
+              phone: order.customerPhone,
+            },
       order,
       balance: {
         // Normalised to two decimals: a receipt prints money in one shape, and
@@ -723,7 +761,7 @@ export class PrismaOrderRepository implements OrderRepository {
           notes: input.notes,
           createdById: input.createdById,
           items: {
-            create: lines.map((line) => ({
+            create: lines.map((line, lineIndex) => ({
               branchId: input.branchId,
               serviceId: line.serviceId,
               name: line.name,
@@ -744,6 +782,11 @@ export class PrismaOrderRepository implements OrderRepository {
               // free nota's lines stay NULL: there is no payment behind them, so
               // there is nothing to allocate.
               settledAt: line.settle ? now : null,
+              // Position on the printed nota = position in the request array.
+              // Frozen here so a reprint lists the lines the way the cashier
+              // entered them, instead of inheriting whatever order the storage
+              // engine happens to hand back.
+              sortOrder: lineIndex,
               notes: line.notes,
             })),
           },

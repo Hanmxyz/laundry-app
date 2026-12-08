@@ -21,6 +21,16 @@ export interface OrderItemView {
   serviceId: number;
   /** Snapshot of the catalogue name at order time. */
   name: string;
+  /**
+   * The unit the line is sold in: `KG`, `LOAD`, `COIN`, `JERIGEN`, `PIECE`.
+   *
+   * Joined from the service rather than snapshotted, because it is only ever a
+   * LABEL on paper. `qty` on its own is ambiguous — `"2.5"` is two and a half
+   * kilos on one line and two and a half loads on another, and a printed nota
+   * has to say which. Null when the service row is gone, so the printer falls
+   * back to printing the bare number instead of failing.
+   */
+  unitType: string | null;
   qty: string;
   unitPrice: string;
   /**
@@ -52,6 +62,12 @@ export interface OrderItemView {
   settled: boolean;
   /** ISO timestamp of settlement, null while the line is unpaid. */
   settledAt: string | null;
+  /**
+   * Position of this line on the printed nota. Written from the request array
+   * order at create time, so a reprint months later lists the lines the way the
+   * cashier entered them instead of relying on insertion ids.
+   */
+  sortOrder: number;
   notes: string | null;
 }
 
@@ -80,11 +96,31 @@ export interface PaymentView {
 export interface OrderView {
   id: number;
   branchId: number;
+  /**
+   * The shop the nota belongs to, carried on every order read.
+   *
+   * A printed nota is not a separate document from the row the list shows — the
+   * header (name, address, phone) is the same data. Putting it here is what
+   * makes `POST /api/orders` answer with something the till can print straight
+   * away, instead of taking cash and then spending a second round-trip on
+   * `GET /:id/receipt` to learn the shop's own name.
+   */
+  branch: {
+    id: number;
+    code: string;
+    name: string;
+    address: string | null;
+    phone: string | null;
+  };
   code: string;
   businessDate: string;
   shiftId: number;
+  /** Display name of the covering shift (`PAGI`, `SORE`, ...), printed on the nota. */
+  shiftName: string;
   customerId: number | null;
   customerName: string;
+  /** Member code (`CUST-NNN`) of the linked customer, null on a walk-in. */
+  customerCode: string | null;
   /** Snapshot of the number to WhatsApp: the customer's number at order time, or one typed in for a walk-in. */
   customerPhone: string | null;
   status: OrderStatus;
