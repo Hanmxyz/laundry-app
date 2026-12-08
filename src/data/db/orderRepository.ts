@@ -416,13 +416,21 @@ export class PrismaOrderRepository implements OrderRepository {
         }
 
         for (let memberAttempt = 0; memberAttempt < 5; memberAttempt += 1) {
-          const last = await tx.customer.findFirst({
+          // Codes sort LEXICALLY, so an operator-typed `CUST-B19B92D1` sits
+          // ahead of the numeric series. parseInt() on it yields NaN, which
+          // restarts the counter at CUST-001 and collides on every retry — the
+          // branch could never register another member. Scan the head of the
+          // descending list and take the highest code that really parses, the
+          // same guard customerRepository.nextFreeCode uses.
+          const candidates = await tx.customer.findMany({
             where: { branchId: input.branchId, code: { startsWith: 'CUST-' } },
             orderBy: { code: 'desc' },
             select: { code: true },
+            take: 50,
           });
-          const lastSeq = last ? Number.parseInt(last.code.slice('CUST-'.length), 10) : 0;
-          const code = `CUST-${String((Number.isNaN(lastSeq) ? 0 : lastSeq) + 1).padStart(3, '0')}`;
+          const highest = candidates.find((row) => /^CUST-\d+$/.test(row.code));
+          const lastSeq = highest ? Number.parseInt(highest.code.slice('CUST-'.length), 10) : 0;
+          const code = `CUST-${String(lastSeq + 1).padStart(3, '0')}`;
 
           try {
             const member = await tx.customer.create({

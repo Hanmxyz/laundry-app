@@ -327,6 +327,64 @@ describe('becomeMember on order create', () => {
     });
     expect(after.isMember).toBe(true);
   }, 30_000);
+
+  it('allocates the next member code even when an operator-typed code sorts ahead', async () => {
+    // Customer codes are compared as STRINGS, so `CUST-ZZ1` sorts ahead of the
+    // numeric series. A naive MAX + parseInt over that row yields NaN, which
+    // restarts the counter at CUST-001 — the row that already holds it — so
+    // every retry hits the same unique violation and the branch can never
+    // register another member: 409, five attempts, nothing created.
+    // Ensure the branch already holds a numeric code, so a restart at CUST-001
+    // would COLLIDE (409) instead of quietly succeeding — that is the failure
+    // being reproduced, and it must not depend on which test ran first.
+    const existing = await prisma.customer.findMany({
+      where: { branchId: fx.branch, code: { startsWith: 'CUST-' } },
+      select: { code: true },
+    });
+    const numericCodes = existing.map((row) => row.code).filter((c) => /^CUST-\d+$/.test(c));
+    if (numericCodes.length === 0) {
+      const seeded = await createCustomer({
+        code: 'CUST-001',
+        name: `Seed Series ${RUN}`,
+        phone: '08126666001',
+      });
+      expect(seeded.status).toBe(201);
+      numericCodes.push('CUST-001');
+    }
+
+    const blocker = await createCustomer({
+      code: 'CUST-ZZ1',
+      name: `Operator Code ${RUN}`,
+      phone: '08126666002',
+    });
+    expect(blocker.status).toBe(201);
+
+    const expected = `CUST-${String(
+      Math.max(...numericCodes.map((c) => Number.parseInt(c.slice('CUST-'.length), 10))) + 1
+    ).padStart(3, '0')}`;
+
+    const res = await createOrder({
+      customerName: `Walk In After Blocker ${RUN}`,
+      customerPhone: '08126666003',
+      becomeMember: true,
+      items: [{ serviceId: fx.service, qty: '1' }],
+      payments: [{ method: 'CASH', amount: '7000' }],
+    });
+
+    expect(res.status).toBe(201);
+    const customerId = res.body.data.customerId as number;
+    expect(customerId).not.toBeNull();
+
+    const member = await prisma.customer.findUniqueOrThrow({
+      where: { id: customerId },
+      select: { code: true, isMember: true, branchId: true },
+    });
+    // The numeric series continues past the highest numeric row instead of
+    // restarting at 001.
+    expect(member.code).toBe(expected);
+    expect(member.isMember).toBe(true);
+    expect(member.branchId).toBe(fx.branch);
+  }, 30_000);
 });
 
 describe('loyalty accrual is gated to members', () => {
