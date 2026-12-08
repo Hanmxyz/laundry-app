@@ -186,6 +186,10 @@ const UNITS: SeedUnit[] = [
   { code: 'KG', name: 'Kilogram' },
   { code: 'PCS', name: 'Pieces' },
   { code: 'METER', name: 'Meter' },
+  // Bulk liquid sold by the jerrycan (detergent/softener refill). The code
+  // matches the `UnitType` enum value the service catalogue already accepts, so
+  // a service created with unitType JERIGEN resolves to this lookup row.
+  { code: 'JERIGEN', name: 'Jerrycan' },
 ];
 
 interface SeedCategory {
