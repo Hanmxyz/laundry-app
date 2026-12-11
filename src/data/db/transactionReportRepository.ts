@@ -103,6 +103,7 @@ export class PrismaTransactionReportRepository implements TransactionReportRepos
         businessDate: true,
         dailySeq: true,
         customerName: true,
+        garmentCount: true,
         status: true,
         voidedAt: true,
         bbAmount: true,
@@ -184,6 +185,10 @@ export class PrismaTransactionReportRepository implements TransactionReportRepos
     let qrisCents = 0;
     let cashCents = 0;
     let bbCents = 0;
+    // Garment pieces, summed the same way as the money: a VOIDED nota keeps its
+    // count on the struck-through line (the clothes did leave the shelf) but
+    // contributes 0 to the total, exactly like QRIS / CASH / BB.
+    let garmentCount = 0;
 
     const rows: TransactionReportRow[] = orders.map((order, index) => {
       const quantities: Record<number, number> = {};
@@ -206,6 +211,7 @@ export class PrismaTransactionReportRepository implements TransactionReportRepos
       qrisCents += orderQris;
       cashCents += orderCash;
       bbCents += orderBb;
+      garmentCount += voided ? 0 : order.garmentCount;
 
       return {
         number: index + 1,
@@ -213,6 +219,7 @@ export class PrismaTransactionReportRepository implements TransactionReportRepos
         shiftName: order.shift?.name ?? '',
         staff: order.createdById != null ? staffNameById.get(order.createdById) ?? '-' : '-',
         customer: order.customerName,
+        garmentCount: order.garmentCount,
         status: order.status,
         voided,
         quantities,
@@ -231,7 +238,12 @@ export class PrismaTransactionReportRepository implements TransactionReportRepos
       columns,
       coinHeader,
       rows,
-      totals: { qris: fromCents(qrisCents), cash: fromCents(cashCents), bb: fromCents(bbCents) },
+      totals: {
+        qris: fromCents(qrisCents),
+        cash: fromCents(cashCents),
+        bb: fromCents(bbCents),
+        garmentCount,
+      },
     };
   }
 }

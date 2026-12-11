@@ -319,6 +319,7 @@ function toOrderView(row: OrderWithRelations, names: UserNames): OrderView {
     customerName: row.customerName,
     customerCode: row.customer?.code ?? null,
     customerPhone: row.customerPhone,
+    garmentCount: row.garmentCount,
     status: row.status as OrderStatus,
     isFree: row.isFree,
     receivedAt: row.receivedAt.toISOString(),
@@ -618,6 +619,7 @@ export class PrismaOrderRepository implements OrderRepository {
           customerId,
           customerName,
           customerPhone,
+          garmentCount: input.garmentCount ?? 0,
           status: input.useFree ? 'PICKED_UP' : instantDone ? 'DONE' : 'RECEIVED',
           // A free nota is settled the moment it is written: total 0, paid 0,
           // bb 0 — LUNAS by construction, and PICKED_UP so it never shows up

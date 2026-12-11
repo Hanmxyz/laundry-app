@@ -312,6 +312,13 @@ export interface OrderView {
   customerCode: string | null;
   /** Snapshot of the number to WhatsApp: the customer's number at order time, or one typed in for a walk-in. */
   customerPhone: string | null;
+  /**
+   * Jumlah potong pakaian yang akan dicuci — a receipt-time SNAPSHOT of the
+   * piece count, printed on the nota and summed in the reports. NOT derived
+   * from the items: lines are service units (KG/SASET), so no line arithmetic
+   * can produce a garment count. 0 = the kasir did not count (nota lama).
+   */
+  garmentCount: number;
   status: OrderStatus;
   /** Wave 7: true when this nota was written as a redeemed loyalty slot. */
   isFree: boolean;

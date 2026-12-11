@@ -132,6 +132,8 @@ interface CashierAccum {
   qrisCents: number;
   receivableCents: number;
   orderCount: number;
+  /** Garment pieces of this cashier's notas — a header fact, summed like orderCount. */
+  garmentCount: number;
 }
 
 interface GroupAccum {
@@ -142,6 +144,8 @@ interface GroupAccum {
   qrisCents: number;
   receivableCents: number;
   orderCount: number;
+  /** Garment pieces of this group's notas, reported once on the SUBTOTAL line. */
+  garmentCount: number;
   /** Union of nota creators and money receivers of this group. */
   cashierIds: Set<number>;
 }
@@ -155,7 +159,7 @@ function emptyService(): ServiceAccum {
 }
 
 function emptyCashier(): CashierAccum {
-  return { cashCents: 0, qrisCents: 0, receivableCents: 0, orderCount: 0 };
+  return { cashCents: 0, qrisCents: 0, receivableCents: 0, orderCount: 0, garmentCount: 0 };
 }
 
 /** Accumulate into `map[key]`, creating the bucket on first touch. */
@@ -216,6 +220,7 @@ export class PrismaShiftRecapReportRepository implements ShiftRecapReportReposit
         createdById: true,
         subtotal: true,
         bbAmount: true,
+        garmentCount: true,
         payments: { select: { method: true, amount: true, receivedById: true } },
         items: { select: { serviceId: true, qty: true, subtotal: true } },
       },
@@ -251,6 +256,7 @@ export class PrismaShiftRecapReportRepository implements ShiftRecapReportReposit
         qrisCents: 0,
         receivableCents: 0,
         orderCount: 0,
+        garmentCount: 0,
         cashierIds: new Set<number>(),
       }));
 
@@ -265,6 +271,7 @@ export class PrismaShiftRecapReportRepository implements ShiftRecapReportReposit
 
       group.receivableCents += bbCents;
       group.orderCount += 1;
+      group.garmentCount += order.garmentCount;
       if (order.createdById != null) group.cashierIds.add(order.createdById);
 
       // Money columns follow the RECEIVER of the money.
@@ -282,12 +289,13 @@ export class PrismaShiftRecapReportRepository implements ShiftRecapReportReposit
         }
       }
 
-      // Piutang and the nota count follow the AUTHOR of the nota.
+      // Piutang, the nota count and the garment pieces follow the AUTHOR of the nota.
       const creatorId = order.createdById;
       if (creatorId != null) {
         const acc = bucket(cashierAcc, `${groupKey}|${creatorId}`, emptyCashier);
         acc.receivableCents += bbCents;
         acc.orderCount += 1;
+        acc.garmentCount += order.garmentCount;
       }
 
       for (const line of order.items) {
@@ -542,6 +550,7 @@ export class PrismaShiftRecapReportRepository implements ShiftRecapReportReposit
             qris: fromCents(acc.qrisCents),
             receivable: fromCents(acc.receivableCents),
             orderCount: acc.orderCount,
+            garmentCount: acc.garmentCount,
             items,
             services,
             total: fromCents(totalCents),
@@ -585,6 +594,7 @@ export class PrismaShiftRecapReportRepository implements ShiftRecapReportReposit
         qris: fromCents(group.qrisCents),
         receivable: fromCents(group.receivableCents),
         orderCount: group.orderCount,
+        garmentCount: group.garmentCount,
         // Expenses are branch+date scoped: reported once per shift group, never
         // divided across the group's cashiers.
         expenses: fromCents(expenseByBranchDate.get(`${group.branchId}|${group.date}`) ?? 0),
@@ -614,6 +624,7 @@ export class PrismaShiftRecapReportRepository implements ShiftRecapReportReposit
       qris: '0.00',
       receivable: '0.00',
       orderCount: 0,
+      garmentCount: 0,
       expenses: '0.00',
       items: {},
       services: {},
@@ -623,6 +634,7 @@ export class PrismaShiftRecapReportRepository implements ShiftRecapReportReposit
     let grandQris = 0;
     let grandReceivable = 0;
     let grandOrderCount = 0;
+    let grandGarmentCount = 0;
     let grandTotalCents = 0;
     const grandItemCents = new Map<number, number>();
     const grandServiceCents = new Map<number, number>();
@@ -632,6 +644,7 @@ export class PrismaShiftRecapReportRepository implements ShiftRecapReportReposit
       grandQris += toCents(row.qris);
       grandReceivable += toCents(row.receivable);
       grandOrderCount += row.orderCount;
+      grandGarmentCount += row.garmentCount;
       grandTotalCents += toCents(row.total);
       for (const service of itemServices) {
         const cell = row.items[service.id];
@@ -680,6 +693,7 @@ export class PrismaShiftRecapReportRepository implements ShiftRecapReportReposit
     grand.qris = fromCents(grandQris);
     grand.receivable = fromCents(grandReceivable);
     grand.orderCount = grandOrderCount;
+    grand.garmentCount = grandGarmentCount;
     grand.expenses = fromCents(grandExpenseCents);
     grand.total = fromCents(grandTotalCents);
 

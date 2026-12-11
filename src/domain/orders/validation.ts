@@ -216,6 +216,13 @@ export const createOrderSchema = z
     customerName: z.string().trim().min(1).max(150).optional(),
     /** Snapshot of the number to WhatsApp; for a walk-in it is the only place it can live. */
     customerPhone,
+    /**
+     * Jumlah potong pakaian yang akan dicuci — whole pieces of clothing the
+     * cashier counted at receipt, 0..999. Absent = 0 (not counted). A header
+     * snapshot like customerPhone: lines are service units (KG/SASET), so this
+     * number is never derived from the items.
+     */
+    garmentCount: z.number().int().min(0).max(999).optional(),
     promisedAt: isoDateTime.optional(),
     discount: money.optional(),
     notes: z.string().trim().max(1000).optional(),

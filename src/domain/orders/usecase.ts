@@ -133,6 +133,9 @@ async function resolveInput(
     // Zod has already refused an implausible number, so this is a pure
     // normalisation; an absent/empty value simply means "no phone known".
     customerPhone: payload.customerPhone ? normalizeIndonesianPhone(payload.customerPhone) : null,
+    // Garment pieces counted at the counter, or 0 when nobody counted. A
+    // header snapshot like the phone: never derived from the lines.
+    garmentCount: payload.garmentCount ?? 0,
     promisedAt: payload.promisedAt ? new Date(payload.promisedAt) : null,
     discount: payload.discount ?? '0',
     notes: payload.notes ?? null,

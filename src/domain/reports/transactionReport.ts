@@ -54,6 +54,12 @@ export interface TransactionReportRow {
   /** Name of the nota's author, or '-' when it has none. */
   staff: string;
   customer: string;
+  /**
+   * Garment pieces counted on this nota (`orders.garment_count`), printed as
+   * its own column. A voided nota keeps the count on its struck-through line —
+   * the clothes did exist — but 0 means "the kasir never counted".
+   */
+  garmentCount: number;
   /** Raw order status (RECEIVED / DONE / PICKED_UP / CANCELLED). */
   status: string;
   /**
@@ -85,8 +91,11 @@ export interface TransactionReport {
    */
   coinHeader: string | null;
   rows: TransactionReportRow[];
-  /** Column sums over every listed nota (voided ones contribute 0). */
-  totals: { qris: string; cash: string; bb: string };
+  /**
+   * Column sums over every listed nota (voided ones contribute 0), plus the
+   * garment-piece sum over the same rows.
+   */
+  totals: { qris: string; cash: string; bb: string; garmentCount: number };
 }
 
 /** Persistence contract. null = the requested branch does not exist (404). */

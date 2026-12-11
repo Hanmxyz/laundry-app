@@ -497,6 +497,10 @@ model Order {
   /// number the cashier typed in for a walk-in (customer_id NULL). Frozen on the
   /// nota so a reprint keeps the number the shop actually used; NULL = unknown.
   customerPhone String?    @map("customer_phone") @db.VarChar(32)
+  /// Jumlah potong pakaian yang akan dicuci, snapshot at receipt. 0 = kasir
+  /// tidak menghitung (nota lama). NOT derived from items — lines are service
+  /// units (KG/SASET), this is a garment count.
+  garmentCount Int         @default(0) @map("garment_count")
   status       OrderStatus @default(RECEIVED) @map("status")
   receivedAt   DateTime    @default(now()) @map("received_at")
   promisedAt   DateTime?   @map("promised_at")

@@ -54,6 +54,12 @@ export interface CreateOrderInput {
    * repository fills it from the registered customer when the client omitted it.
    */
   customerPhone: string | null;
+  /**
+   * Whole pieces of clothing the cashier counted at receipt, 0..999.
+   * Written verbatim from the payload (`?? 0`); a header snapshot, never
+   * derived from the lines.
+   */
+  garmentCount: number;
   promisedAt: Date | null;
   /** Decimal string; `"0"` when the nota carries no discount. */
   discount: string;

@@ -39,6 +39,8 @@ const CENTER: Partial<ExcelJS.Alignment> = {
 
 /** Columns that are not part of a service band. */
 const LEAD_HEADERS = ['No.', 'TANGGAL', 'SHIFT', 'STAFF', 'CUSTOMER'] as const;
+/** Fixed garment-piece count column, right after the KETERANGAN block. */
+const GARMENT_HEADER = 'POTONG';
 const MONEY_HEADERS = ['QRIS', 'CASH', 'BB'] as const;
 const LEAD_WIDTHS = [6, 12, 9, 18, 22] as const;
 const SERVICE_WIDTH = 16;
@@ -86,6 +88,7 @@ export function addRekapSheet(workbook: ExcelJS.Workbook, report: TransactionRep
 
   const headers: string[] = [
     ...LEAD_HEADERS,
+    GARMENT_HEADER,
     ...report.columns.map((column) => column.header),
     ...(report.coinHeader ? [report.coinHeader] : []),
     ...MONEY_HEADERS,
@@ -101,14 +104,16 @@ export function addRekapSheet(workbook: ExcelJS.Workbook, report: TransactionRep
   titleCell.alignment = CENTER;
   sheet.getRow(1).height = 45;
 
-  // Row 2 — KETERANGAN over the lead columns, then one band per group.
-  sheet.mergeCells(2, 1, 2, LEAD_HEADERS.length);
+  // Row 2 — KETERANGAN over the lead columns (the garment count included), then
+  // one band per group.
+  const keteranganSpan = LEAD_HEADERS.length + 1;
+  sheet.mergeCells(2, 1, 2, keteranganSpan);
   sheet.getCell(2, 1).value = 'KETERANGAN';
-  for (let column = 1; column <= LEAD_HEADERS.length; column += 1) {
+  for (let column = 1; column <= keteranganSpan; column += 1) {
     styleHeaderCell(sheet.getCell(2, column));
   }
 
-  let bandColumn = LEAD_HEADERS.length + 1;
+  let bandColumn = keteranganSpan + 1;
   for (const band of bandsOf(report)) {
     // A one-column band stays unmerged: ExcelJS treats a 1x1 merge as a
     // master/slave pair and then refuses the value assignment.
@@ -133,11 +138,13 @@ export function addRekapSheet(workbook: ExcelJS.Workbook, report: TransactionRep
   });
   sheet.getRow(3).height = 32;
 
-  // Column widths: the five lead columns are fixed, every service column 16.
+  // Column widths: the five lead columns are fixed, POTONG is narrow, every
+  // service column 16.
   LEAD_WIDTHS.forEach((width, index) => {
     sheet.getColumn(index + 1).width = width;
   });
-  for (let column = LEAD_HEADERS.length + 1; column <= columnCount; column += 1) {
+  sheet.getColumn(LEAD_HEADERS.length + 1).width = 9;
+  for (let column = LEAD_HEADERS.length + 2; column <= columnCount; column += 1) {
     sheet.getColumn(column).width = SERVICE_WIDTH;
   }
 
@@ -150,6 +157,7 @@ export function addRekapSheet(workbook: ExcelJS.Workbook, report: TransactionRep
       row.shiftName,
       row.staff,
       row.customer,
+      row.garmentCount,
       ...report.columns.map((column) => row.quantities[column.id] ?? 0),
       ...(report.coinHeader ? [row.coins] : []),
       Number(row.qris),
@@ -171,14 +179,32 @@ export function addRekapSheet(workbook: ExcelJS.Workbook, report: TransactionRep
   }
 
   // JUMLAH — one merged label plus SUM formulas over the data rows only.
+  // The merge stops BEFORE the garment column: POTONG sits outside the label
+  // band (inside the KETERANGAN block) and carries its own SUM, so merging
+  // over it made the JUMLAH cell master swallow the formula — the test then
+  // read the slave's value as a formula object instead of the label.
   const totalRowNumber = firstDataRow + report.rows.length;
-  sheet.mergeCells(totalRowNumber, 1, totalRowNumber, columnCount - MONEY_HEADERS.length);
+  sheet.mergeCells(totalRowNumber, 1, totalRowNumber, LEAD_HEADERS.length);
   const totalCell = sheet.getCell(totalRowNumber, 1);
   totalCell.value = 'JUMLAH';
   totalCell.font = { bold: true, size: 12 };
   totalCell.alignment = CENTER;
 
   const lastDataRow = firstDataRow + report.rows.length - 1;
+  // POTONG sums the garment pieces exactly like the money columns — a plain
+  // integer SUM over the data rows.
+  const garmentColumn = LEAD_HEADERS.length + 1;
+  {
+    const cell = sheet.getCell(totalRowNumber, garmentColumn);
+    if (report.rows.length === 0) {
+      cell.value = 0;
+    } else {
+      const letter = sheet.getColumn(garmentColumn).letter;
+      cell.value = { formula: `SUM(${letter}${firstDataRow}:${letter}${lastDataRow})` };
+    }
+    cell.font = { bold: true, size: 11 };
+    cell.alignment = CENTER;
+  }
   const totals = [report.totals.qris, report.totals.cash, report.totals.bb];
   for (let index = 0; index < MONEY_HEADERS.length; index += 1) {
     const column = firstMoneyColumn + index;

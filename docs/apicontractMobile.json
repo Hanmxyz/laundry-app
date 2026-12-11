@@ -1488,8 +1488,8 @@
             "phone": null
           },
           "shiftId": 1,
-          "shiftName": "MALAM",
-          "businessDate": "2026-12-08",
+          "shiftName": "PAGI",
+          "businessDate": "2026-12-11",
           "customer": {
             "id": 4473,
             "name": "Cuki",
@@ -1568,6 +1568,7 @@
           "customerId": null,
           "customerName": "Bu Siti",
           "customerPhone": "0812-3456-7890",
+          "garmentCount": 12,
           "useFree": false,
           "becomeMember": false,
           "code": null
@@ -1593,6 +1594,7 @@
           "customerName": "Cuki",
           "customerCode": "CUST-009",
           "customerPhone": "081123345567",
+          "garmentCount": 0,
           "status": "RECEIVED",
           "isFree": false,
           "receivedAt": "2026-01-01T00:00:00.000Z",
@@ -1672,7 +1674,7 @@
           }
         }
       },
-      "notes": "totals (subtotal/total/paidAmount/bbAmount) are NEVER sent — server computes them; unitPrice is validated against the effective price (override+promo); stale device price = 400; no shift id is sent — the server resolves the covering shift template from the Jakarta clock (409 when none covers now); the nota businessDate is server-derived too, and it is the date the COVERING SHIFT OPENED, not the calendar date on the wall: a 22:00-08:00 shift rung up at 02:00 still files under the previous date, so one night of takings stays in one shift recap instead of splitting at midnight; read businessDate off the response rather than assuming today; customerPhone (optional) is the WhatsApp number, snapshotted on the nota: send it for a walk-in (customerId null) — the only place it can live; with a customerId the server copies customers.phone when omitted and an explicit value overrides it; customerPhone accepts 08xx / 628xx / +628xx and is normalised to one 08xx form (0812-3456-7890 -> 08123456789); implausible = 400 VALIDATION_ERROR; absent/unknown = null; useFree=true (admin only): full-free nota, requires customerId, payments must be empty, consumes a loyalty slot; becomeMember=true (kasir checkbox \"mau jadi member\"): walk-in auto-creates a member customer row (CUST-<NNN>, is_member=1) linked to the nota in the same transaction; an existing customerId is flipped to member. The code is minted by the SAME allocator POST /api/customers uses — one sequence per branch, read as MAX(numeric suffix), so an operator-typed code like CUST-B19B92D1 already in the branch is skipped instead of parsed and the new code is not necessarily 001; code is accepted on this payload as null (or omitted) and nothing else — the Android app builds the customer form and the nota form from one object, so it sends code:null on both routes; here it means \"no code from me\" and is ignored, while a REAL code is a 400 because the member row is minted inside the nota transaction; instant-DONE: a nota whose lines have no FULL_SERVICE and no EXPRESS service is born status DONE with finishedAt (self-service wash — skips the production queue); mixed nota follows RECEIVED->PROCESSING->DONE->PICKED_UP as usual; statusBayar: LUNAS | BAYAR_BELAKANG; statusProduksi chain: RECEIVED->PROCESSING->DONE->PICKED_UP; each returned item carries subtotal (line price BEFORE the discount, identical to grossAmount and to the nota-level meaning), discountAmount (catalogue promo + LOAD reward on that line), discountLabel (POTONGAN LOAD KE-<n>, null unless a member LOAD reward landed on it), netAmount (what the customer pays for that line: subtotal - discountAmount, the settlement basis), settled/settledAt (false/null until the line is paid in full) and settlementLabel (the same fact as PRINT TEXT: \"LUNAS 08/12 22:46\" once the line is paid, null while it is open; the stamp is already Asia/Jakarta, so print the string instead of formatting settledAt on the device); THE RESPONSE IS THE PRINTABLE NOTA: it carries everything the paper needs in one payload — branch {code,name,address,phone} for the header, shiftName, customerCode, items[] with unitType and sortOrder, payments[], and the CASH tendered/change figures. The till does NOT need a follow-up GET /:id/receipt to print; that route returns the same OrderView wrapped with a balance block and printedAt, for reprints from history; items[].unitType is the catalogue unit (KG / LOAD / COIN / JERIGEN / PIECE) joined from the service row, because qty alone cannot tell \"2.5 kg\" from \"2.5 loads\"; it is null when the service row is gone, so print the bare number instead of failing; items[] are returned in sortOrder, which is the position of the line in the items array you sent — a reprint lists the lines the way the cashier entered them, not in id order; item.subtotal is the line price BEFORE the discount — the same meaning as orders.subtotal — so sum(items.subtotal) = orders.subtotal, and sum(items.netAmount) = orders.total whenever no manual nota-level discount was sent. NEVER subtract discountAmount (or orders.discount) from netAmount: that counts the same promo twice, which is exactly how a 30.000 line with a 10.000 LOAD reward got printed as 10.000 while the server charged 20.000; settle:true on an item means \"this line is paid in full by the payments of THIS request\" — the sum of the flagged lines netAmount must equal the sum of payments EXACTLY (one rupiah off = 400 naming both figures, no nota created); a flagged line is stamped settled at creation and one payment_allocations row per settled line records which payment bought it; settlement (nota level) splits the lines by money: settledAmount and openAmount (sums of netAmount), settledLines and openLines (counts), and openItemIds — the ids of the lines still to collect, in printed order. A nota paid in two visits (soap at drop-off, wash at pickup) is collected with ONE call: POST /api/orders/:id/payments { amount: settlement.openAmount, itemIds: settlement.openItemIds }, and since both figures come from the server the exact-sum guard cannot be tripped by a client that re-added the lines itself. openAmount equals bbAmount on every nota except one carrying a MANUAL nota-level discount, which no line holds; a line whose netAmount is 0.00 (fully discounted, e.g. a LOAD reward that covers the whole line) is settled with NO allocation row — the table only accepts a positive amount, so there is no money to attribute; settle:true is refused on a useFree nota (400 — a free nota is settled by construction) and on a nota with no payments (400 — nothing pays for the line); the member LOAD reward is applied server-side at create time and the device MUST NOT predict it: at most ONE line per nota, chosen by the SERVER as the LOAD line with the highest grossAmount (qty x unit price, before any discount), tie-broken by the higher unitPrice and then by the earliest line in the request array; the cut is capped at that line remaining balance with the residue forfeited. It only fires when the settings policy is active, the customer is a member and a reward is available. Read the outcome back from items[].discountLabel / items[].discountAmount / orders.discount — a device that ranks lines its own way (by unit price, or by qty) can pick a DIFFERENT line than the server and then disagree with the receipt"
+      "notes": "totals (subtotal/total/paidAmount/bbAmount) are NEVER sent — server computes them; unitPrice is validated against the effective price (override+promo); stale device price = 400; no shift id is sent — the server resolves the covering shift template from the Jakarta clock (409 when none covers now); the nota businessDate is server-derived too, and it is the date the COVERING SHIFT OPENED, not the calendar date on the wall: a 22:00-08:00 shift rung up at 02:00 still files under the previous date, so one night of takings stays in one shift recap instead of splitting at midnight; read businessDate off the response rather than assuming today; customerPhone (optional) is the WhatsApp number, snapshotted on the nota: send it for a walk-in (customerId null) — the only place it can live; with a customerId the server copies customers.phone when omitted and an explicit value overrides it; customerPhone accepts 08xx / 628xx / +628xx and is normalised to one 08xx form (0812-3456-7890 -> 08123456789); implausible = 400 VALIDATION_ERROR; absent/unknown = null; garmentCount (optional) is jumlah potong pakaian yang dicuci, a RECEIPT-TIME snapshot: whole number 0-999, absent = 0 (kasir tidak menghitung), decimal/negative/over 999 = 400. It is NOT derived from items — a line is a SERVICE unit (kg/saset/load), this is the garment count typed at the counter. It prints on the nota and the reports sum it (shift recap rows + Rekap sheet POTONG column, voided notas count 0 in the total); useFree=true (admin only): full-free nota, requires customerId, payments must be empty, consumes a loyalty slot; becomeMember=true (kasir checkbox \"mau jadi member\"): walk-in auto-creates a member customer row (CUST-<NNN>, is_member=1) linked to the nota in the same transaction; an existing customerId is flipped to member. The code is minted by the SAME allocator POST /api/customers uses — one sequence per branch, read as MAX(numeric suffix), so an operator-typed code like CUST-B19B92D1 already in the branch is skipped instead of parsed and the new code is not necessarily 001; code is accepted on this payload as null (or omitted) and nothing else — the Android app builds the customer form and the nota form from one object, so it sends code:null on both routes; here it means \"no code from me\" and is ignored, while a REAL code is a 400 because the member row is minted inside the nota transaction; instant-DONE: a nota whose lines have no FULL_SERVICE and no EXPRESS service is born status DONE with finishedAt (self-service wash — skips the production queue); mixed nota follows RECEIVED->PROCESSING->DONE->PICKED_UP as usual; statusBayar: LUNAS | BAYAR_BELAKANG; statusProduksi chain: RECEIVED->PROCESSING->DONE->PICKED_UP; each returned item carries subtotal (line price BEFORE the discount, identical to grossAmount and to the nota-level meaning), discountAmount (catalogue promo + LOAD reward on that line), discountLabel (POTONGAN LOAD KE-<n>, null unless a member LOAD reward landed on it), netAmount (what the customer pays for that line: subtotal - discountAmount, the settlement basis), settled/settledAt (false/null until the line is paid in full) and settlementLabel (the same fact as PRINT TEXT: \"LUNAS 08/12 22:46\" once the line is paid, null while it is open; the stamp is already Asia/Jakarta, so print the string instead of formatting settledAt on the device); THE RESPONSE IS THE PRINTABLE NOTA: it carries everything the paper needs in one payload — branch {code,name,address,phone} for the header, shiftName, customerCode, items[] with unitType and sortOrder, payments[], and the CASH tendered/change figures. The till does NOT need a follow-up GET /:id/receipt to print; that route returns the same OrderView wrapped with a balance block and printedAt, for reprints from history; items[].unitType is the catalogue unit (KG / LOAD / COIN / JERIGEN / PIECE) joined from the service row, because qty alone cannot tell \"2.5 kg\" from \"2.5 loads\"; it is null when the service row is gone, so print the bare number instead of failing; items[] are returned in sortOrder, which is the position of the line in the items array you sent — a reprint lists the lines the way the cashier entered them, not in id order; item.subtotal is the line price BEFORE the discount — the same meaning as orders.subtotal — so sum(items.subtotal) = orders.subtotal, and sum(items.netAmount) = orders.total whenever no manual nota-level discount was sent. NEVER subtract discountAmount (or orders.discount) from netAmount: that counts the same promo twice, which is exactly how a 30.000 line with a 10.000 LOAD reward got printed as 10.000 while the server charged 20.000; settle:true on an item means \"this line is paid in full by the payments of THIS request\" — the sum of the flagged lines netAmount must equal the sum of payments EXACTLY (one rupiah off = 400 naming both figures, no nota created); a flagged line is stamped settled at creation and one payment_allocations row per settled line records which payment bought it; settlement (nota level) splits the lines by money: settledAmount and openAmount (sums of netAmount), settledLines and openLines (counts), and openItemIds — the ids of the lines still to collect, in printed order. A nota paid in two visits (soap at drop-off, wash at pickup) is collected with ONE call: POST /api/orders/:id/payments { amount: settlement.openAmount, itemIds: settlement.openItemIds }, and since both figures come from the server the exact-sum guard cannot be tripped by a client that re-added the lines itself. openAmount equals bbAmount on every nota except one carrying a MANUAL nota-level discount, which no line holds; a line whose netAmount is 0.00 (fully discounted, e.g. a LOAD reward that covers the whole line) is settled with NO allocation row — the table only accepts a positive amount, so there is no money to attribute; settle:true is refused on a useFree nota (400 — a free nota is settled by construction) and on a nota with no payments (400 — nothing pays for the line); the member LOAD reward is applied server-side at create time and the device MUST NOT predict it: at most ONE line per nota, chosen by the SERVER as the LOAD line with the highest grossAmount (qty x unit price, before any discount), tie-broken by the higher unitPrice and then by the earliest line in the request array; the cut is capped at that line remaining balance with the residue forfeited. It only fires when the settings policy is active, the customer is a member and a reward is available. Read the outcome back from items[].discountLabel / items[].discountAmount / orders.discount — a device that ranks lines its own way (by unit price, or by qty) can pick a DIFFERENT line than the server and then disagree with the receipt"
     },
     "notaList": {
       "url": "http://localhost:3100/api/orders?page=1&limit=20",
@@ -1704,6 +1706,7 @@
             "customerName": "Cuki",
             "customerCode": "CUST-009",
             "customerPhone": "081123345567",
+            "garmentCount": 0,
             "status": "RECEIVED",
             "isFree": false,
             "receivedAt": "2026-01-01T00:00:00.000Z",
@@ -1774,6 +1777,7 @@
             "customerName": "Cuki",
             "customerCode": "CUST-009",
             "customerPhone": "081123345567",
+            "garmentCount": 0,
             "status": "RECEIVED",
             "isFree": false,
             "receivedAt": "2026-01-01T00:00:00.000Z",
@@ -1843,6 +1847,7 @@
           "customerName": "Cuki",
           "customerCode": "CUST-009",
           "customerPhone": "081123345567",
+          "garmentCount": 0,
           "status": "RECEIVED",
           "isFree": false,
           "receivedAt": "2026-01-01T00:00:00.000Z",
@@ -1966,6 +1971,7 @@
             "customerName": "Cuki",
             "customerCode": "CUST-009",
             "customerPhone": "081123345567",
+            "garmentCount": 0,
             "status": "RECEIVED",
             "isFree": false,
             "receivedAt": "2026-01-01T00:00:00.000Z",
@@ -2393,7 +2399,7 @@
         "data": {
           "id": 1,
           "branchId": 1,
-          "businessDate": "2026-12-08",
+          "businessDate": "2026-12-10",
           "shiftTemplateId": 1,
           "shiftName": "Shift Fixture",
           "cash": "0",
@@ -2410,7 +2416,7 @@
           "settledByName": "Super Admin",
           "snapshot": {
             "cash": "0.00",
-            "date": "2026-12-08",
+            "date": "2026-12-10",
             "qris": "0.00",
             "shift": {
               "id": 1,
@@ -2489,7 +2495,7 @@
               "id": 1,
               "name": "PAGI",
               "startTime": "07:30",
-              "endTime": "13:20",
+              "endTime": "16:35",
               "total": "946000.00"
             },
             {
@@ -2684,6 +2690,7 @@
               "qris": "0.00",
               "receivable": "0.00",
               "orderCount": 4,
+              "garmentCount": 0,
               "items": {
                 "1008": {
                   "stok": null,
@@ -2727,6 +2734,7 @@
               "qris": "0.00",
               "receivable": "0.00",
               "orderCount": 1,
+              "garmentCount": 0,
               "items": {
                 "1008": {
                   "stok": null,
@@ -2779,6 +2787,7 @@
                   "qris": "0.00",
                   "receivable": "0.00",
                   "orderCount": 4,
+                  "garmentCount": 0,
                   "items": "...",
                   "services": "...",
                   "total": "66500.00"
@@ -2794,6 +2803,7 @@
                 "qris": "0.00",
                 "receivable": "0.00",
                 "orderCount": 4,
+                "garmentCount": 0,
                 "expenses": "0.00",
                 "items": {
                   "1008": "..."
@@ -2826,6 +2836,7 @@
                   "qris": "0.00",
                   "receivable": "0.00",
                   "orderCount": 1,
+                  "garmentCount": 0,
                   "items": "...",
                   "services": "...",
                   "total": "196000.00"
@@ -2841,6 +2852,7 @@
                 "qris": "0.00",
                 "receivable": "0.00",
                 "orderCount": 1,
+                "garmentCount": 0,
                 "expenses": "0.00",
                 "items": {
                   "1008": "..."
@@ -2860,6 +2872,7 @@
             "qris": "46000.00",
             "receivable": "0.00",
             "orderCount": 9,
+            "garmentCount": 0,
             "expenses": "0.00",
             "items": {
               "1008": {
@@ -2899,6 +2912,7 @@
               "shiftName": "MALAM",
               "staff": "Suki",
               "customer": "Tes Suki",
+              "garmentCount": 0,
               "status": "PICKED_UP",
               "voided": false,
               "quantities": {
@@ -2915,6 +2929,7 @@
               "shiftName": "MALAM",
               "staff": "Suki",
               "customer": "Edo",
+              "garmentCount": 0,
               "status": "CANCELLED",
               "voided": true,
               "quantities": {

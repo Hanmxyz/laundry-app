@@ -80,8 +80,14 @@ export interface ShiftRecapCashierRow {
   qris: string;
   /** Piutang of this cashier's notas (orders.bb_amount by created_by_id). */
   receivable: string;
-  /** Count of this cashier's non-voided notas. */
+  /** Count of that cashier's non-voided notas. */
   orderCount: number;
+  /**
+   * Garment pieces of that cashier's non-voided notas — a per-nota HEADER
+   * fact (`orders.garment_count`), summed like `orderCount`, never derived
+   * from the item blocks.
+   */
+  garmentCount: number;
   /** Item cells keyed by stock-tracked service id. */
   items: Record<number, ShiftRecapItemCell>;
   /** Service cells keyed by non-stock service id (only the row branch's own). */
@@ -101,6 +107,12 @@ export interface ShiftRecapSubtotal {
   qris: string;
   receivable: string;
   orderCount: number;
+  /**
+   * Garment pieces of the group's non-voided notas (`orders.garment_count`).
+   * A header fact, so it is reported once per shift group on the SUBTOTAL
+   * line, like Expenses — it belongs to no cashier and no service block.
+   */
+  garmentCount: number;
   /**
    * ACTIVE expenses of the branch on that Jakarta calendar date. Reported ONCE
    * per shift group — expenses carry no shift link, so a per-cashier split
@@ -129,6 +141,8 @@ export interface ShiftRecapGrandTotal {
   qris: string;
   receivable: string;
   orderCount: number;
+  /** Sum of `orders.garment_count` over the report's cashier rows. */
+  garmentCount: number;
   /**
    * Expenses summed over DISTINCT (branch, date) pairs. Summing the per-group
    * subtotals instead would count a date's expenses twice when that branch ran

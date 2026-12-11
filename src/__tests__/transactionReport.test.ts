@@ -565,18 +565,20 @@ describe('Rekap sheet (per-nota rows)', () => {
     const headers = headerRowValues();
 
     expect(headers.slice(0, 5)).toEqual(['No.', 'TANGGAL', 'SHIFT', 'STAFF', 'CUSTOMER']);
-    // Sorted by group label then name: AKSESORIS (ITEM) before FULL SERVICE
-    // before SELF SERVICE.
-    expect(headers.slice(5, 9)).toEqual([
+    // POTONG: garment count column, inserted after CUSTOMER (inside the
+    // KETERANGAN band). Sorted by group label then name: AKSESORIS (ITEM)
+    // before FULL SERVICE before SELF SERVICE.
+    expect(headers[5]).toBe('POTONG');
+    expect(headers.slice(6, 10)).toEqual([
       `TxRep Bed Cover ${RUN} (pcs)`,
       `TxRep Sabun ${RUN} (saset)`,
       `TxRep Cuci Kering Lipat ${RUN} (kg)`,
       `TxRep Cuci Saja ${RUN} (load)`,
     ]);
     // The fixed coin column, with the COIN -> koin mapping.
-    expect(headers[9]).toBe(`TxRep Tambah Koin ${RUN} (koin)`);
+    expect(headers[10]).toBe(`TxRep Tambah Koin ${RUN} (koin)`);
     expect(headers.slice(-3)).toEqual(['QRIS', 'CASH', 'BB']);
-    expect(headers.length).toBe(13);
+    expect(headers.length).toBe(14);
 
     // Unit suffix mapping asserted on the column models themselves.
     const unitByService = new Map(report.columns.map((column) => [column.id, column.unitLabel]));
@@ -586,12 +588,14 @@ describe('Rekap sheet (per-nota rows)', () => {
     expect(unitByService.get(fx.pcsSvc as number)).toBe('pcs');
     expect(report.coinHeader?.endsWith('(koin)')).toBe(true);
 
-    // Group headers on row 2 run-length over the same columns.
+    // Group headers on row 2 run-length over the same columns: KETERANGAN now
+    // spans the five lead columns PLUS POTONG (cols 1-6), so the first band
+    // starts one column later than it did before the garment count column.
     expect(String(sheet.getCell(2, 1).value)).toBe('KETERANGAN');
-    expect(String(sheet.getCell(2, 6).value)).toBe('AKSESORIS');
-    expect(String(sheet.getCell(2, 8).value)).toBe('FULL SERVICE');
-    expect(String(sheet.getCell(2, 9).value)).toBe('SELF SERVICE');
-    expect(String(sheet.getCell(2, 11).value)).toBe('PEMBAYARAN');
+    expect(String(sheet.getCell(2, 7).value)).toBe('AKSESORIS');
+    expect(String(sheet.getCell(2, 9).value)).toBe('FULL SERVICE');
+    expect(String(sheet.getCell(2, 10).value)).toBe('SELF SERVICE');
+    expect(String(sheet.getCell(2, 12).value)).toBe('PEMBAYARAN');
   }, 30_000);
 
   it('writes the JUMLAH SUM formulas over the first .. last data row', () => {
@@ -599,9 +603,9 @@ describe('Rekap sheet (per-nota rows)', () => {
     expect(String(sheet.getCell(totalRow, 1).value)).toBe('JUMLAH');
 
     for (const [label, letter] of [
-      ['QRIS', 'K'],
-      ['CASH', 'L'],
-      ['BB', 'M'],
+      ['QRIS', 'L'],
+      ['CASH', 'M'],
+      ['BB', 'N'],
     ] as const) {
       const cell = sheet.getCell(totalRow, moneyColumn(label)).value as { formula?: string };
       expect(cell.formula).toBe(`SUM(${letter}4:${letter}${totalRow - 1})`);
