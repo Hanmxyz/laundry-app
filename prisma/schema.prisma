@@ -449,6 +449,17 @@ enum OrderStatus {
   CANCELLED
 }
 
+/// Time-of-day window promised for a pickup, printed on the nota.
+///
+/// Deliberately three named windows instead of a clock time: the shop promises
+/// "morning / afternoon / evening", not an hour it cannot keep. Stored on the
+/// order header next to `pickup_date` and always sent as a PAIR with it.
+enum PickupSlot {
+  PAGI
+  SORE
+  MALAM
+}
+
 /// How money actually arrived.
 ///
 /// BB (bayar belakangan — "pay later") is deliberately NOT a member. An unpaid
@@ -501,6 +512,10 @@ model Order {
   /// tidak menghitung (nota lama). NOT derived from items — lines are service
   /// units (KG/SASET), this is a garment count.
   garmentCount Int         @default(0) @map("garment_count")
+  /// Pickup promise date printed on the nota; NULL = no schedule agreed.
+  pickupDate   DateTime?   @map("pickup_date") @db.Date
+  /// Pickup time-of-day slot (PAGI/SORE/MALAM) printed on the nota; NULL = no schedule agreed.
+  pickupSlot   PickupSlot? @map("pickup_slot")
   status       OrderStatus @default(RECEIVED) @map("status")
   receivedAt   DateTime    @default(now()) @map("received_at")
   promisedAt   DateTime?   @map("promised_at")

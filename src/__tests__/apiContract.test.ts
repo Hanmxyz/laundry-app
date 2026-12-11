@@ -345,16 +345,33 @@ describe('docs/apicontractMobile.json', () => {
     // that an empty period is still rendered rather than omitted.
     expect(chart.buckets.length).toBeGreaterThan(1);
 
-    const zeroBucket = chart.buckets.find((b: Record<string, unknown>) => b.total === '0.00');
-    expect(zeroBucket).toBeDefined();
-
+    // Zero-filling is proven by SEGMENT completeness, not by hoping the live
+    // database happened to have a quiet week: this file is a snapshot of real
+    // data, so a "there must be an all-zero bucket" assertion goes red the
+    // moment the shop sells something in every window — which is a good week,
+    // not a broken contract. What the generator actually guarantees, and what a
+    // stacked bar chart actually needs, is that every bucket carries one
+    // segment per shift in `shifts[]` order, zeros included.
     for (const bucket of chart.buckets) {
-      // One segment per shift, in `shifts[]` order, zeros included: a stacked bar
-      // chart cannot draw a series that is missing from one bucket.
       expect(bucket.segments).toHaveLength(shifts.length);
       expect(bucket.segments.map((s: Record<string, unknown>) => s.name)).toEqual(
         shifts.map((s: Record<string, unknown>) => s.name)
       );
+
+      // Every figure is a two-decimal money string, zero included — the same
+      // wire rule the rest of the contract follows.
+      expect(bucket.total).toMatch(/^\d+\.\d{2}$/);
+      for (const segment of bucket.segments) {
+        expect(segment.total).toMatch(/^\d+\.\d{2}$/);
+      }
+
+      // The bucket total is the sum of its segments, so the stacked bar and the
+      // number printed above it can never disagree.
+      const segmentSum = bucket.segments.reduce(
+        (sum: number, s: Record<string, unknown>) => sum + Math.round(Number(s.total) * 100),
+        0
+      );
+      expect(Math.round(Number(bucket.total) * 100)).toBe(segmentSum);
     }
 
     // Labels are display text and the only Indonesian copy the server produces.

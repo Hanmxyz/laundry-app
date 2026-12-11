@@ -18,6 +18,7 @@ import {
   OrderView,
   PaymentMethod,
   ReceiptView,
+  PickupSlot,
 } from './entity';
 
 export interface CreateOrderItemInput {
@@ -60,6 +61,13 @@ export interface CreateOrderInput {
    * derived from the lines.
    */
   garmentCount: number;
+  /**
+   * The promised pickup day, as a Date at UTC midnight for the `@db.Date`
+   * column. Null when no schedule was agreed; always paired with `pickupSlot`.
+   */
+  pickupDate: Date | null;
+  /** The promised time-of-day window. Null exactly when `pickupDate` is null. */
+  pickupSlot: PickupSlot | null;
   promisedAt: Date | null;
   /** Decimal string; `"0"` when the nota carries no discount. */
   discount: string;

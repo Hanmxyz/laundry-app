@@ -31,6 +31,7 @@ import {
   OrderView,
   PaymentMethod,
   PaymentView,
+  PickupSlot,
   ReceiptView,
 } from '../../domain/orders/entity';
 import {
@@ -50,6 +51,7 @@ import {
 } from '../../domain/shared/money';
 import { resolveLinePrice, ResolvablePromo } from '../../domain/orders/priceResolver';
 import { jakartaStamp } from '../../domain/shared/jakarta';
+import { pickupLabel } from '../../domain/orders/pickupLabel';
 import { PaginationParams } from '../../utils/pagination';
 
 /**
@@ -320,6 +322,12 @@ function toOrderView(row: OrderWithRelations, names: UserNames): OrderView {
     customerCode: row.customer?.code ?? null,
     customerPhone: row.customerPhone,
     garmentCount: row.garmentCount,
+    pickupDate: row.pickupDate === null ? null : toDateString(row.pickupDate),
+    pickupSlot: row.pickupSlot ?? null,
+    pickupLabel:
+      row.pickupDate === null || row.pickupSlot === null
+        ? null
+        : pickupLabel(toDateString(row.pickupDate), row.pickupSlot as PickupSlot),
     status: row.status as OrderStatus,
     isFree: row.isFree,
     receivedAt: row.receivedAt.toISOString(),
@@ -620,6 +628,10 @@ export class PrismaOrderRepository implements OrderRepository {
           customerName,
           customerPhone,
           garmentCount: input.garmentCount ?? 0,
+          // The pickup promise, printed on the nota. Both null together when no
+          // schedule was agreed — the pair is enforced by the payload schema.
+          pickupDate: input.pickupDate,
+          pickupSlot: input.pickupSlot,
           status: input.useFree ? 'PICKED_UP' : instantDone ? 'DONE' : 'RECEIVED',
           // A free nota is settled the moment it is written: total 0, paid 0,
           // bb 0 — LUNAS by construction, and PICKED_UP so it never shows up

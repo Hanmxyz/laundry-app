@@ -21,6 +21,28 @@
 /** Jakarta is a fixed UTC+07:00 offset — no DST, so the offset is exact. */
 const JAKARTA_OFFSET_MINUTES = 7 * 60;
 
+/**
+ * Indonesian month abbreviations, for text a human reads on paper or an axis.
+ *
+ * Kept here rather than in the module that first needed it, because the nota
+ * and the dashboard chart must agree: `Des` in one place and `Dec` in the other
+ * is the kind of inconsistency a shopkeeper notices immediately.
+ */
+export const MONTH_ABBR_ID = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'Mei',
+  'Jun',
+  'Jul',
+  'Agu',
+  'Sep',
+  'Okt',
+  'Nov',
+  'Des',
+] as const;
+
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 

@@ -126,6 +126,35 @@ async function resolveInput(
   const shift = covering[0];
   const shiftId = shift.id;
 
+  // The business date is the date the SHIFT opened, not today's calendar date: a
+  // 22:00-08:00 shift sells across midnight, and stamping the post-midnight half
+  // with the next date would file those notas outside the drawer recap of the
+  // shift that earned them.
+  const businessDate = shiftBusinessDate(
+    now,
+    hhmmToMinutes(shift.startTime),
+    hhmmToMinutes(shift.endTime)
+  );
+
+  // The pickup promise is a calendar DAY, so it becomes a Date at UTC midnight —
+  // the exact conversion the repository already applies to `businessDate`
+  // (see `createOnce`: new Date of the date string plus T00:00:00.000Z). Any
+  // other anchor (Jakarta midnight, a local-time parse) would hand MySQL a DATE
+  // one day off.
+  const pickupDate = payload.pickupDate ? new Date(`${payload.pickupDate}T00:00:00.000Z`) : null;
+
+  // A promise cannot be kept before the laundry was dropped off. The comparison
+  // runs on the `YYYY-MM-DD` strings, which sort chronologically, so no clock
+  // arithmetic can drag a timezone into a date-only decision. The business date
+  // ITSELF is allowed: a same-day express nota is a promise the shop can keep.
+  if (payload.pickupDate !== undefined && payload.pickupDate < businessDate) {
+    throw new ValidationError(
+      'pickupDate cannot be before the nota business date (' +
+        businessDate +
+        '): the laundry cannot be collected before it was dropped off.'
+    );
+  }
+
   return {
     branchId,
     customerId: payload.customerId ?? null,
@@ -136,6 +165,8 @@ async function resolveInput(
     // Garment pieces counted at the counter, or 0 when nobody counted. A
     // header snapshot like the phone: never derived from the lines.
     garmentCount: payload.garmentCount ?? 0,
+    pickupDate,
+    pickupSlot: payload.pickupSlot ?? null,
     promisedAt: payload.promisedAt ? new Date(payload.promisedAt) : null,
     discount: payload.discount ?? '0',
     notes: payload.notes ?? null,
@@ -158,7 +189,7 @@ async function resolveInput(
     // date: a 22:00-08:00 shift sells across midnight, and stamping the
     // post-midnight half with the next date would file those notas outside
     // the drawer recap of the shift that earned them.
-    businessDate: shiftBusinessDate(now, hhmmToMinutes(shift.startTime), hhmmToMinutes(shift.endTime)),
+    businessDate,
     shiftId,
     createdById: actorId,
     useFree: payload.useFree === true,

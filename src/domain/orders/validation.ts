@@ -203,6 +203,29 @@ const paymentInput = z
     }
   });
 
+/**
+ * A pickup promise is a CALENDAR DAY, so the wire value is `YYYY-MM-DD` and
+ * nothing else: no timestamp, no timezone suffix, no slashes. The round-trip
+ * through `Date` also rejects a day that does not exist (`2026-02-30`), which a
+ * shape check alone would happily accept and which MySQL would then roll into
+ * March.
+ */
+const pickupDate = z
+  .string()
+  .trim()
+  .refine(
+    (value) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+      const parsed = new Date(`${value}T00:00:00.000Z`);
+      return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+    },
+    { message: 'must be a calendar date in YYYY-MM-DD form (e.g. "2026-12-14")' }
+  )
+  .optional();
+
+/** The promised time-of-day window; see `PickupSlot` in the Prisma schema. */
+const pickupSlot = z.enum(['PAGI', 'SORE', 'MALAM']).optional();
+
 export const createOrderSchema = z
   .object({
     /**
@@ -224,6 +247,16 @@ export const createOrderSchema = z
      */
     garmentCount: z.number().int().min(0).max(999).optional(),
     promisedAt: isoDateTime.optional(),
+    /**
+     * The pickup promise: WHICH DAY the laundry is due back. Sent together with
+     * `pickupSlot` or not at all — a date with no window, or a window with no
+     * date, is refused by the `superRefine` below. Absent on both means "no
+     * schedule agreed", which is what every nota written before this feature
+     * has, so omitting the pair stays legal.
+     */
+    pickupDate,
+    /** The promised time-of-day window (PAGI / SORE / MALAM). Paired with `pickupDate`. */
+    pickupSlot,
     discount: money.optional(),
     notes: z.string().trim().max(1000).optional(),
     items: z
@@ -249,7 +282,29 @@ export const createOrderSchema = z
     branchId: forbiddenBranchId,
     shiftId: forbiddenShiftId,
   })
-  .strict();
+  .strict()
+  /**
+   * The pickup schedule is ALL-OR-NOTHING.
+   *
+   * Half a promise is worse than none: a date with no window leaves the customer
+   * guessing when the shop closes, and a window with no date is a note the nota
+   * cannot print. So either both keys are sent, or neither — and sending neither
+   * is legal and means "no schedule agreed", which is exactly what a nota
+   * written before this feature carries.
+   */
+  .superRefine((payload, ctx) => {
+    const hasDate = payload.pickupDate !== undefined;
+    const hasSlot = payload.pickupSlot !== undefined;
+    if (hasDate === hasSlot) return;
+
+    ctx.addIssue({
+      code: 'custom',
+      path: [hasDate ? 'pickupSlot' : 'pickupDate'],
+      message:
+        'pickupDate and pickupSlot must be sent together: a pickup date without a time slot ' +
+        '(or a slot without a date) is not a schedule. Omit both when no pickup is promised.',
+    });
+  });
 
 export const createPaymentSchema = z
   .object({

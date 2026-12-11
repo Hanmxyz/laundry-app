@@ -14,6 +14,17 @@
 export type OrderStatus = 'RECEIVED' | 'PROCESSING' | 'DONE' | 'PICKED_UP' | 'CANCELLED';
 
 /**
+ * The time-of-day window promised for a pickup, printed on the nota.
+ *
+ * Three named windows rather than a clock time: the shop promises "morning /
+ * afternoon / evening", not an hour it cannot keep. Always travels as a PAIR
+ * with `pickupDate` — half a promise is refused by the payload schema.
+ */
+export const PICKUP_SLOTS = ['PAGI', 'SORE', 'MALAM'] as const;
+
+export type PickupSlot = (typeof PICKUP_SLOTS)[number];
+
+/**
  * The `?payment=` filter on GET /api/orders — a nota's MONEY state, which is not
  * the same axis as `status`.
  *
@@ -319,6 +330,25 @@ export interface OrderView {
    * can produce a garment count. 0 = the kasir did not count (nota lama).
    */
   garmentCount: number;
+  /**
+   * The promised pickup day as `YYYY-MM-DD` in Asia/Jakarta, printed on the
+   * nota. Null when no schedule was agreed — always null together with
+   * `pickupSlot`, because the API accepts the pair all-or-nothing.
+   */
+  pickupDate: string | null;
+  /**
+   * The promised time-of-day window the customer was told: `PAGI`, `SORE` or
+   * `MALAM`. Deliberately a named window, not a clock time. Null when no
+   * schedule was agreed.
+   */
+  pickupSlot: PickupSlot | null;
+  /**
+   * The pickup promise as the PRINT TEXT the nota carries, e.g. `14 Des, Sore`
+   * — the same idea as `settlementLabel`: the server formats what goes on
+   * paper, so the device never re-derives an Indonesian month name or the
+   * slot's display spelling. Null exactly when `pickupDate` is null.
+   */
+  pickupLabel: string | null;
   status: OrderStatus;
   /** Wave 7: true when this nota was written as a redeemed loyalty slot. */
   isFree: boolean;
