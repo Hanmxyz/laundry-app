@@ -226,6 +226,26 @@ const pickupDate = z
 /** The promised time-of-day window; see `PickupSlot` in the Prisma schema. */
 const pickupSlot = z.enum(['PAGI', 'SORE', 'MALAM']).optional();
 
+/**
+ * The exact clock time promised, `HH:MM` on a 24-hour clock.
+ *
+ * `9:30` and `15:30:00` are both refused: one wire shape means one parser on the
+ * device, and a leading zero is what makes the value sort as text. Seconds are
+ * meaningless on a promise printed on paper.
+ *
+ * Optional, and only legal alongside `pickupDate` + `pickupSlot` — see the
+ * `superRefine` on `createOrderSchema`. Omit the key entirely when the shop
+ * promised a window but no hour; `null` is not accepted, matching the rest of
+ * the pickup triple.
+ */
+const pickupTime = z
+  .string()
+  .trim()
+  .refine((value) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value), {
+    message: 'must be a 24-hour clock time in HH:MM form with a leading zero (e.g. "15:30")',
+  })
+  .optional();
+
 export const createOrderSchema = z
   .object({
     /**
@@ -257,6 +277,11 @@ export const createOrderSchema = z
     pickupDate,
     /** The promised time-of-day window (PAGI / SORE / MALAM). Paired with `pickupDate`. */
     pickupSlot,
+    /**
+     * The exact hour promised (HH:MM), printed after the slot on the nota. Legal
+     * only when `pickupDate` and `pickupSlot` are both sent.
+     */
+    pickupTime,
     discount: money.optional(),
     notes: z.string().trim().max(1000).optional(),
     items: z
@@ -291,19 +316,38 @@ export const createOrderSchema = z
    * cannot print. So either both keys are sent, or neither — and sending neither
    * is legal and means "no schedule agreed", which is exactly what a nota
    * written before this feature carries.
+   *
+   * `pickupTime` is a REFINEMENT on top of that pair, not a third member of it:
+   * the shop routinely promises "sore" without pinning an hour, so the hour is
+   * optional even when the date and slot are present. What is never allowed is
+   * an hour on its own — `15:30` with no day is not a schedule, and the nota has
+   * nothing to print it next to.
    */
   .superRefine((payload, ctx) => {
     const hasDate = payload.pickupDate !== undefined;
     const hasSlot = payload.pickupSlot !== undefined;
-    if (hasDate === hasSlot) return;
+    const hasTime = payload.pickupTime !== undefined;
 
-    ctx.addIssue({
-      code: 'custom',
-      path: [hasDate ? 'pickupSlot' : 'pickupDate'],
-      message:
-        'pickupDate and pickupSlot must be sent together: a pickup date without a time slot ' +
-        '(or a slot without a date) is not a schedule. Omit both when no pickup is promised.',
-    });
+    if (hasDate !== hasSlot) {
+      ctx.addIssue({
+        code: 'custom',
+        path: [hasDate ? 'pickupSlot' : 'pickupDate'],
+        message:
+          'pickupDate and pickupSlot must be sent together: a pickup date without a time slot ' +
+          '(or a slot without a date) is not a schedule. Omit both when no pickup is promised.',
+      });
+      return;
+    }
+
+    if (hasTime && !hasDate) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['pickupTime'],
+        message:
+          'pickupTime needs pickupDate and pickupSlot: an hour with no day is not a schedule, ' +
+          'and the nota could not print it. Send all three, or drop pickupTime.',
+      });
+    }
   });
 
 export const createPaymentSchema = z

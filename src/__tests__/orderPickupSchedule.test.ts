@@ -167,6 +167,27 @@ afterAll(async () => {
   await prisma.$disconnect();
 }, 60_000);
 
+/**
+ * Indonesian month abbreviation the nota prints, indexed from 1. Shared by the
+ * API assertions so a new expectation never hard-codes a month: the suite runs
+ * on whatever business date the server stamps, which rolls over at midnight
+ * Jakarta.
+ */
+const MONTH_ABBR = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'Mei',
+  'Jun',
+  'Jul',
+  'Agu',
+  'Sep',
+  'Okt',
+  'Nov',
+  'Des',
+];
+
 describe('order pickup schedule', () => {
   it('stores pickupDate + pickupSlot and returns them from create, detail and the row', async () => {
     const businessDate = await currentBusinessDate();
@@ -176,20 +197,7 @@ describe('order pickup schedule', () => {
     // does not hard-code a month: the suite runs on whatever business date the
     // server stamps, which rolls over at midnight Jakarta.
     const [expectedMonthIndex, expectedDay] = pickupDate.slice(5).split('-');
-    const expectedMonth = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'Mei',
-      'Jun',
-      'Jul',
-      'Agu',
-      'Sep',
-      'Okt',
-      'Nov',
-      'Des',
-    ][Number(expectedMonthIndex) - 1];
+    const expectedMonth = MONTH_ABBR[Number(expectedMonthIndex) - 1];
 
     const res = await createOrder({
       customerName: 'Pickup Tomorrow Sore',
@@ -201,6 +209,9 @@ describe('order pickup schedule', () => {
     expect(res.status).toBe(201);
     expect(res.body.data.pickupDate).toBe(pickupDate);
     expect(res.body.data.pickupSlot).toBe('SORE');
+    // No hour was promised, so the third element of the triple stays null and
+    // the label prints only the window.
+    expect(res.body.data.pickupTime).toBeNull();
 
     // The nota prints `Diambil : ` + pickupLabel, so the server must hand over
     // the finished text. `14 Des, Sore` — Indonesian month, slot spelled for
@@ -250,6 +261,7 @@ describe('order pickup schedule', () => {
     for (const row of list.body.data) {
       expect(row).toHaveProperty('pickupDate');
       expect(row).toHaveProperty('pickupSlot');
+      expect(row).toHaveProperty('pickupTime');
       expect(row).toHaveProperty('pickupLabel');
     }
 
@@ -260,6 +272,140 @@ describe('order pickup schedule', () => {
     });
     expect(row.pickupDate?.toISOString().slice(0, 10)).toBe(pickupDate);
     expect(row.pickupSlot).toBe('SORE');
+  }, 30_000);
+
+  it('stores pickupTime with the schedule and prints it after the slot', async () => {
+    const businessDate = await currentBusinessDate();
+    const pickupDate = shiftDate(businessDate, 1);
+    const [expectedMonthIndex, expectedDay] = pickupDate.slice(5).split('-');
+    const expectedMonth = MONTH_ABBR[Number(expectedMonthIndex) - 1];
+
+    const res = await createOrder({
+      customerName: 'Pickup Tomorrow Sore 1530',
+      pickupDate,
+      pickupSlot: 'SORE',
+      pickupTime: '15:30',
+      items: [{ serviceId: fx.service, qty: '1.5' }],
+    });
+
+    expect(res.status).toBe(201);
+    expect(res.body.data.pickupTime).toBe('15:30');
+
+    // The mockup the kasir works from prints `Diambil : 12 Des, Sore 15:30`, so
+    // the hour has to arrive inside the finished print text — a device that
+    // concatenated it itself would disagree with the reprint route.
+    expect(res.body.data.pickupLabel).toBe(`${expectedDay} ${expectedMonth}, Sore 15:30`);
+
+    const orderId = res.body.data.id as number;
+
+    const detail = await request(app)
+      .get(`/api/orders/${orderId}`)
+      .set('Authorization', `Bearer ${token}`);
+
+    expect(detail.status).toBe(200);
+    expect(detail.body.data.pickupTime).toBe('15:30');
+    expect(detail.body.data.pickupLabel).toBe(res.body.data.pickupLabel);
+
+    // A reprint pulled from history reads the same three columns, so the hour
+    // must survive the receipt mapper too.
+    const receipt = await request(app)
+      .get(`/api/orders/${orderId}/receipt`)
+      .set('Authorization', `Bearer ${token}`);
+
+    expect(receipt.status).toBe(200);
+    expect(receipt.body.data.order.pickupTime).toBe('15:30');
+    expect(receipt.body.data.order.pickupLabel).toBe(res.body.data.pickupLabel);
+
+    const list = await request(app)
+      .get('/api/orders?page=1&limit=50')
+      .set('Authorization', `Bearer ${token}`);
+
+    expect(list.status).toBe(200);
+    const listed = list.body.data.find((row: Record<string, unknown>) => row.id === orderId);
+    expect(listed).toBeDefined();
+    expect(listed.pickupTime).toBe('15:30');
+    expect(listed.pickupLabel).toBe(res.body.data.pickupLabel);
+
+    // The hour is a real TIME column, not a string that only lives in the
+    // response. Prisma hands a TIME back as a Date anchored at 1970-01-01 UTC,
+    // so the clock part is read off the UTC side — a local-time read would shift
+    // 15:30 by the process offset and print the wrong hour.
+    const row = await prisma.order.findUniqueOrThrow({
+      where: { id: orderId },
+      select: { pickupTime: true },
+    });
+    expect(row.pickupTime?.toISOString().slice(11, 16)).toBe('15:30');
+  }, 30_000);
+
+  it('accepts midnight and 23:59 as legitimate promised hours', async () => {
+    const businessDate = await currentBusinessDate();
+    const pickupDate = shiftDate(businessDate, 1);
+
+    // The two ends of the clock: `00:00` catches an off-by-one that would reject
+    // hour zero as falsy, and `23:59` catches a regex that stops at 23:00.
+    for (const pickupTime of ['00:00', '23:59']) {
+      const res = await createOrder({
+        customerName: `Pickup At ${pickupTime}`,
+        pickupDate,
+        pickupSlot: 'MALAM',
+        pickupTime,
+        items: [{ serviceId: fx.service, qty: '1' }],
+      });
+
+      expect(res.status).toBe(201);
+      expect(res.body.data.pickupTime).toBe(pickupTime);
+      expect(res.body.data.pickupLabel).toContain(pickupTime);
+    }
+  }, 30_000);
+
+  it('refuses a pickupTime with no date and slot to hang it on', async () => {
+    const res = await createOrder({
+      customerName: 'Pickup Hour Only',
+      pickupTime: '15:30',
+      items: [{ serviceId: fx.service, qty: '1' }],
+    });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('VALIDATION_ERROR');
+    expect(String(res.body.error.message)).toMatch(/pickupTime/);
+  }, 30_000);
+
+  it('refuses a pickupTime with a date but no slot', async () => {
+    const businessDate = await currentBusinessDate();
+
+    const res = await createOrder({
+      customerName: 'Pickup Hour Date No Slot',
+      pickupDate: shiftDate(businessDate, 1),
+      pickupTime: '15:30',
+      items: [{ serviceId: fx.service, qty: '1' }],
+    });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('VALIDATION_ERROR');
+    // The missing half of the pair is reported first: the schedule itself is
+    // broken, so pointing at the hour would send the client to the wrong field.
+    expect(String(res.body.error.message)).toMatch(/pickupSlot/);
+  }, 30_000);
+
+  it('refuses a malformed pickupTime', async () => {
+    const businessDate = await currentBusinessDate();
+    const pickupDate = shiftDate(businessDate, 1);
+
+    // One wire shape means one parser on the device: no unpadded hour, no
+    // seconds, no 24-hour overflow, no bare hour.
+    for (const pickupTime of ['9:30', '15:30:00', '24:00', '15.30', '15']) {
+      const res = await createOrder({
+        customerName: `Pickup Bad Hour ${pickupTime}`,
+        pickupDate,
+        pickupSlot: 'SORE',
+        pickupTime,
+        items: [{ serviceId: fx.service, qty: '1' }],
+      });
+
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('VALIDATION_ERROR');
+      expect(String(res.body.error.message)).toMatch(/pickupTime/);
+    }
   }, 30_000);
 
   it('accepts a same-day pickup on the business date itself', async () => {
@@ -401,7 +547,18 @@ describe('pickup label formatting', () => {
     expect(pickupLabel('2026-12-14', 'SORE')).not.toContain('SORE');
   });
 
-  it('carries no clock time, because the promise is a window', () => {
+  it('prints the exact hour after the slot when one was promised', () => {
+    expect(pickupLabel('2026-12-14', 'SORE', '15:30')).toBe('14 Des, Sore 15:30');
+    expect(pickupLabel('2026-12-14', 'PAGI', '08:00')).toBe('14 Des, Pagi 08:00');
+    // Exactly the mockup the kasir works from.
+    expect(pickupLabel('2026-12-12', 'SORE', '15:30')).toBe('12 Des, Sore 15:30');
+  });
+
+  it('carries no clock time when the promise is only a window', () => {
+    // Both spellings of "no hour agreed": the key omitted, and an explicit null.
     expect(pickupLabel('2026-12-14', 'SORE')).not.toMatch(/\d{1,2}:\d{2}/);
+    expect(pickupLabel('2026-12-14', 'SORE', null)).toBe('14 Des, Sore');
+    // An empty string must not leave a trailing space on the printed line.
+    expect(pickupLabel('2026-12-14', 'SORE', '')).toBe('14 Des, Sore');
   });
 });

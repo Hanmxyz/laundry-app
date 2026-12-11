@@ -68,6 +68,11 @@ export interface CreateOrderInput {
   pickupDate: Date | null;
   /** The promised time-of-day window. Null exactly when `pickupDate` is null. */
   pickupSlot: PickupSlot | null;
+  /**
+   * The promised clock time, as the Date a `@db.Time(0)` column expects
+   * (`1970-01-01T15:30:00.000Z`). Null when the shop promised only a window.
+   */
+  pickupTime: Date | null;
   promisedAt: Date | null;
   /** Decimal string; `"0"` when the nota carries no discount. */
   discount: string;

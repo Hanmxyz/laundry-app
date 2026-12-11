@@ -343,10 +343,19 @@ export interface OrderView {
    */
   pickupSlot: PickupSlot | null;
   /**
+   * The exact clock time the shop promised, `HH:MM` (e.g. `15:30`), printed on
+   * the nota right after the slot. Null when the shop promised a window but no
+   * hour — the common case, and the only case before this field existed. Never
+   * set without `pickupDate` and `pickupSlot`: the payload schema refuses an
+   * hour with no day, because the nota could not print a schedule from it.
+   */
+  pickupTime: string | null;
+  /**
    * The pickup promise as the PRINT TEXT the nota carries, e.g. `14 Des, Sore`
-   * — the same idea as `settlementLabel`: the server formats what goes on
-   * paper, so the device never re-derives an Indonesian month name or the
-   * slot's display spelling. Null exactly when `pickupDate` is null.
+   * or `14 Des, Sore 15:30` when an hour was agreed — the same idea as
+   * `settlementLabel`: the server formats what goes on paper, so the device
+   * never re-derives an Indonesian month name or the slot's display spelling.
+   * Null exactly when `pickupDate` is null.
    */
   pickupLabel: string | null;
   status: OrderStatus;

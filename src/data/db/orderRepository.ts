@@ -50,7 +50,7 @@ import {
   toThousandths,
 } from '../../domain/shared/money';
 import { resolveLinePrice, ResolvablePromo } from '../../domain/orders/priceResolver';
-import { jakartaStamp } from '../../domain/shared/jakarta';
+import { jakartaStamp, timeColumnToHhmm } from '../../domain/shared/jakarta';
 import { pickupLabel } from '../../domain/orders/pickupLabel';
 import { PaginationParams } from '../../utils/pagination';
 
@@ -324,10 +324,18 @@ function toOrderView(row: OrderWithRelations, names: UserNames): OrderView {
     garmentCount: row.garmentCount,
     pickupDate: row.pickupDate === null ? null : toDateString(row.pickupDate),
     pickupSlot: row.pickupSlot ?? null,
+    // A TIME(0) column comes back as a Date anchored at 1970-01-01 UTC; only its
+    // clock part is meaningful, so it is read through the shared helper instead
+    // of being serialised as a timestamp.
+    pickupTime: row.pickupTime === null ? null : timeColumnToHhmm(row.pickupTime),
     pickupLabel:
       row.pickupDate === null || row.pickupSlot === null
         ? null
-        : pickupLabel(toDateString(row.pickupDate), row.pickupSlot as PickupSlot),
+        : pickupLabel(
+            toDateString(row.pickupDate),
+            row.pickupSlot as PickupSlot,
+            row.pickupTime === null ? null : timeColumnToHhmm(row.pickupTime)
+          ),
     status: row.status as OrderStatus,
     isFree: row.isFree,
     receivedAt: row.receivedAt.toISOString(),
@@ -628,10 +636,12 @@ export class PrismaOrderRepository implements OrderRepository {
           customerName,
           customerPhone,
           garmentCount: input.garmentCount ?? 0,
-          // The pickup promise, printed on the nota. Both null together when no
-          // schedule was agreed — the pair is enforced by the payload schema.
+          // The pickup promise, printed on the nota. All null together when no
+          // schedule was agreed — the pair is enforced by the payload schema,
+          // and the hour is only ever set alongside date + slot.
           pickupDate: input.pickupDate,
           pickupSlot: input.pickupSlot,
+          pickupTime: input.pickupTime,
           status: input.useFree ? 'PICKED_UP' : instantDone ? 'DONE' : 'RECEIVED',
           // A free nota is settled the moment it is written: total 0, paid 0,
           // bb 0 — LUNAS by construction, and PICKED_UP so it never shows up

@@ -516,6 +516,11 @@ model Order {
   pickupDate   DateTime?   @map("pickup_date") @db.Date
   /// Pickup time-of-day slot (PAGI/SORE/MALAM) printed on the nota; NULL = no schedule agreed.
   pickupSlot   PickupSlot? @map("pickup_slot")
+  /// Exact pickup clock time promised to the customer (e.g. 15:30), printed on
+  /// the nota right after the slot. NULL = the shop promised a window, not an
+  /// hour. Never set without pickup_date and pickup_slot: an hour with no day is
+  /// not a schedule.
+  pickupTime   DateTime?   @map("pickup_time") @db.Time(0)
   status       OrderStatus @default(RECEIVED) @map("status")
   receivedAt   DateTime    @default(now()) @map("received_at")
   promisedAt   DateTime?   @map("promised_at")

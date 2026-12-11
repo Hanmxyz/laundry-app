@@ -12,14 +12,16 @@
  *
  * WHAT IT IS NOT
  *
- * It is display text, not a wire value. The machine-readable pair stays in
- * `pickupDate` (`YYYY-MM-DD`) and `pickupSlot` (`PAGI`/`SORE`/`MALAM`), so a
- * client that needs to sort, filter or diff a schedule never parses this
- * string. The nota prints `Diambil : ` + this label.
+ * It is display text, not a wire value. The machine-readable triple stays in
+ * `pickupDate` (`YYYY-MM-DD`), `pickupSlot` (`PAGI`/`SORE`/`MALAM`) and
+ * `pickupTime` (`HH:MM`), so a client that needs to sort, filter or diff a
+ * schedule never parses this string. The nota prints `Diambil : ` + this label.
  *
  * The slot is a NAMED WINDOW, not a clock time: the shop promises a morning, an
- * afternoon or an evening, so the label carries no hour. Printing `15:30` would
- * claim a precision the data does not have.
+ * afternoon or an evening. `time` is the separate, optional exact hour the
+ * cashier agreed to — `Diambil : 12 Des, Sore 15:30` — and is printed only when
+ * one was actually promised. Inventing an hour from the slot would claim a
+ * precision the data does not have.
  */
 
 import { MONTH_ABBR_ID } from '../shared/jakarta';
@@ -34,14 +36,18 @@ const SLOT_LABEL: Record<PickupSlot, string> = {
 
 /**
  * `('2026-12-14', 'SORE')` -> `'14 Des, Sore'`.
+ * `('2026-12-14', 'SORE', '15:30')` -> `'14 Des, Sore 15:30'`.
  *
  * The date is already a validated `YYYY-MM-DD` calendar day (the payload schema
  * rejects `2027-02-30` and anything carrying a time), so it is split rather than
  * parsed through `Date`: going through a `Date` would drag the process timezone
  * back in, and a server running in UTC would print the previous day for a
  * Jakarta midnight. Day and month are read off the string's own digits.
+ *
+ * `time` is passed through verbatim — it is already validated `HH:MM` and needs
+ * no reformatting, only a separator.
  */
-export function pickupLabel(date: string, slot: PickupSlot): string {
+export function pickupLabel(date: string, slot: PickupSlot, time?: string | null): string {
   const [year, month, day] = date.split('-');
   const monthName = MONTH_ABBR_ID[Number(month) - 1] ?? month;
   const dayNumber = Number(day);
@@ -52,5 +58,6 @@ export function pickupLabel(date: string, slot: PickupSlot): string {
   // 58mm line. It is destructured anyway to keep the split self-documenting.
   void year;
 
-  return `${dayText} ${monthName}, ${SLOT_LABEL[slot]}`;
+  const window = `${dayText} ${monthName}, ${SLOT_LABEL[slot]}`;
+  return time ? `${window} ${time}` : window;
 }

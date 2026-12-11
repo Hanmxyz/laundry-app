@@ -985,7 +985,7 @@
             "updatedAt": "2026-01-01T00:00:00.000Z"
           },
           "usage": {
-            "notaLines": 18,
+            "notaLines": 19,
             "branchPrices": 1,
             "priceHistories": 3,
             "stockMovements": 0,
@@ -1471,7 +1471,7 @@
           "customerId": 1,
           "items": [
             {
-              "serviceId": 5,
+              "serviceId": 1,
               "qty": "1"
             }
           ]
@@ -1500,26 +1500,26 @@
           },
           "items": [
             {
-              "serviceId": 5,
-              "name": "Bed Cover",
+              "serviceId": 1,
+              "name": "Cuci Kering Lipat",
               "unitType": "LOAD",
               "qty": "1",
-              "unitPrice": "30000",
-              "subtotal": "30000.00",
-              "grossAmount": "30000.00",
+              "unitPrice": "28000",
+              "subtotal": "28000.00",
+              "grossAmount": "28000.00",
               "discountAmount": "10000.00",
               "discountLabel": "POTONGAN LOAD KE-21",
-              "netAmount": "20000.00",
+              "netAmount": "18000.00",
               "sortOrder": 0,
               "notes": null,
               "settle": false
             }
           ],
-          "subtotal": "30000.00",
+          "subtotal": "28000.00",
           "discount": "10000.00",
-          "total": "20000.00",
+          "total": "18000.00",
           "paidAmount": "0.00",
-          "bbAmount": "20000.00",
+          "bbAmount": "18000.00",
           "loadPromo": {
             "isActive": true,
             "paidLoadsBefore": 5,
@@ -1571,6 +1571,7 @@
           "garmentCount": 12,
           "pickupDate": "2026-12-14",
           "pickupSlot": "SORE",
+          "pickupTime": "15:30",
           "useFree": false,
           "becomeMember": false,
           "code": null
@@ -1599,6 +1600,7 @@
           "garmentCount": 0,
           "pickupDate": null,
           "pickupSlot": null,
+          "pickupTime": null,
           "pickupLabel": null,
           "status": "RECEIVED",
           "isFree": false,
@@ -1679,7 +1681,7 @@
           }
         }
       },
-      "notes": "totals (subtotal/total/paidAmount/bbAmount) are NEVER sent — server computes them; unitPrice is validated against the effective price (override+promo); stale device price = 400; no shift id is sent — the server resolves the covering shift template from the Jakarta clock (409 when none covers now); the nota businessDate is server-derived too, and it is the date the COVERING SHIFT OPENED, not the calendar date on the wall: a 22:00-08:00 shift rung up at 02:00 still files under the previous date, so one night of takings stays in one shift recap instead of splitting at midnight; read businessDate off the response rather than assuming today; customerPhone (optional) is the WhatsApp number, snapshotted on the nota: send it for a walk-in (customerId null) — the only place it can live; with a customerId the server copies customers.phone when omitted and an explicit value overrides it; customerPhone accepts 08xx / 628xx / +628xx and is normalised to one 08xx form (0812-3456-7890 -> 08123456789); implausible = 400 VALIDATION_ERROR; absent/unknown = null; garmentCount (optional) is jumlah potong pakaian yang dicuci, a RECEIPT-TIME snapshot: whole number 0-999, absent = 0 (kasir tidak menghitung), decimal/negative/over 999 = 400. It is NOT derived from items — a line is a SERVICE unit (kg/saset/load), this is the garment count typed at the counter. It prints on the nota and the reports sum it (shift recap rows + Rekap sheet POTONG column, voided notas count 0 in the total); pickupDate (optional, YYYY-MM-DD) + pickupSlot (optional, PAGI | SORE | MALAM) are the PICKUP PROMISE the kasir makes at the counter, printed on the nota so a reprint still shows it. They are a header SNAPSHOT like garmentCount — never derived from the items. The pair is ALL-OR-NOTHING: a date without a slot, or a slot without a date, is a 400 VALIDATION_ERROR, because half a promise is not a schedule; omit BOTH when no pickup is promised and the nota carries null/null, which is what every nota written before this feature has. pickupDate must be a real calendar day in YYYY-MM-DD form (no timestamp, no slashes; 2027-02-30 is a 400) and it must not be EARLIER than the nota businessDate — the laundry cannot be collected before it was dropped off; the businessDate itself is allowed, so a same-day express nota is legal. pickupSlot is a named window, not a clock time: the shop promises morning/afternoon/evening, not an hour it cannot keep; an unknown value (SIANG, sore, SORE ) is a 400. The response ALSO carries pickupLabel (string | null): the promise already formatted as the print text the nota shows, e.g. \"14 Des, Sore\" — Indonesian month abbreviation, slot title-cased, no clock time. Print `Diambil : ` + pickupLabel and do NOT re-format pickupDate/pickupSlot on the device, for the same reason settlementLabel exists: a phone whose timezone or locale is wrong would otherwise print a different document than the one the server filed. pickupLabel is null exactly when pickupDate is null, so a nota with no promise prints no line at all. The response echoes the pair back unchanged on the nota that was just created — the response example below is a READ-BACK of a nota that predates this feature, so its null/null is expected, not a sign the pair was dropped; useFree=true (admin only): full-free nota, requires customerId, payments must be empty, consumes a loyalty slot; becomeMember=true (kasir checkbox \"mau jadi member\"): walk-in auto-creates a member customer row (CUST-<NNN>, is_member=1) linked to the nota in the same transaction; an existing customerId is flipped to member. The code is minted by the SAME allocator POST /api/customers uses — one sequence per branch, read as MAX(numeric suffix), so an operator-typed code like CUST-B19B92D1 already in the branch is skipped instead of parsed and the new code is not necessarily 001; code is accepted on this payload as null (or omitted) and nothing else — the Android app builds the customer form and the nota form from one object, so it sends code:null on both routes; here it means \"no code from me\" and is ignored, while a REAL code is a 400 because the member row is minted inside the nota transaction; instant-DONE: a nota whose lines have no FULL_SERVICE and no EXPRESS service is born status DONE with finishedAt (self-service wash — skips the production queue); mixed nota follows RECEIVED->PROCESSING->DONE->PICKED_UP as usual; statusBayar: LUNAS | BAYAR_BELAKANG; statusProduksi chain: RECEIVED->PROCESSING->DONE->PICKED_UP; each returned item carries subtotal (line price BEFORE the discount, identical to grossAmount and to the nota-level meaning), discountAmount (catalogue promo + LOAD reward on that line), discountLabel (POTONGAN LOAD KE-<n>, null unless a member LOAD reward landed on it), netAmount (what the customer pays for that line: subtotal - discountAmount, the settlement basis), settled/settledAt (false/null until the line is paid in full) and settlementLabel (the same fact as PRINT TEXT: \"LUNAS 08/12 22:46\" once the line is paid, null while it is open; the stamp is already Asia/Jakarta, so print the string instead of formatting settledAt on the device); THE RESPONSE IS THE PRINTABLE NOTA: it carries everything the paper needs in one payload — branch {code,name,address,phone} for the header, shiftName, customerCode, items[] with unitType and sortOrder, payments[], and the CASH tendered/change figures. The till does NOT need a follow-up GET /:id/receipt to print; that route returns the same OrderView wrapped with a balance block and printedAt, for reprints from history; items[].unitType is the catalogue unit (KG / LOAD / COIN / JERIGEN / PIECE) joined from the service row, because qty alone cannot tell \"2.5 kg\" from \"2.5 loads\"; it is null when the service row is gone, so print the bare number instead of failing; items[] are returned in sortOrder, which is the position of the line in the items array you sent — a reprint lists the lines the way the cashier entered them, not in id order; item.subtotal is the line price BEFORE the discount — the same meaning as orders.subtotal — so sum(items.subtotal) = orders.subtotal, and sum(items.netAmount) = orders.total whenever no manual nota-level discount was sent. NEVER subtract discountAmount (or orders.discount) from netAmount: that counts the same promo twice, which is exactly how a 30.000 line with a 10.000 LOAD reward got printed as 10.000 while the server charged 20.000; settle:true on an item means \"this line is paid in full by the payments of THIS request\" — the sum of the flagged lines netAmount must equal the sum of payments EXACTLY (one rupiah off = 400 naming both figures, no nota created); a flagged line is stamped settled at creation and one payment_allocations row per settled line records which payment bought it; settlement (nota level) splits the lines by money: settledAmount and openAmount (sums of netAmount), settledLines and openLines (counts), and openItemIds — the ids of the lines still to collect, in printed order. A nota paid in two visits (soap at drop-off, wash at pickup) is collected with ONE call: POST /api/orders/:id/payments { amount: settlement.openAmount, itemIds: settlement.openItemIds }, and since both figures come from the server the exact-sum guard cannot be tripped by a client that re-added the lines itself. openAmount equals bbAmount on every nota except one carrying a MANUAL nota-level discount, which no line holds; a line whose netAmount is 0.00 (fully discounted, e.g. a LOAD reward that covers the whole line) is settled with NO allocation row — the table only accepts a positive amount, so there is no money to attribute; settle:true is refused on a useFree nota (400 — a free nota is settled by construction) and on a nota with no payments (400 — nothing pays for the line); the member LOAD reward is applied server-side at create time and the device MUST NOT predict it: at most ONE line per nota, chosen by the SERVER as the LOAD line with the highest grossAmount (qty x unit price, before any discount), tie-broken by the higher unitPrice and then by the earliest line in the request array; the cut is capped at that line remaining balance with the residue forfeited. It only fires when the settings policy is active, the customer is a member and a reward is available. Read the outcome back from items[].discountLabel / items[].discountAmount / orders.discount — a device that ranks lines its own way (by unit price, or by qty) can pick a DIFFERENT line than the server and then disagree with the receipt"
+      "notes": "totals (subtotal/total/paidAmount/bbAmount) are NEVER sent — server computes them; unitPrice is validated against the effective price (override+promo); stale device price = 400; no shift id is sent — the server resolves the covering shift template from the Jakarta clock (409 when none covers now); the nota businessDate is server-derived too, and it is the date the COVERING SHIFT OPENED, not the calendar date on the wall: a 22:00-08:00 shift rung up at 02:00 still files under the previous date, so one night of takings stays in one shift recap instead of splitting at midnight; read businessDate off the response rather than assuming today; customerPhone (optional) is the WhatsApp number, snapshotted on the nota: send it for a walk-in (customerId null) — the only place it can live; with a customerId the server copies customers.phone when omitted and an explicit value overrides it; customerPhone accepts 08xx / 628xx / +628xx and is normalised to one 08xx form (0812-3456-7890 -> 08123456789); implausible = 400 VALIDATION_ERROR; absent/unknown = null; garmentCount (optional) is jumlah potong pakaian yang dicuci, a RECEIPT-TIME snapshot: whole number 0-999, absent = 0 (kasir tidak menghitung), decimal/negative/over 999 = 400. It is NOT derived from items — a line is a SERVICE unit (kg/saset/load), this is the garment count typed at the counter. It prints on the nota and the reports sum it (shift recap rows + Rekap sheet POTONG column, voided notas count 0 in the total); pickupDate (optional, YYYY-MM-DD) + pickupSlot (optional, PAGI | SORE | MALAM) + pickupTime (optional, HH:MM) are the PICKUP PROMISE the kasir makes at the counter, printed on the nota so a reprint still shows it. They are a header SNAPSHOT like garmentCount — never derived from the items. The pair is ALL-OR-NOTHING: a date without a slot, or a slot without a date, is a 400 VALIDATION_ERROR, because half a promise is not a schedule; omit BOTH when no pickup is promised and the nota carries null/null, which is what every nota written before this feature has. pickupDate must be a real calendar day in YYYY-MM-DD form (no timestamp, no slashes; 2027-02-30 is a 400) and it must not be EARLIER than the nota businessDate — the laundry cannot be collected before it was dropped off; the businessDate itself is allowed, so a same-day express nota is legal. pickupSlot is a named window, not a clock time: the shop promises morning/afternoon/evening, not an hour it cannot keep; an unknown value (SIANG, sore, SORE ) is a 400. pickupTime is the SEPARATE exact hour, printed after the slot: 24-hour HH:MM with a leading zero (\"15:30\"), so 9:30, 15:30:00, 24:00 and a bare 15 are all 400. It is OPTIONAL even when the date and slot are present — promising \"sore\" without pinning an hour is normal — but it is never legal on its own: pickupTime without pickupDate + pickupSlot is a 400 VALIDATION_ERROR, because an hour with no day is not a schedule the nota can print. Omit the key entirely when no hour was promised; null is not accepted. The response carries pickupTime as \"HH:MM\" or null. The response ALSO carries pickupLabel (string | null): the promise already formatted as the print text the nota shows, e.g. \"14 Des, Sore\" or \"14 Des, Sore 15:30\" when an hour was agreed — Indonesian month abbreviation, slot title-cased, and the exact hour appended only when pickupTime is set. Print `Diambil : ` + pickupLabel and do NOT re-format pickupDate/pickupSlot on the device, for the same reason settlementLabel exists: a phone whose timezone or locale is wrong would otherwise print a different document than the one the server filed. pickupLabel is null exactly when pickupDate is null, so a nota with no promise prints no line at all. The response echoes the triple back unchanged on the nota that was just created — the response example below is a READ-BACK of a nota that predates this feature, so its null/null/null is expected, not a sign the triple was dropped; useFree=true (admin only): full-free nota, requires customerId, payments must be empty, consumes a loyalty slot; becomeMember=true (kasir checkbox \"mau jadi member\"): walk-in auto-creates a member customer row (CUST-<NNN>, is_member=1) linked to the nota in the same transaction; an existing customerId is flipped to member. The code is minted by the SAME allocator POST /api/customers uses — one sequence per branch, read as MAX(numeric suffix), so an operator-typed code like CUST-B19B92D1 already in the branch is skipped instead of parsed and the new code is not necessarily 001; code is accepted on this payload as null (or omitted) and nothing else — the Android app builds the customer form and the nota form from one object, so it sends code:null on both routes; here it means \"no code from me\" and is ignored, while a REAL code is a 400 because the member row is minted inside the nota transaction; instant-DONE: a nota whose lines have no FULL_SERVICE and no EXPRESS service is born status DONE with finishedAt (self-service wash — skips the production queue); mixed nota follows RECEIVED->PROCESSING->DONE->PICKED_UP as usual; statusBayar: LUNAS | BAYAR_BELAKANG; statusProduksi chain: RECEIVED->PROCESSING->DONE->PICKED_UP; each returned item carries subtotal (line price BEFORE the discount, identical to grossAmount and to the nota-level meaning), discountAmount (catalogue promo + LOAD reward on that line), discountLabel (POTONGAN LOAD KE-<n>, null unless a member LOAD reward landed on it), netAmount (what the customer pays for that line: subtotal - discountAmount, the settlement basis), settled/settledAt (false/null until the line is paid in full) and settlementLabel (the same fact as PRINT TEXT: \"LUNAS 08/12 22:46\" once the line is paid, null while it is open; the stamp is already Asia/Jakarta, so print the string instead of formatting settledAt on the device); THE RESPONSE IS THE PRINTABLE NOTA: it carries everything the paper needs in one payload — branch {code,name,address,phone} for the header, shiftName, customerCode, items[] with unitType and sortOrder, payments[], and the CASH tendered/change figures. The till does NOT need a follow-up GET /:id/receipt to print; that route returns the same OrderView wrapped with a balance block and printedAt, for reprints from history; items[].unitType is the catalogue unit (KG / LOAD / COIN / JERIGEN / PIECE) joined from the service row, because qty alone cannot tell \"2.5 kg\" from \"2.5 loads\"; it is null when the service row is gone, so print the bare number instead of failing; items[] are returned in sortOrder, which is the position of the line in the items array you sent — a reprint lists the lines the way the cashier entered them, not in id order; item.subtotal is the line price BEFORE the discount — the same meaning as orders.subtotal — so sum(items.subtotal) = orders.subtotal, and sum(items.netAmount) = orders.total whenever no manual nota-level discount was sent. NEVER subtract discountAmount (or orders.discount) from netAmount: that counts the same promo twice, which is exactly how a 30.000 line with a 10.000 LOAD reward got printed as 10.000 while the server charged 20.000; settle:true on an item means \"this line is paid in full by the payments of THIS request\" — the sum of the flagged lines netAmount must equal the sum of payments EXACTLY (one rupiah off = 400 naming both figures, no nota created); a flagged line is stamped settled at creation and one payment_allocations row per settled line records which payment bought it; settlement (nota level) splits the lines by money: settledAmount and openAmount (sums of netAmount), settledLines and openLines (counts), and openItemIds — the ids of the lines still to collect, in printed order. A nota paid in two visits (soap at drop-off, wash at pickup) is collected with ONE call: POST /api/orders/:id/payments { amount: settlement.openAmount, itemIds: settlement.openItemIds }, and since both figures come from the server the exact-sum guard cannot be tripped by a client that re-added the lines itself. openAmount equals bbAmount on every nota except one carrying a MANUAL nota-level discount, which no line holds; a line whose netAmount is 0.00 (fully discounted, e.g. a LOAD reward that covers the whole line) is settled with NO allocation row — the table only accepts a positive amount, so there is no money to attribute; settle:true is refused on a useFree nota (400 — a free nota is settled by construction) and on a nota with no payments (400 — nothing pays for the line); the member LOAD reward is applied server-side at create time and the device MUST NOT predict it: at most ONE line per nota, chosen by the SERVER as the LOAD line with the highest grossAmount (qty x unit price, before any discount), tie-broken by the higher unitPrice and then by the earliest line in the request array; the cut is capped at that line remaining balance with the residue forfeited. It only fires when the settings policy is active, the customer is a member and a reward is available. Read the outcome back from items[].discountLabel / items[].discountAmount / orders.discount — a device that ranks lines its own way (by unit price, or by qty) can pick a DIFFERENT line than the server and then disagree with the receipt"
     },
     "notaList": {
       "url": "http://localhost:3100/api/orders?page=1&limit=20",
@@ -1694,7 +1696,7 @@
         "success": true,
         "data": [
           {
-            "id": 19334,
+            "id": 19507,
             "branchId": 2,
             "branch": {
               "id": 2,
@@ -1703,45 +1705,44 @@
               "address": "Jl. Adirasa Color Sumenep",
               "phone": "085350471700"
             },
-            "code": "IST-20261211-002",
+            "code": "IST-20261211-005",
             "businessDate": "2026-12-11",
             "shiftId": 426,
             "shiftName": "MALAM",
             "customerId": null,
-            "customerName": "Probe Pickup List",
+            "customerName": "Probe Pickup Time",
             "customerCode": null,
             "customerPhone": null,
-            "garmentCount": 12,
+            "garmentCount": 0,
             "pickupDate": "2026-12-14",
             "pickupSlot": "SORE",
-            "pickupLabel": "14 Des, Sore",
+            "pickupTime": "15:30",
+            "pickupLabel": "14 Des, Sore 15:30",
             "status": "RECEIVED",
             "isFree": false,
             "receivedAt": "2026-01-01T00:00:00.000Z",
             "promisedAt": null,
             "finishedAt": null,
             "pickedUpAt": null,
-            "subtotal": "30000",
+            "subtotal": "28000",
             "discount": "0",
-            "total": "30000",
-            "paidAmount": "25000",
-            "bbAmount": "5000",
-            "tenderedAmount": "25000.00",
-            "changeAmount": "0.00",
+            "total": "28000",
+            "paidAmount": "0",
+            "bbAmount": "28000",
+            "tenderedAmount": null,
+            "changeAmount": null,
             "notes": null,
             "createdById": 1,
             "cashierName": "Super Admin",
             "items": [
               "..."
             ],
-            "payments": [
-              "..."
-            ],
+            "payments": [],
             "settlement": {
               "settledAmount": "0.00",
-              "openAmount": "30000.00",
+              "openAmount": "28000.00",
               "openItemIds": [
-                21110
+                21303
               ],
               "settledLines": 0,
               "openLines": 1
@@ -1751,8 +1752,8 @@
         "meta": {
           "page": 1,
           "limit": 1,
-          "total": 57,
-          "totalPages": 57
+          "total": 60,
+          "totalPages": 60
         }
       },
       "notes": "query: page, limit, search (matches code OR customerName), status, payment, customerId, from, to (YYYY-MM-DD, inclusive of BOTH ends); status is where the WASH is (RECEIVED, PROCESSING, DONE, PICKED_UP, CANCELLED) and payment is whether the MONEY is in (all, pending, paid) — two independent axes, so a nota can be PICKED_UP and still owed. Combine them freely; see notaListPending for the piutang tab; payment=pending is bbAmount > 0 and payment=paid is bbAmount <= 0, read from orders.bb_amount — the same column the dashboard sums as `receivable` and /api/receivables lists. A CANCELLED nota is in NEITHER bucket (the wash was voided: nothing to collect, nothing paid); it is only reachable with ?status=CANCELLED, and that explicit status keeps the payment filter from hiding it; an unknown ?payment= value is a 400, not a silent no-op: a typo must not look like a working tab that never narrows anything"
@@ -1770,7 +1771,7 @@
         "success": true,
         "data": [
           {
-            "id": 19334,
+            "id": 19507,
             "branchId": 2,
             "branch": {
               "id": 2,
@@ -1779,45 +1780,44 @@
               "address": "Jl. Adirasa Color Sumenep",
               "phone": "085350471700"
             },
-            "code": "IST-20261211-002",
+            "code": "IST-20261211-005",
             "businessDate": "2026-12-11",
             "shiftId": 426,
             "shiftName": "MALAM",
             "customerId": null,
-            "customerName": "Probe Pickup List",
+            "customerName": "Probe Pickup Time",
             "customerCode": null,
             "customerPhone": null,
-            "garmentCount": 12,
+            "garmentCount": 0,
             "pickupDate": "2026-12-14",
             "pickupSlot": "SORE",
-            "pickupLabel": "14 Des, Sore",
+            "pickupTime": "15:30",
+            "pickupLabel": "14 Des, Sore 15:30",
             "status": "RECEIVED",
             "isFree": false,
             "receivedAt": "2026-01-01T00:00:00.000Z",
             "promisedAt": null,
             "finishedAt": null,
             "pickedUpAt": null,
-            "subtotal": "30000",
+            "subtotal": "28000",
             "discount": "0",
-            "total": "30000",
-            "paidAmount": "25000",
-            "bbAmount": "5000",
-            "tenderedAmount": "25000.00",
-            "changeAmount": "0.00",
+            "total": "28000",
+            "paidAmount": "0",
+            "bbAmount": "28000",
+            "tenderedAmount": null,
+            "changeAmount": null,
             "notes": null,
             "createdById": 1,
             "cashierName": "Super Admin",
             "items": [
               "..."
             ],
-            "payments": [
-              "..."
-            ],
+            "payments": [],
             "settlement": {
               "settledAmount": "0.00",
-              "openAmount": "30000.00",
+              "openAmount": "28000.00",
               "openItemIds": [
-                21110
+                21303
               ],
               "settledLines": 0,
               "openLines": 1
@@ -1827,8 +1827,8 @@
         "meta": {
           "page": 1,
           "limit": 5,
-          "total": 5,
-          "totalPages": 1
+          "total": 6,
+          "totalPages": 2
         }
       },
       "notes": "every row here has bbAmount > 0 — the money still owed on that nota; the total is the count of pending notas, NOT a sum of money (the dashboard owns the rupiah total, see transaksi_dashboard); order.settlement.openAmount is NOT the filter basis: a nota written before per-item settlement existed has its lines open while bbAmount is 0, and the older nota keeps bb_amount as the authoritative piutang; collecting one is POST /api/orders/:id/payments { amount: settlement.openAmount, itemIds: settlement.openItemIds } — both figures come from the server"
@@ -1865,6 +1865,7 @@
           "garmentCount": 0,
           "pickupDate": null,
           "pickupSlot": null,
+          "pickupTime": null,
           "pickupLabel": null,
           "status": "RECEIVED",
           "isFree": false,
@@ -1992,6 +1993,7 @@
             "garmentCount": 0,
             "pickupDate": null,
             "pickupSlot": null,
+            "pickupTime": null,
             "pickupLabel": null,
             "status": "RECEIVED",
             "isFree": false,
@@ -2332,11 +2334,11 @@
           },
           "branchId": 2,
           "branchName": "Istiqomah",
-          "cash": "25000.00",
+          "cash": "131000.00",
           "qris": "0.00",
-          "receivable": "5000.00",
+          "receivable": "33000.00",
           "expenses": "0.00",
-          "orderCount": 1,
+          "orderCount": 4,
           "perCashier": [
             {
               "userId": 1,
@@ -2345,7 +2347,16 @@
               "branchName": "Istiqomah",
               "cash": "25000.00",
               "qris": "0.00",
-              "orderCount": 1
+              "orderCount": 2
+            },
+            {
+              "userId": 2,
+              "name": "farhan",
+              "branchId": 2,
+              "branchName": "Istiqomah",
+              "cash": "106000.00",
+              "qris": "0.00",
+              "orderCount": 2
             }
           ]
         }
@@ -2500,15 +2511,15 @@
             "includeVoided": false
           },
           "summary": {
-            "cash": "2652000.00",
+            "cash": "2758000.00",
             "qris": "136500.00",
             "expenses": "350000.00",
-            "netProfit": "2438500.00",
-            "billed": "3032500.00",
-            "orderCount": 53,
+            "netProfit": "2544500.00",
+            "billed": "3166500.00",
+            "orderCount": 56,
             "receivable": {
-              "amount": "244000.00",
-              "orderCount": 5
+              "amount": "272000.00",
+              "orderCount": 6
             }
           },
           "shifts": [
@@ -2531,7 +2542,7 @@
               "name": "MALAM",
               "startTime": "23:30",
               "endTime": "07:30",
-              "total": "641500.00"
+              "total": "775500.00"
             }
           ],
           "chart": {
@@ -2567,7 +2578,7 @@
                 "start": "2026-12-09",
                 "end": "2026-12-15",
                 "label": "9-15 Des",
-                "total": "158000.00",
+                "total": "292000.00",
                 "segments": [
                   {
                     "shiftId": 1,
@@ -2582,40 +2593,38 @@
                   {
                     "shiftId": 3,
                     "name": "MALAM",
-                    "total": "30000.00"
+                    "total": "164000.00"
                   }
                 ]
               }
             ]
           },
           "orders": {
-            "total": 53,
+            "total": 56,
             "returned": 50,
             "voided": 0,
             "items": [
               {
-                "id": 19334,
-                "code": "IST-20261211-002",
+                "id": 19507,
+                "code": "IST-20261211-005",
                 "businessDate": "2026-12-11",
                 "shiftName": "MALAM",
-                "customerName": "Probe Pickup List",
-                "total": "30000.00",
-                "paidAmount": "25000.00",
-                "balance": "5000.00",
+                "customerName": "Probe Pickup Time",
+                "total": "28000.00",
+                "paidAmount": "0.00",
+                "balance": "28000.00",
                 "status": "RECEIVED",
                 "voided": false,
-                "paymentMethods": [
-                  "CASH"
-                ]
+                "paymentMethods": []
               },
               {
-                "id": 18294,
-                "code": "IST-20261211-001",
+                "id": 19491,
+                "code": "IST-20261211-004",
                 "businessDate": "2026-12-11",
-                "shiftName": "PAGI",
+                "shiftName": "MALAM",
                 "customerName": "Fauzan",
-                "total": "128000.00",
-                "paidAmount": "128000.00",
+                "total": "41000.00",
+                "paidAmount": "41000.00",
                 "balance": "0.00",
                 "status": "RECEIVED",
                 "voided": false,
@@ -2624,17 +2633,19 @@
                 ]
               },
               {
-                "id": 13622,
-                "code": "IST-20261208-029",
-                "businessDate": "2026-12-08",
+                "id": 19490,
+                "code": "IST-20261211-003",
+                "businessDate": "2026-12-11",
                 "shiftName": "MALAM",
-                "customerName": "Cuki",
-                "total": "75000.00",
-                "paidAmount": "0.00",
-                "balance": "75000.00",
+                "customerName": "Fauzan",
+                "total": "65000.00",
+                "paidAmount": "65000.00",
+                "balance": "0.00",
                 "status": "RECEIVED",
                 "voided": false,
-                "paymentMethods": []
+                "paymentMethods": [
+                  "CASH"
+                ]
               }
             ]
           }
@@ -3018,11 +3029,11 @@
           },
           "branchId": null,
           "branchName": null,
-          "cash": "25000.00",
+          "cash": "131000.00",
           "qris": "0.00",
-          "receivable": "5000.00",
+          "receivable": "33000.00",
           "expenses": "0.00",
-          "orderCount": 1,
+          "orderCount": 4,
           "perCashier": [
             {
               "userId": 1,
@@ -3031,7 +3042,16 @@
               "branchName": "Istiqomah",
               "cash": "25000.00",
               "qris": "0.00",
-              "orderCount": 1
+              "orderCount": 2
+            },
+            {
+              "userId": 2,
+              "name": "farhan",
+              "branchId": 2,
+              "branchName": "Istiqomah",
+              "cash": "106000.00",
+              "qris": "0.00",
+              "orderCount": 2
             }
           ]
         }
@@ -3050,7 +3070,7 @@
       "notes": "Same computation as laporanStokItem but streams an .xlsx (Content-Disposition attachment). Paper-ledger layout: per (date, shift, staff) row each stock item (Sabun/Downy/Kresek, tracksStock services) gets Stok/Jual/Sisa/BB/Qris/Cash/Jumlah columns, TOTAL per shift row, grand JUMLAH row. Money columns formatted #,##0."
     },
     "laporanStok": {
-      "url": "http://localhost:3100/api/reports/stock-movements?from=2026-12-08&to=2026-12-08",
+      "url": "http://localhost:3100/api/reports/stock-movements?from=2026-12-12&to=2026-12-12",
       "method": "GET",
       "request": {
         "header": {
@@ -3063,14 +3083,14 @@
         "data": {
           "branchId": 2,
           "branchName": "Istiqomah",
-          "from": "2026-12-08",
-          "to": "2026-12-08",
+          "from": "2026-12-12",
+          "to": "2026-12-12",
           "totals": {
-            "opening": 974,
+            "opening": 943,
             "in": 0,
-            "out": 31,
-            "closing": 943,
-            "movements": 18
+            "out": 1,
+            "closing": 942,
+            "movements": 1
           },
           "items": [
             {
@@ -3081,13 +3101,13 @@
               "branchId": 2,
               "branchName": "Istiqomah",
               "isActive": true,
-              "opening": 465,
+              "opening": 442,
               "in": 0,
-              "out": 23,
-              "closing": 442,
-              "counterQuantity": 442,
-              "counterMismatch": null,
-              "movements": 13,
+              "out": 1,
+              "closing": 441,
+              "counterQuantity": 441,
+              "counterMismatch": false,
+              "movements": 1,
               "byType": {
                 "OPENING": {
                   "in": 0,
@@ -3101,8 +3121,8 @@
                 },
                 "SALE": {
                   "in": 0,
-                  "out": 23,
-                  "count": 13
+                  "out": 1,
+                  "count": 1
                 },
                 "RESTORE": {
                   "in": 0,
@@ -3140,13 +3160,13 @@
               "branchId": 2,
               "branchName": "Istiqomah",
               "isActive": true,
-              "opening": 208,
+              "opening": 204,
               "in": 0,
-              "out": 4,
+              "out": 0,
               "closing": 204,
               "counterQuantity": 204,
-              "counterMismatch": null,
-              "movements": 2,
+              "counterMismatch": false,
+              "movements": 0,
               "byType": {
                 "OPENING": {
                   "in": 0,
@@ -3160,8 +3180,8 @@
                 },
                 "SALE": {
                   "in": 0,
-                  "out": 4,
-                  "count": 2
+                  "out": 0,
+                  "count": 0
                 },
                 "RESTORE": {
                   "in": 0,
@@ -3197,7 +3217,7 @@
       "notes": "Kartu stok: ONE row per stock-tracked service for the window, quantities are PIECES (integers), never money strings. `opening` is the sum of every ledger delta strictly BEFORE `from` (Asia/Jakarta midnight), `in` is the positive sum inside the window, `out` the absolute value of the negative sum, and `closing = opening + in - out` — the client can assert that identity on every row. `byType` splits `in`/`out`/`count` per movement reason (SALE, PURCHASE, PURCHASE_VOID, ADJUSTMENT, ...); one reason can appear on BOTH sides because ADJUSTMENT is used for a correction up and a correction down. `counterQuantity` is the live shelf number and is a SEPARATE fact from `closing`; `counterMismatch` is only computed when `to` reaches today (a past window has no live counter to compare against) and is the audit signal when the two disagree. A service that was deactivated but still moved inside the window stays on the report with `isActive: false` — a history report must not hide a discontinued item. Rows are ordered by service code."
     },
     "laporanStok_all": {
-      "url": "http://localhost:3100/api/reports/stock-movements?from=2026-12-08&to=2026-12-08",
+      "url": "http://localhost:3100/api/reports/stock-movements?from=2026-12-12&to=2026-12-12",
       "method": "GET",
       "request": {
         "header": {
@@ -3209,14 +3229,14 @@
         "data": {
           "branchId": null,
           "branchName": "ALL BRANCHES",
-          "from": "2026-12-08",
-          "to": "2026-12-08",
+          "from": "2026-12-12",
+          "to": "2026-12-12",
           "totals": {
-            "opening": 1084,
-            "in": 6,
-            "out": 43,
-            "closing": 1047,
-            "movements": 27
+            "opening": 1047,
+            "in": 0,
+            "out": 1,
+            "closing": 1046,
+            "movements": 1
           },
           "items": [
             {
@@ -3227,13 +3247,13 @@
               "branchId": 2,
               "branchName": "Istiqomah",
               "isActive": true,
-              "opening": 465,
+              "opening": 442,
               "in": 0,
-              "out": 23,
-              "closing": 442,
-              "counterQuantity": 442,
-              "counterMismatch": null,
-              "movements": 13,
+              "out": 1,
+              "closing": 441,
+              "counterQuantity": 441,
+              "counterMismatch": false,
+              "movements": 1,
               "byType": {
                 "OPENING": {
                   "in": 0,
@@ -3247,8 +3267,8 @@
                 },
                 "SALE": {
                   "in": 0,
-                  "out": 23,
-                  "count": 13
+                  "out": 1,
+                  "count": 1
                 },
                 "RESTORE": {
                   "in": 0,
@@ -3286,13 +3306,13 @@
               "branchId": 2,
               "branchName": "Istiqomah",
               "isActive": true,
-              "opening": 208,
+              "opening": 204,
               "in": 0,
-              "out": 4,
+              "out": 0,
               "closing": 204,
               "counterQuantity": 204,
-              "counterMismatch": null,
-              "movements": 2,
+              "counterMismatch": false,
+              "movements": 0,
               "byType": {
                 "OPENING": {
                   "in": 0,
@@ -3306,8 +3326,8 @@
                 },
                 "SALE": {
                   "in": 0,
-                  "out": 4,
-                  "count": 2
+                  "out": 0,
+                  "count": 0
                 },
                 "RESTORE": {
                   "in": 0,
@@ -3343,7 +3363,7 @@
       "notes": "CONSOLIDATED (owner only, ALL scope): omit X-Branch-Id -> one row per (branch, service) and every row carries branchId/branchName. Quantities are NEVER summed across branches: two shelves holding 10 each are two rows, not one row of 20, because a summed number exists on no shelf. `data.totals` IS a grand total across the rows shown — a cross-branch piece count for the header line, NOT the contents of any single shelf; label it as such and never use it to reconcile one branch. `data.branchId` is null and `data.branchName` reads \"ALL BRANCHES\". Branch-scoped callers are always pinned to their own branch. Range guards: both dates are required (YYYY-MM-DD), `from` may not be after `to`, and the window may not exceed 366 days — all three are 400."
     },
     "laporanStok_excel": {
-      "url": "http://localhost:3100/api/reports/stock-movements/excel?from=2026-12-08&to=2026-12-08",
+      "url": "http://localhost:3100/api/reports/stock-movements/excel?from=2026-12-12&to=2026-12-12",
       "method": "GET",
       "request": {
         "header": {
@@ -3354,7 +3374,7 @@
       "notes": "Same computation as laporanStok but streams an .xlsx (Content-Disposition attachment, filename stock-movements-<branch>-<from>_<to>.xlsx). Columns: Kode | Nama | Satuan | Awal | Masuk | Keluar | Akhir | Counter | Selisih | Gerakan, plus a JUMLAH row. In consolidated mode a Branch column is added."
     },
     "riwayatStok": {
-      "url": "http://localhost:3100/api/branch-stocks/movements?from=2026-12-08&to=2026-12-08",
+      "url": "http://localhost:3100/api/branch-stocks/movements?from=2026-12-12&to=2026-12-12",
       "method": "GET",
       "request": {
         "header": {
@@ -3373,42 +3393,10 @@
             "serviceName": "Downy",
             "type": "SALE",
             "quantity": -1,
-            "quantityBefore": 443,
-            "quantityAfter": 442,
-            "note": "Order IST-20261208-029",
+            "quantityBefore": 442,
+            "quantityAfter": 441,
+            "note": "Order IST-20261211-004",
             "createdById": 1,
-            "createdByName": "Super Admin",
-            "branchName": "Istiqomah",
-            "createdAt": "2026-01-01T00:00:00.000Z"
-          },
-          {
-            "id": 2,
-            "branchId": 2,
-            "serviceId": 3257,
-            "serviceCode": "DOWNY",
-            "serviceName": "Downy",
-            "type": "SALE",
-            "quantity": -1,
-            "quantityBefore": 444,
-            "quantityAfter": 443,
-            "note": "Order IST-20261208-028",
-            "createdById": 2,
-            "createdByName": "farhan",
-            "branchName": "Istiqomah",
-            "createdAt": "2026-01-01T00:00:00.000Z"
-          },
-          {
-            "id": 3,
-            "branchId": 2,
-            "serviceId": 3257,
-            "serviceCode": "DOWNY",
-            "serviceName": "Downy",
-            "type": "SALE",
-            "quantity": -1,
-            "quantityBefore": 445,
-            "quantityAfter": 444,
-            "note": "Order IST-20261208-026",
-            "createdById": 3,
             "createdByName": "farhan",
             "branchName": "Istiqomah",
             "createdAt": "2026-01-01T00:00:00.000Z"
@@ -3417,8 +3405,8 @@
         "meta": {
           "page": 1,
           "limit": 3,
-          "total": 18,
-          "totalPages": 6
+          "total": 1,
+          "totalPages": 1
         }
       },
       "notes": "The drill-down behind ONE row of laporanStok: the raw ledger lines, newest first. `quantity` is a SIGNED delta — positive raised the shelf, negative lowered it — so the client shows it with an explicit sign instead of an absolute number. Filters: `from`/`to` (Asia/Jakarta day boundaries, both optional), `type` (a StockMovementType; an unknown value is a 400 naming the allowed ones), `serviceId`, plus the usual `page`/`limit`. `createdByName` is null when the movement has no user behind it (a system adjustment), so render it as \"-\" rather than an empty cell."

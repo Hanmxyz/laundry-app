@@ -11,7 +11,12 @@
  */
 import { NotFoundError, ValidationError, ConflictError } from '../../config/errors';
 import { PaginationParams } from '../../utils/pagination';
-import { hhmmToMinutes, jakartaMinutesOfDay, shiftBusinessDate } from '../shared/jakarta';
+import {
+  hhmmToMinutes,
+  hhmmToTimeColumn,
+  jakartaMinutesOfDay,
+  shiftBusinessDate,
+} from '../shared/jakarta';
 import { compareMoney, sumMoney, subtractMoney } from '../shared/money';
 import { normalizeIndonesianPhone } from '../shared/phone';
 import { requireWriteBranchId, WriteScope } from '../shared/tenant';
@@ -167,6 +172,10 @@ async function resolveInput(
     garmentCount: payload.garmentCount ?? 0,
     pickupDate,
     pickupSlot: payload.pickupSlot ?? null,
+    // The exact hour, if the cashier pinned one. Zod already refused a malformed
+    // clock and an hour without a day, so this is a pure conversion to the Date
+    // a TIME(0) column stores.
+    pickupTime: payload.pickupTime ? hhmmToTimeColumn(payload.pickupTime) : null,
     promisedAt: payload.promisedAt ? new Date(payload.promisedAt) : null,
     discount: payload.discount ?? '0',
     notes: payload.notes ?? null,

@@ -108,6 +108,30 @@ export function hhmmToMinutes(hhmm: string): number {
 }
 
 /**
+ * Read a `@db.Time(0)` column back as `HH:MM`.
+ *
+ * Prisma hands a MySQL TIME back as a Date anchored at 1970-01-01 in UTC, so the
+ * wall clock is read with the UTC getters. Anything else (a local-time getter, a
+ * `toISOString().slice(11, 16)` on a shifted value) would move a 15:30 promise
+ * by the process timezone offset and print the wrong hour on the nota.
+ */
+export function timeColumnToHhmm(value: Date): string {
+  const hour = String(value.getUTCHours()).padStart(2, '0');
+  const minute = String(value.getUTCMinutes()).padStart(2, '0');
+  return `${hour}:${minute}`;
+}
+
+/**
+ * The write side of `timeColumnToHhmm`: `'15:30'` -> the Date a TIME(0) column
+ * expects. The anchor day is arbitrary and never stored — only the clock part
+ * survives the round trip — but it must be the same anchor the read side
+ * assumes, hence UTC midnight of 1970-01-01.
+ */
+export function hhmmToTimeColumn(hhmm: string): Date {
+  return new Date(`1970-01-01T${hhmm}:00.000Z`);
+}
+
+/**
  * Whether the wall-clock window [start, end) contains `minutes`.
  *
  * End EARLIER than start is a midnight-crossing window ("22:00-06:00"), which
