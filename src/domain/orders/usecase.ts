@@ -167,6 +167,9 @@ async function resolveInput(
     // Zod has already refused an implausible number, so this is a pure
     // normalisation; an absent/empty value simply means "no phone known".
     customerPhone: payload.customerPhone ? normalizeIndonesianPhone(payload.customerPhone) : null,
+    // Same snapshot rule as the phone: an absent/blank address means "no
+    // address known", so it becomes null rather than an empty string.
+    customerAddress: payload.customerAddress?.trim() ? payload.customerAddress.trim() : null,
     // Garment pieces counted at the counter, or 0 when nobody counted. A
     // header snapshot like the phone: never derived from the lines.
     garmentCount: payload.garmentCount ?? 0,

@@ -56,6 +56,12 @@ export interface CreateOrderInput {
    */
   customerPhone: string | null;
   /**
+   * Snapshot of the delivery/pickup address printed on the nota. Null when
+   * unknown; the repository fills it from the registered customer when the
+   * client omitted it.
+   */
+  customerAddress: string | null;
+  /**
    * Whole pieces of clothing the cashier counted at receipt, 0..999.
    * Written verbatim from the payload (`?? 0`); a header snapshot, never
    * derived from the lines.

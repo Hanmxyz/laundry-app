@@ -214,6 +214,8 @@ export interface NotaPreviewView {
     name: string;
     code: string | null;
     phone: string | null;
+    /** The same frozen snapshot the created nota would carry; null when unknown. */
+    address: string | null;
     /**
      * EFFECTIVE membership for this nota: true when the customer already is a
      * member, or when the cashier ticked `becomeMember` (which unlocks the LOAD
@@ -323,6 +325,12 @@ export interface OrderView {
   customerCode: string | null;
   /** Snapshot of the number to WhatsApp: the customer's number at order time, or one typed in for a walk-in. */
   customerPhone: string | null;
+  /**
+   * Snapshot of the delivery/pickup address: the customer's address at order
+   * time, or one the cashier typed in for a walk-in. Frozen on the nota, so a
+   * later edit to the customer master never rewrites an already-printed slip.
+   */
+  customerAddress: string | null;
   /**
    * Jumlah potong pakaian yang akan dicuci — a receipt-time SNAPSHOT of the
    * piece count, printed on the nota and summed in the reports. NOT derived
@@ -438,6 +446,8 @@ export interface ReceiptView {
     code: string;
     name: string;
     phone: string | null;
+    /** The same frozen snapshot as `order.customerAddress`; null when unknown. */
+    address: string | null;
   } | null;
   order: OrderView;
   balance: {

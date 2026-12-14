@@ -82,6 +82,15 @@ const customerPhone = z
       `${PHONE_MIN_DIGITS}-${PHONE_MAX_DIGITS} digits after normalisation`,
   });
 
+/**
+ * The delivery/pickup address, snapshotted on the nota.
+ *
+ * Same shape as the customer write side: trimmed, at most 500 characters. It
+ * is a header SNAPSHOT like `customerPhone` — frozen on the nota, overridable
+ * by the cashier, and NULL when unknown.
+ */
+const customerAddress = z.string().trim().max(500, 'Address must be at most 500 characters').nullable().optional();
+
 const MONEY_PATTERN = /^\d{1,12}(\.\d{1,2})?$/;
 const QTY_PATTERN = /^\d{1,7}(\.\d{1,3})?$/;
 
@@ -259,6 +268,11 @@ export const createOrderSchema = z
     customerName: z.string().trim().min(1).max(150).optional(),
     /** Snapshot of the number to WhatsApp; for a walk-in it is the only place it can live. */
     customerPhone,
+    /**
+     * The same header snapshot rule as the phone: the address is frozen on the
+     * nota, overridable by the cashier, and NULL when unknown.
+     */
+    customerAddress,
     /**
      * Jumlah potong pakaian yang akan dicuci — whole pieces of clothing the
      * cashier counted at receipt, 0..999. Absent = 0 (not counted). A header

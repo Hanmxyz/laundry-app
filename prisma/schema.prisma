@@ -508,6 +508,11 @@ model Order {
   /// number the cashier typed in for a walk-in (customer_id NULL). Frozen on the
   /// nota so a reprint keeps the number the shop actually used; NULL = unknown.
   customerPhone String?    @map("customer_phone") @db.VarChar(32)
+  /// SNAPSHOT of the delivery/pickup address frozen on the nota. A walk-in has
+  /// no customer row to read one from, and a later edit to `customers.address`
+  /// must never rewrite the address an already-printed nota shows. NULL =
+  /// unknown, never an empty string. 500 = the customer write-side cap.
+  customerAddress String?  @map("customer_address") @db.VarChar(500)
   /// Jumlah potong pakaian yang akan dicuci, snapshot at receipt. 0 = kasir
   /// tidak menghitung (nota lama). NOT derived from items — lines are service
   /// units (KG/SASET), this is a garment count.

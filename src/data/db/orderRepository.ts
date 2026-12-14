@@ -102,6 +102,7 @@ interface ComputedNota {
   customerId: number | null;
   customerName: string;
   customerPhone: string | null;
+  customerAddress: string | null;
   /**
    * EFFECTIVE membership for this nota: the stored flag, OR true because the
    * cashier ticked `becomeMember` — which unlocks the LOAD reward in this same
@@ -321,6 +322,7 @@ function toOrderView(row: OrderWithRelations, names: UserNames): OrderView {
     customerName: row.customerName,
     customerCode: row.customer?.code ?? null,
     customerPhone: row.customerPhone,
+    customerAddress: row.customerAddress,
     garmentCount: row.garmentCount,
     pickupDate: row.pickupDate === null ? null : toDateString(row.pickupDate),
     pickupSlot: row.pickupSlot ?? null,
@@ -544,7 +546,8 @@ export class PrismaOrderRepository implements OrderRepository {
       branch: row.branch,
       // Rebuilt from the nota's own snapshot rather than re-reading the customer
       // row: a walk-in has no customer at all, and a renamed member must not
-      // retroactively change what an already-printed slip says.
+      // retroactively change what an already-printed slip says. The address is
+      // part of that same frozen snapshot.
       customer:
         row.customerId === null
           ? null
@@ -553,6 +556,7 @@ export class PrismaOrderRepository implements OrderRepository {
               code: order.customerCode ?? '',
               name: order.customerName,
               phone: order.customerPhone,
+              address: order.customerAddress,
             },
       order,
       balance: {
@@ -602,7 +606,7 @@ export class PrismaOrderRepository implements OrderRepository {
       // trustworthy: the till cannot be quoted a total the create will not charge.
       const nota = await this.computeNota(tx, input, { write: true, assumeMember: false });
       const { lines, subtotal, discount, total, paidAmount, bbAmount } = nota;
-      const { customerId, customerName, customerPhone } = nota;
+      const { customerId, customerName, customerPhone, customerAddress } = nota;
 
       const last = await tx.order.findFirst({
         where: { branchId: input.branchId, businessDate: dateOnly },
@@ -635,6 +639,7 @@ export class PrismaOrderRepository implements OrderRepository {
           customerId,
           customerName,
           customerPhone,
+          customerAddress,
           garmentCount: input.garmentCount ?? 0,
           // The pickup promise, printed on the nota. All null together when no
           // schedule was agreed — the pair is enforced by the payload schema,
@@ -845,6 +850,9 @@ export class PrismaOrderRepository implements OrderRepository {
     // supplies its own number. Both are a SNAPSHOT: a later edit to the
     // customer row must never rewrite what this nota recorded.
     let customerPhone = input.customerPhone;
+    // The address follows the same rule: what the cashier typed wins, otherwise
+    // the registered customer supplies its own — and it is a SNAPSHOT.
+    let customerAddress = input.customerAddress;
 
     // ── Wave 11: the membership checkbox ────────────────────────────────
     // Walk-in + becomeMember: a member row is created HERE, in the same
@@ -915,12 +923,13 @@ export class PrismaOrderRepository implements OrderRepository {
     if (customerId !== null) {
       const customer = await tx.customer.findFirst({
         where: { id: customerId, branchId: input.branchId },
-        select: { id: true, name: true, phone: true, isMember: true },
+        select: { id: true, name: true, phone: true, address: true, isMember: true },
       });
 
       if (!customer) throw new NotFoundError('Customer');
       customerName = customerName ?? customer.name;
       customerPhone = customerPhone ?? customer.phone;
+      customerAddress = customerAddress ?? customer.address;
       customerIsMember = customer.isMember;
 
       // becomeMember + an EXISTING customer: promote the row, in the same
@@ -1092,6 +1101,7 @@ export class PrismaOrderRepository implements OrderRepository {
       customerId,
       customerName,
       customerPhone,
+      customerAddress,
       customerIsMember,
       lines,
       subtotal,
@@ -1239,6 +1249,8 @@ export class PrismaOrderRepository implements OrderRepository {
           name: nota.customerName,
           code: customer?.code ?? null,
           phone: nota.customerPhone,
+          // Part of the same frozen snapshot the created nota would carry.
+          address: nota.customerAddress,
           isMember: nota.customerIsMember,
           becomesMember: input.becomeMember === true,
         },

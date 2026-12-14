@@ -102,6 +102,7 @@ the whole token family. `GET /auth/me` — session user.
 {
   "customerName": "Bu Siti",
   "customerPhone": "0812-3456-7890",
+  "customerAddress": "Jl. Melati 12, Paiton",
   "items": [
     { "serviceId": 12, "qty": "2.5", "unitPrice": "8000", "notes": null }
   ],
@@ -132,6 +133,18 @@ the whole token family. `GET /auth/me` — session user.
   normalised to one canonical `08xx` form (`0812-3456-7890` -> `08123456789`);
   an implausible number is a 400 `VALIDATION_ERROR` on `customerPhone`. Absent
   and unknown -> `null`.
+- `customerAddress` (optional) is the delivery/pickup address, stored as a
+  SNAPSHOT on the nota for exactly the same reasons as `customerPhone`: a
+  walk-in has no customer row to read it from, and a reprint must keep the
+  address that was actually used. With a registered `customerId` the server
+  copies `customers.address` when the field is omitted, and an explicit
+  `customerAddress` overrides it. Trimmed and capped at 500 characters (the
+  same cap as the customer form) — anything longer is a 400 `VALIDATION_ERROR`
+  on `customerAddress`. An empty or whitespace-only string is stored as `null`,
+  never `""`. `GET /orders` and `GET /orders/:id` return `customerAddress`;
+  `/orders/:id/receipt` exposes the same snapshot as `receipt.customer.address`
+  (and `POST /orders/preview` as `customer.address`), so the nota can be
+  printed from the order alone.
 - `unitPrice` is the device's display price — the server compares it with the
   EFFECTIVE price (override + promo-aware) and 400s on mismatch ("refresh the
   price list").
