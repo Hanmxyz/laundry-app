@@ -985,7 +985,7 @@
             "updatedAt": "2026-01-01T00:00:00.000Z"
           },
           "usage": {
-            "notaLines": 19,
+            "notaLines": 21,
             "branchPrices": 1,
             "priceHistories": 3,
             "stockMovements": 0,
@@ -1471,7 +1471,7 @@
           "customerId": 1,
           "items": [
             {
-              "serviceId": 7081,
+              "serviceId": 8,
               "qty": "1"
             }
           ]
@@ -1488,7 +1488,7 @@
             "phone": "085350471700"
           },
           "shiftId": 1,
-          "shiftName": "PAGI",
+          "shiftName": "SORE",
           "businessDate": "2026-12-14",
           "customer": {
             "id": 4473,
@@ -1501,26 +1501,26 @@
           },
           "items": [
             {
-              "serviceId": 7081,
-              "name": "Cuci kering setrka",
+              "serviceId": 8,
+              "name": "Cuci Kering Lipat",
               "unitType": "LOAD",
               "qty": "1",
-              "unitPrice": "45000",
-              "subtotal": "45000.00",
-              "grossAmount": "45000.00",
+              "unitPrice": "30000",
+              "subtotal": "30000.00",
+              "grossAmount": "30000.00",
               "discountAmount": "10000.00",
               "discountLabel": "POTONGAN LOAD KE-21",
-              "netAmount": "35000.00",
+              "netAmount": "20000.00",
               "sortOrder": 0,
               "notes": null,
               "settle": false
             }
           ],
-          "subtotal": "45000.00",
+          "subtotal": "30000.00",
           "discount": "10000.00",
-          "total": "35000.00",
+          "total": "20000.00",
           "paidAmount": "0.00",
-          "bbAmount": "35000.00",
+          "bbAmount": "20000.00",
           "loadPromo": {
             "isActive": true,
             "paidLoadsBefore": 5,
@@ -1699,7 +1699,7 @@
         "success": true,
         "data": [
           {
-            "id": 19663,
+            "id": 20646,
             "branchId": 2,
             "branch": {
               "id": 2,
@@ -1708,32 +1708,32 @@
               "address": "Jl. Adirasa Color Sumenep",
               "phone": "085350471700"
             },
-            "code": "IST-20261211-007",
-            "businessDate": "2026-12-11",
-            "shiftId": 426,
-            "shiftName": "MALAM",
-            "customerId": 4490,
-            "customerName": "Fauzan",
-            "customerCode": "CUST-010",
-            "customerPhone": "085223695457",
-            "customerAddress": null,
-            "garmentCount": 10,
+            "code": "IST-20261214-003",
+            "businessDate": "2026-12-14",
+            "shiftId": 425,
+            "shiftName": "SORE",
+            "customerId": null,
+            "customerName": "Oke",
+            "customerCode": null,
+            "customerPhone": "087456932145",
+            "customerAddress": "Oioioiiououoihggdutsursursutstustusjt...",
+            "garmentCount": 50,
             "pickupDate": "2026-12-14",
             "pickupSlot": "SORE",
-            "pickupTime": "04:30",
-            "pickupLabel": "14 Des, Sore 04:30",
+            "pickupTime": "15:00",
+            "pickupLabel": "14 Des, Sore 15:00",
             "status": "RECEIVED",
             "isFree": false,
             "receivedAt": "2026-01-01T00:00:00.000Z",
             "promisedAt": null,
             "finishedAt": null,
             "pickedUpAt": null,
-            "subtotal": "85000",
+            "subtotal": "32000",
             "discount": "0",
-            "total": "85000",
-            "paidAmount": "85000",
+            "total": "32000",
+            "paidAmount": "32000",
             "bbAmount": "0",
-            "tenderedAmount": "85000.00",
+            "tenderedAmount": "32000.00",
             "changeAmount": "0.00",
             "notes": null,
             "createdById": 7468,
@@ -1745,7 +1745,7 @@
               "..."
             ],
             "settlement": {
-              "settledAmount": "85000.00",
+              "settledAmount": "32000.00",
               "openAmount": "0.00",
               "openItemIds": [],
               "settledLines": 2,
@@ -1756,8 +1756,8 @@
         "meta": {
           "page": 1,
           "limit": 1,
-          "total": 62,
-          "totalPages": 62
+          "total": 65,
+          "totalPages": 65
         }
       },
       "notes": "query: page, limit, search (matches code OR customerName), status, payment, customerId, from, to (YYYY-MM-DD, inclusive of BOTH ends); status is where the WASH is (RECEIVED, PROCESSING, DONE, PICKED_UP, CANCELLED) and payment is whether the MONEY is in (all, pending, paid) — two independent axes, so a nota can be PICKED_UP and still owed. Combine them freely; see notaListPending for the piutang tab; payment=pending is bbAmount > 0 and payment=paid is bbAmount <= 0, read from orders.bb_amount — the same column the dashboard sums as `receivable` and /api/receivables lists. A CANCELLED nota is in NEITHER bucket (the wash was voided: nothing to collect, nothing paid); it is only reachable with ?status=CANCELLED, and that explicit status keeps the payment filter from hiding it; an unknown ?payment= value is a 400, not a silent no-op: a typo must not look like a working tab that never narrows anything"
@@ -2210,8 +2210,8 @@
             "branchId": 2,
             "kind": "RESTOCK",
             "category": "RESTOCK",
-            "amount": "150000.00",
-            "note": "Sabun",
+            "amount": "40000.00",
+            "note": "Beli Kresek",
             "recordedBy": 1834,
             "recordedAt": "2026-01-01T00:00:00.000Z",
             "status": "ACTIVE",
@@ -2223,7 +2223,7 @@
         "meta": {
           "page": 1,
           "limit": 5,
-          "total": 2,
+          "total": 5,
           "totalPages": 1
         }
       },
@@ -2266,7 +2266,7 @@
             {
               "serviceId": 2,
               "quantity": 10,
-              "unitCost": "12000"
+              "totalCost": "120000"
             }
           ]
         }
@@ -2305,7 +2305,7 @@
           ]
         }
       },
-      "notes": "Restocking the branch shelf. `amount` is DERIVED, never sent: the server computes sum(quantity x unitCost) and a body carrying `amount` is a 400 (\"amount is computed from the restock lines and cannot be sent\"). One transaction writes the expense, its expense_items lines and one PURCHASE stock movement per line, so money can never be recorded without the stock it bought. Each line must name an ACTIVE, stock-tracked service that is either global (branch_id NULL) or owned by this branch; a duplicate serviceId is a 400. A delivery fee, a discount or a rounding difference is a SEPARATE operational expense — that is what `category` is for. GUARD: this body needs canCreate on menu \"branchExpenses\" (ADMIN_CABANG only), so a cashier holding only \"expenses\" gets 403 here and 201 on pengeluaran_create."
+      "notes": "Restocking the branch shelf. TWO PRICE MODES per line, exactly ONE of unitCost (per-unit price) or totalCost (line total off the supplier receipt) — the app renders a dropdown with both options per line and sends whichever the cashier picked; both in one line or neither is a 400 \"send either unitCost or totalCost for serviceId <id>\" (+\"not both\" when both were sent); the modes can be mixed freely across lines in one request. `amount` is DERIVED, never sent: the server computes the sum of the line subtotals and a body carrying `amount` is a 400 (\"amount is computed from the restock lines and cannot be sent\"). A unitCost line subtotal is quantity x unitCost; a totalCost line subtotal is the totalCost value EXACTLY (no per-unit rounding — 15 pcs totalling 10000 costs 10000.00), so the invariant amount = sum(items[].subtotal) always holds. totalCost must be > 0 (\"totalCost must be greater than zero\"). The stored/returned unitCost of a totalCost line is a ROUNDED ESTIMATE (totalCost / quantity, 2 dp — 10000/15 -> 666.67), kept only because the audit column needs a per-unit figure; on read-back (GET /expenses) a totalCost line subtotal is recomputed from that estimate and may differ by a cent from the receipt — the header amount is the authoritative money. One transaction writes the expense, its expense_items lines and one PURCHASE stock movement per line, so money can never be recorded without the stock it bought. Each line must name an ACTIVE, stock-tracked service that is either global (branch_id NULL) or owned by this branch; a duplicate serviceId is a 400. A delivery fee, a discount or a rounding difference is a SEPARATE operational expense — that is what `category` is for. GUARD: this body needs canCreate on menu \"branchExpenses\" (ADMIN_CABANG only), so a cashier holding only \"expenses\" gets 403 here and 201 on pengeluaran_create."
     },
     "pengeluaran_restock_void": {
       "url": "http://localhost:3100/api/expenses/:id/status",
@@ -2322,7 +2322,7 @@
       "notes": "Voiding a RESTOCK expense reverses the shelf movement in the same transaction (one PURCHASE_VOID row per line, negative quantity). It REFUSES with 409 when a line's stock was already sold or counted down — the message names the item and the quantity still on the shelf, and nothing is written; record a manual count (PUT /api/branch-stocks/:serviceId) first, then void. Re-sending the current status writes no movement rows at all (idempotent). Re-activating (ACTIVE) adds the quantity back. Needs canUpdate on menu \"branchExpenses\" in addition to \"expenses\"."
     },
     "rekapShift": {
-      "url": "http://localhost:3100/api/reports/shift-recap?date=2026-12-11&shiftTemplateId=426",
+      "url": "http://localhost:3100/api/reports/shift-recap?date=2026-12-14&shiftTemplateId=425",
       "method": "GET",
       "request": {
         "header": {
@@ -2333,38 +2333,29 @@
       "response": {
         "success": true,
         "data": {
-          "date": "2026-12-11",
+          "date": "2026-12-14",
           "shift": {
             "id": 1,
-            "name": "MALAM",
-            "startTime": "23:30",
-            "endTime": "07:30"
+            "name": "SORE",
+            "startTime": "16:30",
+            "endTime": "23:30"
           },
           "branchId": 2,
           "branchName": "Istiqomah",
-          "cash": "311000.00",
+          "cash": "178000.00",
           "qris": "0.00",
-          "receivable": "33000.00",
-          "expenses": "0.00",
-          "orderCount": 6,
+          "receivable": "0.00",
+          "expenses": "290000.00",
+          "orderCount": 3,
           "perCashier": [
             {
               "userId": 1,
-              "name": "Super Admin",
-              "branchId": 2,
-              "branchName": "Istiqomah",
-              "cash": "25000.00",
-              "qris": "0.00",
-              "orderCount": 2
-            },
-            {
-              "userId": 2,
               "name": "farhan",
               "branchId": 2,
               "branchName": "Istiqomah",
-              "cash": "286000.00",
+              "cash": "178000.00",
               "qris": "0.00",
-              "orderCount": 4
+              "orderCount": 3
             }
           ]
         }
@@ -2519,12 +2510,12 @@
             "includeVoided": false
           },
           "summary": {
-            "cash": "2938000.00",
+            "cash": "3116000.00",
             "qris": "136500.00",
-            "expenses": "350000.00",
-            "netProfit": "2724500.00",
-            "billed": "3346500.00",
-            "orderCount": 58,
+            "expenses": "640000.00",
+            "netProfit": "2612500.00",
+            "billed": "3524500.00",
+            "orderCount": 61,
             "receivable": {
               "amount": "272000.00",
               "orderCount": 6
@@ -2543,7 +2534,7 @@
               "name": "SORE",
               "startTime": "16:30",
               "endTime": "23:30",
-              "total": "1317000.00"
+              "total": "1495000.00"
             },
             {
               "id": 3,
@@ -2586,7 +2577,7 @@
                 "start": "2026-12-09",
                 "end": "2026-12-15",
                 "label": "9-15 Des",
-                "total": "472000.00",
+                "total": "650000.00",
                 "segments": [
                   {
                     "shiftId": 1,
@@ -2596,7 +2587,7 @@
                   {
                     "shiftId": 2,
                     "name": "SORE",
-                    "total": "0.00"
+                    "total": "178000.00"
                   },
                   {
                     "shiftId": 3,
@@ -2608,18 +2599,18 @@
             ]
           },
           "orders": {
-            "total": 58,
+            "total": 61,
             "returned": 50,
             "voided": 0,
             "items": [
               {
-                "id": 19663,
-                "code": "IST-20261211-007",
-                "businessDate": "2026-12-11",
-                "shiftName": "MALAM",
-                "customerName": "Fauzan",
-                "total": "85000.00",
-                "paidAmount": "85000.00",
+                "id": 20646,
+                "code": "IST-20261214-003",
+                "businessDate": "2026-12-14",
+                "shiftName": "SORE",
+                "customerName": "Oke",
+                "total": "32000.00",
+                "paidAmount": "32000.00",
                 "balance": "0.00",
                 "status": "RECEIVED",
                 "voided": false,
@@ -2628,13 +2619,13 @@
                 ]
               },
               {
-                "id": 19662,
-                "code": "IST-20261211-006",
-                "businessDate": "2026-12-11",
-                "shiftName": "MALAM",
+                "id": 20645,
+                "code": "IST-20261214-002",
+                "businessDate": "2026-12-14",
+                "shiftName": "SORE",
                 "customerName": "Fauzan",
-                "total": "95000.00",
-                "paidAmount": "95000.00",
+                "total": "42000.00",
+                "paidAmount": "42000.00",
                 "balance": "0.00",
                 "status": "RECEIVED",
                 "voided": false,
@@ -2643,17 +2634,19 @@
                 ]
               },
               {
-                "id": 19507,
-                "code": "IST-20261211-005",
-                "businessDate": "2026-12-11",
-                "shiftName": "MALAM",
-                "customerName": "Probe Pickup Time",
-                "total": "28000.00",
-                "paidAmount": "0.00",
-                "balance": "28000.00",
+                "id": 20644,
+                "code": "IST-20261214-001",
+                "businessDate": "2026-12-14",
+                "shiftName": "SORE",
+                "customerName": "Fauzan",
+                "total": "104000.00",
+                "paidAmount": "104000.00",
+                "balance": "0.00",
                 "status": "RECEIVED",
                 "voided": false,
-                "paymentMethods": []
+                "paymentMethods": [
+                  "CASH"
+                ]
               }
             ]
           }
@@ -3018,7 +3011,7 @@
       "notes": "CONSOLIDATED (owner only, ALL scope): omit X-Branch-Id -> report across EVERY branch. data.branchId null + branchName \"ALL BRANCHES\"; each row carries branchId/branchName (row identity: date+shift+branch); Excel twin adds a Branch column and the title \"STOCK ITEM REPORT - ALL BRANCHES ...\". Branch-scoped callers are always pinned to their own branch."
     },
     "rekapShift_all": {
-      "url": "http://localhost:3100/api/reports/shift-recap?date=2026-12-11&shiftTemplateId=426",
+      "url": "http://localhost:3100/api/reports/shift-recap?date=2026-12-14&shiftTemplateId=425",
       "method": "GET",
       "request": {
         "header": {
@@ -3028,38 +3021,29 @@
       "response": {
         "success": true,
         "data": {
-          "date": "2026-12-11",
+          "date": "2026-12-14",
           "shift": {
             "id": 1,
-            "name": "MALAM",
-            "startTime": "23:30",
-            "endTime": "07:30"
+            "name": "SORE",
+            "startTime": "16:30",
+            "endTime": "23:30"
           },
           "branchId": null,
           "branchName": null,
-          "cash": "311000.00",
+          "cash": "178000.00",
           "qris": "0.00",
-          "receivable": "33000.00",
-          "expenses": "0.00",
-          "orderCount": 6,
+          "receivable": "0.00",
+          "expenses": "290000.00",
+          "orderCount": 3,
           "perCashier": [
             {
               "userId": 1,
-              "name": "Super Admin",
-              "branchId": 2,
-              "branchName": "Istiqomah",
-              "cash": "25000.00",
-              "qris": "0.00",
-              "orderCount": 2
-            },
-            {
-              "userId": 2,
               "name": "farhan",
               "branchId": 2,
               "branchName": "Istiqomah",
-              "cash": "286000.00",
+              "cash": "178000.00",
               "qris": "0.00",
-              "orderCount": 4
+              "orderCount": 3
             }
           ]
         }
@@ -3078,7 +3062,7 @@
       "notes": "Same computation as laporanStokItem but streams an .xlsx (Content-Disposition attachment). Paper-ledger layout: per (date, shift, staff) row each stock item (Sabun/Downy/Kresek, tracksStock services) gets Stok/Jual/Sisa/BB/Qris/Cash/Jumlah columns, TOTAL per shift row, grand JUMLAH row. Money columns formatted #,##0."
     },
     "laporanStok": {
-      "url": "http://localhost:3100/api/reports/stock-movements?from=2026-12-12&to=2026-12-12",
+      "url": "http://localhost:3100/api/reports/stock-movements?from=2026-12-14&to=2026-12-14",
       "method": "GET",
       "request": {
         "header": {
@@ -3091,14 +3075,14 @@
         "data": {
           "branchId": 2,
           "branchName": "Istiqomah",
-          "from": "2026-12-12",
-          "to": "2026-12-12",
+          "from": "2026-12-14",
+          "to": "2026-12-14",
           "totals": {
-            "opening": 943,
-            "in": 0,
-            "out": 1,
-            "closing": 942,
-            "movements": 1
+            "opening": 942,
+            "in": 500,
+            "out": 4,
+            "closing": 1438,
+            "movements": 7
           },
           "items": [
             {
@@ -3109,13 +3093,13 @@
               "branchId": 2,
               "branchName": "Istiqomah",
               "isActive": true,
-              "opening": 442,
+              "opening": 441,
               "in": 0,
-              "out": 1,
-              "closing": 441,
-              "counterQuantity": 441,
-              "counterMismatch": null,
-              "movements": 1,
+              "out": 3,
+              "closing": 438,
+              "counterQuantity": 438,
+              "counterMismatch": false,
+              "movements": 2,
               "byType": {
                 "OPENING": {
                   "in": 0,
@@ -3129,8 +3113,8 @@
                 },
                 "SALE": {
                   "in": 0,
-                  "out": 1,
-                  "count": 1
+                  "out": 3,
+                  "count": 2
                 },
                 "RESTORE": {
                   "in": 0,
@@ -3169,12 +3153,12 @@
               "branchName": "Istiqomah",
               "isActive": true,
               "opening": 204,
-              "in": 0,
-              "out": 0,
-              "closing": 204,
-              "counterQuantity": 204,
-              "counterMismatch": null,
-              "movements": 0,
+              "in": 100,
+              "out": 1,
+              "closing": 303,
+              "counterQuantity": 303,
+              "counterMismatch": false,
+              "movements": 3,
               "byType": {
                 "OPENING": {
                   "in": 0,
@@ -3188,8 +3172,8 @@
                 },
                 "SALE": {
                   "in": 0,
-                  "out": 0,
-                  "count": 0
+                  "out": 1,
+                  "count": 1
                 },
                 "RESTORE": {
                   "in": 0,
@@ -3207,9 +3191,9 @@
                   "count": 0
                 },
                 "PURCHASE": {
-                  "in": 0,
+                  "in": 100,
                   "out": 0,
-                  "count": 0
+                  "count": 2
                 },
                 "PURCHASE_VOID": {
                   "in": 0,
@@ -3225,7 +3209,7 @@
       "notes": "Kartu stok: ONE row per stock-tracked service for the window, quantities are PIECES (integers), never money strings. `opening` is the sum of every ledger delta strictly BEFORE `from` (Asia/Jakarta midnight), `in` is the positive sum inside the window, `out` the absolute value of the negative sum, and `closing = opening + in - out` — the client can assert that identity on every row. `byType` splits `in`/`out`/`count` per movement reason (SALE, PURCHASE, PURCHASE_VOID, ADJUSTMENT, ...); one reason can appear on BOTH sides because ADJUSTMENT is used for a correction up and a correction down. `counterQuantity` is the live shelf number and is a SEPARATE fact from `closing`; `counterMismatch` is only computed when `to` reaches today (a past window has no live counter to compare against) and is the audit signal when the two disagree. A service that was deactivated but still moved inside the window stays on the report with `isActive: false` — a history report must not hide a discontinued item. Rows are ordered by service code."
     },
     "laporanStok_all": {
-      "url": "http://localhost:3100/api/reports/stock-movements?from=2026-12-12&to=2026-12-12",
+      "url": "http://localhost:3100/api/reports/stock-movements?from=2026-12-14&to=2026-12-14",
       "method": "GET",
       "request": {
         "header": {
@@ -3237,14 +3221,14 @@
         "data": {
           "branchId": null,
           "branchName": "ALL BRANCHES",
-          "from": "2026-12-12",
-          "to": "2026-12-12",
+          "from": "2026-12-14",
+          "to": "2026-12-14",
           "totals": {
-            "opening": 1047,
-            "in": 0,
-            "out": 1,
-            "closing": 1046,
-            "movements": 1
+            "opening": 1046,
+            "in": 500,
+            "out": 4,
+            "closing": 1542,
+            "movements": 7
           },
           "items": [
             {
@@ -3255,13 +3239,13 @@
               "branchId": 2,
               "branchName": "Istiqomah",
               "isActive": true,
-              "opening": 442,
+              "opening": 441,
               "in": 0,
-              "out": 1,
-              "closing": 441,
-              "counterQuantity": 441,
-              "counterMismatch": null,
-              "movements": 1,
+              "out": 3,
+              "closing": 438,
+              "counterQuantity": 438,
+              "counterMismatch": false,
+              "movements": 2,
               "byType": {
                 "OPENING": {
                   "in": 0,
@@ -3275,8 +3259,8 @@
                 },
                 "SALE": {
                   "in": 0,
-                  "out": 1,
-                  "count": 1
+                  "out": 3,
+                  "count": 2
                 },
                 "RESTORE": {
                   "in": 0,
@@ -3315,12 +3299,12 @@
               "branchName": "Istiqomah",
               "isActive": true,
               "opening": 204,
-              "in": 0,
-              "out": 0,
-              "closing": 204,
-              "counterQuantity": 204,
-              "counterMismatch": null,
-              "movements": 0,
+              "in": 100,
+              "out": 1,
+              "closing": 303,
+              "counterQuantity": 303,
+              "counterMismatch": false,
+              "movements": 3,
               "byType": {
                 "OPENING": {
                   "in": 0,
@@ -3334,8 +3318,8 @@
                 },
                 "SALE": {
                   "in": 0,
-                  "out": 0,
-                  "count": 0
+                  "out": 1,
+                  "count": 1
                 },
                 "RESTORE": {
                   "in": 0,
@@ -3353,9 +3337,9 @@
                   "count": 0
                 },
                 "PURCHASE": {
-                  "in": 0,
+                  "in": 100,
                   "out": 0,
-                  "count": 0
+                  "count": 2
                 },
                 "PURCHASE_VOID": {
                   "in": 0,
@@ -3371,7 +3355,7 @@
       "notes": "CONSOLIDATED (owner only, ALL scope): omit X-Branch-Id -> one row per (branch, service) and every row carries branchId/branchName. Quantities are NEVER summed across branches: two shelves holding 10 each are two rows, not one row of 20, because a summed number exists on no shelf. `data.totals` IS a grand total across the rows shown — a cross-branch piece count for the header line, NOT the contents of any single shelf; label it as such and never use it to reconcile one branch. `data.branchId` is null and `data.branchName` reads \"ALL BRANCHES\". Branch-scoped callers are always pinned to their own branch. Range guards: both dates are required (YYYY-MM-DD), `from` may not be after `to`, and the window may not exceed 366 days — all three are 400."
     },
     "laporanStok_excel": {
-      "url": "http://localhost:3100/api/reports/stock-movements/excel?from=2026-12-12&to=2026-12-12",
+      "url": "http://localhost:3100/api/reports/stock-movements/excel?from=2026-12-14&to=2026-12-14",
       "method": "GET",
       "request": {
         "header": {
@@ -3382,7 +3366,7 @@
       "notes": "Same computation as laporanStok but streams an .xlsx (Content-Disposition attachment, filename stock-movements-<branch>-<from>_<to>.xlsx). Columns: Kode | Nama | Satuan | Awal | Masuk | Keluar | Akhir | Counter | Selisih | Gerakan, plus a JUMLAH row. In consolidated mode a Branch column is added."
     },
     "riwayatStok": {
-      "url": "http://localhost:3100/api/branch-stocks/movements?from=2026-12-12&to=2026-12-12",
+      "url": "http://localhost:3100/api/branch-stocks/movements?from=2026-12-14&to=2026-12-14",
       "method": "GET",
       "request": {
         "header": {
@@ -3400,11 +3384,43 @@
             "serviceCode": "DOWNY",
             "serviceName": "Downy",
             "type": "SALE",
-            "quantity": -1,
-            "quantityBefore": 442,
-            "quantityAfter": 441,
-            "note": "Order IST-20261211-004",
+            "quantity": -2,
+            "quantityBefore": 440,
+            "quantityAfter": 438,
+            "note": "Order IST-20261214-003",
             "createdById": 1,
+            "createdByName": "farhan",
+            "branchName": "Istiqomah",
+            "createdAt": "2026-01-01T00:00:00.000Z"
+          },
+          {
+            "id": 2,
+            "branchId": 2,
+            "serviceId": 3258,
+            "serviceCode": "KRESEK",
+            "serviceName": "Kresek",
+            "type": "SALE",
+            "quantity": -1,
+            "quantityBefore": 304,
+            "quantityAfter": 303,
+            "note": "Order IST-20261214-002",
+            "createdById": 2,
+            "createdByName": "farhan",
+            "branchName": "Istiqomah",
+            "createdAt": "2026-01-01T00:00:00.000Z"
+          },
+          {
+            "id": 3,
+            "branchId": 2,
+            "serviceId": 3257,
+            "serviceCode": "DOWNY",
+            "serviceName": "Downy",
+            "type": "SALE",
+            "quantity": -1,
+            "quantityBefore": 441,
+            "quantityAfter": 440,
+            "note": "Order IST-20261214-001",
+            "createdById": 3,
             "createdByName": "farhan",
             "branchName": "Istiqomah",
             "createdAt": "2026-01-01T00:00:00.000Z"
@@ -3413,8 +3429,8 @@
         "meta": {
           "page": 1,
           "limit": 3,
-          "total": 1,
-          "totalPages": 1
+          "total": 7,
+          "totalPages": 3
         }
       },
       "notes": "The drill-down behind ONE row of laporanStok: the raw ledger lines, newest first. `quantity` is a SIGNED delta — positive raised the shelf, negative lowered it — so the client shows it with an explicit sign instead of an absolute number. Filters: `from`/`to` (Asia/Jakarta day boundaries, both optional), `type` (a StockMovementType; an unknown value is a 400 naming the allowed ones), `serviceId`, plus the usual `page`/`limit`. `createdByName` is null when the movement has no user behind it (a system adjustment), so render it as \"-\" rather than an empty cell."

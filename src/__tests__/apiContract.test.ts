@@ -441,8 +441,18 @@ describe('docs/apicontractMobile.json', () => {
     for (const line of body.items) {
       expect(line).toHaveProperty('serviceId');
       expect(line).toHaveProperty('quantity');
-      expect(line).toHaveProperty('unitCost');
+      // TWO PRICE MODES, exactly one per line: the contract example shows both
+      // modes across its lines, so each line must carry unitCost XOR totalCost.
+      const given = ['unitCost', 'totalCost'].filter((field) => field in line);
+      expect(given).toHaveLength(1);
     }
+
+    // Both modes must be represented across the example lines, or the app
+    // developer would never learn the second mode exists.
+    const modes = new Set(body.items.flatMap((line: Record<string, unknown>) =>
+      ['unitCost', 'totalCost'].filter((field) => field in line)
+    ));
+    expect([...modes].sort()).toEqual(['totalCost', 'unitCost']);
 
     // The response proves the arithmetic the server performs, so the client never
     // has to add the lines up itself.

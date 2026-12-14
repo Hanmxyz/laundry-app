@@ -211,7 +211,17 @@ Other routes: `GET /orders` (list, filters date/status), `GET /orders/:id`,
 
 - `GET /expenses?from&to&category` — paginated, branch scoped.
 - `POST /expenses` — `{ category, amount, note }` (free-text category:
-  LISTRIK/AIR/GAS/GAJI/LAINNYA). Kasir may create.
+  LISTRIK/AIR/GAS/GAJI/LAINNYA). Kasir may create. To buy stock, send
+  `kind: 'RESTOCK'` with `items` instead of `amount` — see below.
+- RESTOCK items: two price modes per line, EXACTLY ONE of
+  `unitCost` (per-unit price; subtotal = quantity x unitCost) or `totalCost`
+  (line total off the supplier receipt; subtotal = totalCost exactly, no
+  per-unit rounding). Mixed freely across lines. Both or neither is a 400
+  `send either unitCost or totalCost for serviceId <id>`. `totalCost` must be
+  > 0. `amount` is derived: sum of line subtotals, never sent (400 otherwise).
+  The `unitCost` echoed for a totalCost line is a rounded estimate
+  (totalCost / quantity); read-back subtotals recompute from it, so the header
+  `amount` is the authoritative money.
 - `PATCH /expenses/:id/status` — `{ status: 'INACTIVE' }` voids the row.
 
 ### 3.8 Reports + closures (RekapShift / TutupKasir)

@@ -1923,7 +1923,7 @@ function screen(url, method, request, response, opts) {
             note: 'Soap and softener from supplier',
             items: [
               { serviceId: 1, quantity: 20, unitCost: '7500' },
-              { serviceId: 2, quantity: 10, unitCost: '12000' },
+              { serviceId: 2, quantity: 10, totalCost: '120000' },
             ],
           },
         },
@@ -1945,7 +1945,7 @@ function screen(url, method, request, response, opts) {
             ],
           },
         },
-        notes: 'Restocking the branch shelf. `amount` is DERIVED, never sent: the server computes sum(quantity x unitCost) and a body carrying `amount` is a 400 ("amount is computed from the restock lines and cannot be sent"). One transaction writes the expense, its expense_items lines and one PURCHASE stock movement per line, so money can never be recorded without the stock it bought. Each line must name an ACTIVE, stock-tracked service that is either global (branch_id NULL) or owned by this branch; a duplicate serviceId is a 400. A delivery fee, a discount or a rounding difference is a SEPARATE operational expense — that is what `category` is for. GUARD: this body needs canCreate on menu "branchExpenses" (ADMIN_CABANG only), so a cashier holding only "expenses" gets 403 here and 201 on pengeluaran_create.',
+        notes: 'Restocking the branch shelf. TWO PRICE MODES per line, exactly ONE of unitCost (per-unit price) or totalCost (line total off the supplier receipt) — the app renders a dropdown with both options per line and sends whichever the cashier picked; both in one line or neither is a 400 "send either unitCost or totalCost for serviceId <id>" (+"not both" when both were sent); the modes can be mixed freely across lines in one request. `amount` is DERIVED, never sent: the server computes the sum of the line subtotals and a body carrying `amount` is a 400 ("amount is computed from the restock lines and cannot be sent"). A unitCost line subtotal is quantity x unitCost; a totalCost line subtotal is the totalCost value EXACTLY (no per-unit rounding — 15 pcs totalling 10000 costs 10000.00), so the invariant amount = sum(items[].subtotal) always holds. totalCost must be > 0 ("totalCost must be greater than zero"). The stored/returned unitCost of a totalCost line is a ROUNDED ESTIMATE (totalCost / quantity, 2 dp — 10000/15 -> 666.67), kept only because the audit column needs a per-unit figure; on read-back (GET /expenses) a totalCost line subtotal is recomputed from that estimate and may differ by a cent from the receipt — the header amount is the authoritative money. One transaction writes the expense, its expense_items lines and one PURCHASE stock movement per line, so money can never be recorded without the stock it bought. Each line must name an ACTIVE, stock-tracked service that is either global (branch_id NULL) or owned by this branch; a duplicate serviceId is a 400. A delivery fee, a discount or a rounding difference is a SEPARATE operational expense — that is what `category` is for. GUARD: this body needs canCreate on menu "branchExpenses" (ADMIN_CABANG only), so a cashier holding only "expenses" gets 403 here and 201 on pengeluaran_create.',
       },
 
       pengeluaran_restock_void: {

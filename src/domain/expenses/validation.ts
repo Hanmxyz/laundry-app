@@ -32,6 +32,17 @@ const unitCost = z
   .trim()
   .regex(MONEY_RE, 'unitCost must be a decimal string with up to 2 decimal places');
 
+/**
+ * The line-total mode: what the supplier receipt says for the whole line.
+ * 0 is refused here (rather than in the amount builder) so the 400 names the
+ * field the client actually sent — a zero line total is never a real purchase.
+ */
+const totalCost = z
+  .string()
+  .trim()
+  .regex(MONEY_RE, 'totalCost must be a decimal string with up to 2 decimal places')
+  .refine((value) => Number(value) > 0, { message: 'totalCost must be greater than zero' });
+
 const forbiddenBranchId = z
   .never({ message: 'branchId cannot be set from the payload — it is resolved from the session.' })
   .optional();
@@ -46,9 +57,30 @@ const restockItem = z
       .number({ message: 'quantity must be a number' })
       .int('quantity must be an integer')
       .positive('quantity must be greater than zero'),
-    unitCost,
+    // TWO PRICE MODES, EXACTLY ONE PER LINE — the Android form renders a
+    // dropdown with "per unit" and "line total" options and sends whichever
+    // the cashier picked. Which one is absent is the mode.
+    unitCost: unitCost.optional(),
+    totalCost: totalCost.optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((item, ctx) => {
+    const given = [item.unitCost !== undefined, item.totalCost !== undefined].filter(Boolean).length;
+    if (given === 2) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['totalCost'],
+        message: `send either unitCost or totalCost for serviceId ${item.serviceId}, not both`,
+      });
+    }
+    if (given === 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['totalCost'],
+        message: `send either unitCost or totalCost for serviceId ${item.serviceId}`,
+      });
+    }
+  });
 
 export const createExpenseSchema = z
   .object({

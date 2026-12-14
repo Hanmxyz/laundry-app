@@ -25,7 +25,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import app from '../app';
 import { prisma } from '../config/database';
 import { ValidationError } from '../config/errors';
-import { assertNoDuplicateServices, computeRestockAmount } from '../domain/expenses/restock';
+import {
+  assertNoDuplicateServices,
+  computeLineSubtotal,
+  computeRestockAmount,
+} from '../domain/expenses/restock';
+import { fromCents, toCents } from '../domain/shared/money';
 
 const RUN = `${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`;
 const RUNU = RUN.toUpperCase();
@@ -205,6 +210,13 @@ describe('restock amount builder', () => {
     expect(() => assertNoDuplicateServices([{ serviceId: 7 }, { serviceId: 7 }])).toThrow(
       /duplicate serviceId 7/
     );
+  });
+
+  it('computes a totalCost line subtotal exactly, with no per-unit rounding', () => {
+    // 15 pieces totalling 10000: the receipt money is the money — NOT
+    // 15 x round(10000/15) = 10000.05, and not a float 9999.999999.
+    expect(computeLineSubtotal({ quantity: 15, totalCost: '10000' })).toBe(toCents('10000'));
+    expect(fromCents(computeLineSubtotal({ quantity: 15, totalCost: '10000' }))).toBe('10000.00');
   });
 });
 
@@ -389,6 +401,138 @@ describe('POST /api/expenses', () => {
 
     expect(res.status).toBe(400);
     expect(String(res.body.error.message)).toMatch(/items are only allowed when kind is RESTOCK/);
+  }, 30_000);
+
+  it('accepts a totalCost line: amount is the receipt total exactly and the stored unit cost is the rounded estimate', async () => {
+    const token = await loginToken(email('ownera'));
+
+    const res = await request(app)
+      .post('/api/expenses')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        kind: 'RESTOCK',
+        category: 'SABUN',
+        note: 'Supplier receipt total',
+        items: [{ serviceId: fx.itemSoap, quantity: 15, totalCost: '10000' }],
+      });
+
+    expect(res.status).toBe(201);
+    expect(res.body.data.amount).toBe('10000.00');
+
+    const items = res.body.data.items as Array<Record<string, unknown>>;
+    expect(items).toHaveLength(1);
+    // The money is the line total EXACTLY — not 15 x round(10000/15) = 10000.05.
+    expect(items[0].subtotal).toBe('10000.00');
+    // The response exposes the STORED estimate: 10000 / 15 = 666.666... -> 666.67.
+    expect(items[0].unitCost).toBe('666.67');
+
+    const stored = await prisma.expenseItem.findFirst({
+      where: { expenseId: res.body.data.id as number, serviceId: fx.itemSoap as number },
+    });
+    expect(String(stored?.unitCost)).toBe('666.67');
+
+    // The shelf still rises by the full quantity.
+    expect(await shelfQuantity(fx.branchA as number, fx.itemSoap as number)).toBe(20 + 15);
+
+    // Restore the shelf: the later void/re-activate tests assert exact counters
+    // (20/10) that this test has no business changing.
+    await prisma.branchStock.update({
+      where: { branchId_serviceId: { branchId: fx.branchA as number, serviceId: fx.itemSoap as number } },
+      data: { quantity: 20 },
+    });
+  }, 30_000);
+
+  it('accepts mixed modes in one request: amount is the exact sum of the line subtotals', async () => {
+    const token = await loginToken(email('ownera'));
+
+    const res = await request(app)
+      .post('/api/expenses')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        kind: 'RESTOCK',
+        category: 'SABUN',
+        items: [
+          { serviceId: fx.itemSoap, quantity: 3, unitCost: '7500.00' },
+          { serviceId: fx.itemSoftener, quantity: 7, totalCost: '5000' },
+        ],
+      });
+
+    expect(res.status).toBe(201);
+    // unitCost line: 3 x 7500 = 22500; totalCost line: 5000 exactly. Sum 27500.
+    expect(res.body.data.amount).toBe('27500.00');
+
+    const items = res.body.data.items as Array<Record<string, unknown>>;
+    expect(items[0]).toMatchObject({ unitCost: '7500.00', subtotal: '22500.00' });
+    expect(items[1]).toMatchObject({ unitCost: '714.29', subtotal: '5000.00' });
+
+    // INVARIANT: amount === sum(items[].subtotal) in integer cents.
+    const subtotalCents = items.reduce((sum, item) => sum + toCents(item.subtotal as string), 0);
+    expect(toCents(res.body.data.amount as string)).toBe(subtotalCents);
+
+    // Restore the shelf: this test added 3 + 7 units; the later void/re-activate
+    // tests assert exact counters (20/10) that must survive it.
+    await prisma.branchStock.update({
+      where: { branchId_serviceId: { branchId: fx.branchA as number, serviceId: fx.itemSoap as number } },
+      data: { quantity: 20 },
+    });
+    await prisma.branchStock.update({
+      where: { branchId_serviceId: { branchId: fx.branchA as number, serviceId: fx.itemSoftener as number } },
+      data: { quantity: 10 },
+    });
+  }, 30_000);
+
+  it('refuses a line that sends both unitCost and totalCost (400)', async () => {
+    const token = await loginToken(email('ownera'));
+
+    const res = await request(app)
+      .post('/api/expenses')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        kind: 'RESTOCK',
+        category: 'SABUN',
+        items: [{ serviceId: fx.itemSoap, quantity: 1, unitCost: '7500.00', totalCost: '10000' }],
+      });
+
+    expect(res.status).toBe(400);
+    expect(String(res.body.error.message)).toMatch(
+      new RegExp(`send either unitCost or totalCost for serviceId ${fx.itemSoap}, not both`)
+    );
+  }, 30_000);
+
+  it('refuses a line that sends neither unitCost nor totalCost (400)', async () => {
+    const token = await loginToken(email('ownera'));
+
+    const res = await request(app)
+      .post('/api/expenses')
+      .set('Authorization', `Bearer ${token}`)
+      .send({
+        kind: 'RESTOCK',
+        category: 'SABUN',
+        items: [{ serviceId: fx.itemSoap, quantity: 1 }],
+      });
+
+    expect(res.status).toBe(400);
+    expect(String(res.body.error.message)).toMatch(
+      new RegExp(`send either unitCost or totalCost for serviceId ${fx.itemSoap}`)
+    );
+  }, 30_000);
+
+  it('refuses a totalCost of zero or an invalid decimal format (400)', async () => {
+    const token = await loginToken(email('ownera'));
+
+    for (const totalCost of ['0', '0.00', '-5000', '10000.999', 'abc']) {
+      const res = await request(app)
+        .post('/api/expenses')
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          kind: 'RESTOCK',
+          category: 'SABUN',
+          items: [{ serviceId: fx.itemSoap, quantity: 1, totalCost }],
+        });
+
+      expect(res.status).toBe(400);
+      expect(String(res.body.error.message)).toMatch(/totalCost/);
+    }
   }, 30_000);
 });
 

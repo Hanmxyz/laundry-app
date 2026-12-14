@@ -8,8 +8,16 @@ import { ExpenseKind, ExpenseListResult, ExpenseStatus, ExpenseView } from './en
 export interface CreateExpenseItemInput {
   serviceId: number;
   quantity: number;
-  /** Decimal string, already shape-checked by the validation layer. */
-  unitCost: string;
+  /**
+   * Per-unit price mode. Exactly one of unitCost/totalCost is set — the
+   * validation layer enforces the exclusivity before this type is built.
+   */
+  unitCost?: string;
+  /**
+   * Line-total price mode: the money the supplier receipt says for the whole
+   * line. Exactly one of unitCost/totalCost is set.
+   */
+  totalCost?: string;
 }
 
 export interface CreateExpenseInput {

@@ -13,7 +13,12 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/database';
 import { ConflictError } from '../../config/errors';
-import { CreateExpenseInput, ExpenseRepository, RestockServiceInfo } from '../../domain/expenses/repository';
+import {
+  CreateExpenseInput,
+  CreateExpenseItemInput,
+  ExpenseRepository,
+  RestockServiceInfo,
+} from '../../domain/expenses/repository';
 import {
   ExpenseItemView,
   ExpenseKind,
@@ -52,6 +57,57 @@ function toItemView(item: ExpenseRow['items'][number]): ExpenseItemView {
     quantity: item.quantity,
     unitCost,
     subtotal: subtotalOf(item.quantity, unitCost),
+  };
+}
+
+/**
+ * The per-unit figure to store in `expense_items.unit_cost` for a totalCost
+ * line.
+ *
+ * The column is NOT NULL and is the audit's per-unit record, but the receipt's
+ * money is the LINE total: 15 pieces totalling 10000 divides to
+ * 666.666... which must be rounded to a 2-decimal column value (666.67). The
+ * stored figure is therefore an ESTIMATE — quantity x unit_cost reproduces the
+ * money only when the total divides evenly. The authoritative money is the
+ * expense's `amount`, and the create response's `subtotal` carries the exact
+ * line total so `amount = sum(subtotal)` holds there. Read-backs recompute the
+ * subtotal from the stored estimate, so a totalCost line whose total does not
+ * divide evenly reads back a rupiah (or cent) different from what was paid —
+ * the header amount, not the line estimate, is what the ledger reconciles on.
+ */
+function storedUnitCostFor(line: CreateExpenseItemInput): string {
+  if (line.totalCost !== undefined) {
+    return fromCents(Math.round(toCents(line.totalCost) / line.quantity));
+  }
+  return line.unitCost as string;
+}
+
+/**
+ * One line's exact money: the line total when the client sent one, otherwise
+ * the quantity x unitCost product. The create response must satisfy
+ * `amount = sum(items[].subtotal)` in every mode — for a totalCost line that
+ * means the receipt figure EXACTLY, never the rounded per-unit estimate times
+ * the quantity (15 x 666.67 = 10000.05 would contradict the header).
+ */
+function lineSubtotalFor(line: CreateExpenseItemInput): string {
+  if (line.totalCost !== undefined) {
+    return fromCents(toCents(line.totalCost));
+  }
+  return subtotalOf(line.quantity, line.unitCost as string);
+}
+
+/** A restock line as the create path needs it: the stored estimate plus the exact money. */
+function toRestockLine(line: CreateExpenseItemInput): {
+  serviceId: number;
+  quantity: number;
+  unitCost: string;
+  subtotal: string;
+} {
+  return {
+    serviceId: line.serviceId,
+    quantity: line.quantity,
+    unitCost: storedUnitCostFor(line),
+    subtotal: lineSubtotalFor(line),
   };
 }
 
@@ -194,17 +250,21 @@ export class PrismaExpenseRepository implements ExpenseRepository {
 
       const lines = input.items ?? [];
 
-      if (input.kind === 'RESTOCK' && lines.length > 0) {
+      const restockLines = lines.map(toRestockLine);
+
+      if (input.kind === 'RESTOCK' && restockLines.length > 0) {
         await tx.expenseItem.createMany({
-          data: lines.map((line) => ({
+          data: restockLines.map((line) => ({
             expenseId: created.id,
             serviceId: line.serviceId,
             quantity: line.quantity,
+            // For a totalCost line this is the rounded per-unit ESTIMATE; the
+            // authoritative money is the header amount (see storedUnitCostFor).
             unitCost: line.unitCost,
           })),
         });
 
-        for (const line of lines) {
+        for (const line of restockLines) {
           const counter = await tx.branchStock.findUnique({
             where: {
               branchId_serviceId: { branchId: input.branchId, serviceId: line.serviceId },
@@ -246,7 +306,19 @@ export class PrismaExpenseRepository implements ExpenseRepository {
         include: expenseInclude,
       });
 
-      return toView(row);
+      const view = toView(row);
+
+      // The create response must carry the EXACT line money: a read-back
+      // recomputes subtotals from the stored per-unit estimate, but the client
+      // that just filed the receipt needs `amount = sum(subtotal)` to hold on
+      // the values it sent (see lineSubtotalFor).
+      const exactSubtotals = new Map(restockLines.map((line) => [line.serviceId, line.subtotal]));
+      view.items = view.items.map((item) => {
+        const exact = exactSubtotals.get(item.serviceId);
+        return exact === undefined ? item : { ...item, subtotal: exact };
+      });
+
+      return view;
     });
   }
 
